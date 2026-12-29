@@ -1,3 +1,4 @@
+#include "permissions.h"
 #include "controls.h"
 #include "../navigation.h"
 #include <codecvt>
@@ -97,6 +98,7 @@ void manage(HWND w){
     save();preferences(w);
 }
 void site(HWND w){
+    if(permissions::indicated()){permissions::toggle(w);return;}
     auto& t=tabs[active];
     std::wstring info=host(t.location)+L"\nOffline preview  /  No connection\n\nCamera, microphone, location and notifications\nNo access granted.";
     MessageBox(w,info.c_str(),L"Site information",MB_OK);

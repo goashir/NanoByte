@@ -1,3 +1,4 @@
+#include "permissions.h"
 #include "about.h"
 #include "controls.h"
 #include "surface.h"
@@ -181,6 +182,20 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
         if(hover==selector) pill(12,57,29,28,8,0x22ffffff);
         g.DrawEllipse(&pen,21.f,64.f,11.f,11.f);
         line(31,74,36,79);
+    }
+    if(permissions::indicated()){
+        bool waiting=permissions::pending();
+        pill(44,57,30,28,8,appearance::paint(hover==permissions::button?0xff7350ac:0xff46346e));
+        Font symbol(L"Segoe MDL2 Assets",15.f,FontStyleRegular,UnitPixel);
+        SolidBrush fg(appearance::paint(0xffeadfff));
+        StringFormat centered;
+        centered.SetAlignment(StringAlignmentCenter);
+        centered.SetLineAlignment(StringAlignmentCenter);
+        g.DrawString(permissions::glyph(),-1,&symbol,RectF(44,57,30,28),&centered,&fg);
+        if(waiting){
+            SolidBrush dot(0xffffb95b);
+            g.FillEllipse(&dot,67.f,57.f,6.f,6.f);
+        }
     }
     auto actionIcon=[&](int id,float x){
         if(id<0) return;

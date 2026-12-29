@@ -1,3 +1,4 @@
+#include "permissions.h"
 #include "controls.h"
 #include "surface.h"
 #include "../navigation.h"
@@ -95,7 +96,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     case WM_SETTINGCHANGE:
         if(appearance::theme==2) appearance::apply(w);
-        if(edit&&(wp==SPI_SETNONCLIENTMETRICS||wp==SPI_SETCLIENTAREAANIMATION)){
+        if(edit&&wp==SPI_SETNONCLIENTMETRICS){
             scale(w);
             library::arrange();
         }
@@ -107,10 +108,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
+        permissions::dismiss();
         session::mark(w);
         frozenCount=0; progress=1; KillTimer(w,2);
         follow=true; if(edit && wp!=SIZE_MINIMIZED){ layout(w); library::arrange(); } return 0;
     case WM_COMMAND:
+        if(HIWORD(wp)==EN_SETFOCUS) permissions::dismiss();
         if(HIWORD(wp)==EN_SETFOCUS&&library::visible()) ShowWindow(library::pane,SW_HIDE);
         if(HIWORD(wp)==EN_CHANGE){
             if(!syncing){
@@ -133,6 +136,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         SetBkColor((HDC)wp,field);
         return (LRESULT)fieldBrush;
     case WM_ACTIVATE:
+        if(LOWORD(wp)==WA_INACTIVE) permissions::dismiss();
         tooltip::hide(w);
         if(LOWORD(wp)!=WA_INACTIVE&&firstFrameReady&&IsWindowEnabled(w)&&(!lp||GetWindow((HWND)lp,GW_OWNER)!=w)){
             loadMarks();readTree();
@@ -155,7 +159,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
     }
-    case WM_MOVE: session::mark(w); break;
+    case WM_MOVE: permissions::dismiss();session::mark(w); break;
     case WM_TIMER:
         if(wp==toolDrag::timer){toolDrag::tick(w);return 0;}
         if(wp==session::timer){session::save(w);return 0;}
@@ -201,7 +205,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(w,&p);
-            if(full&&!dropdown&&pressed<0&&GetCapture()!=w&&
+            if(full&&!dropdown&&!permissions::visible()&&pressed<0&&GetCapture()!=w&&
                (p.x<0||p.x>=width||p.y<0||p.y>=px(104))) reveal(w,false);
             return 0;
         }
@@ -261,7 +265,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(row!=chosen){ chosen=row; invalidateResults(w); }
             if(row>=0) return 0;
         }
-        if(full&&!dropdown&&pressed<0){
+        if(full&&!dropdown&&!permissions::visible()&&pressed<0){
             int y=GET_Y_LPARAM(lp);
             RECT area=noticeBounds();
             POINT point{GET_X_LPARAM(lp),y};
@@ -402,6 +406,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             case back: travel(w,true); break;
             case forward: travel(w,false); break;
             case reload: reloadPage(w);break;
+            case permissions::button:permissions::toggle(w);break;
             case selector: changeMode(w,(mode+1)%4); break;
             case 0: PostMessage(w,WM_CLOSE,0,0); break;
             case prev: case nextTab: scrollTabs(w,id==prev?-1:1); break;

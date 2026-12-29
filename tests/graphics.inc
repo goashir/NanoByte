@@ -104,8 +104,8 @@ static int graphicsChecks(HWND w){
         return link.id==firstLink.id&&EqualRect(&firstLink.r,&link.r);
     })) return 69;
     full=false;
-    // Force transitions for this test even on hosts using reduced motion.
-    animations=true;
+    // Application motion is independent of the Windows setting.
+    static_assert(animations);
     DWORD gdi=0,users=0;
     for(int i=0;i<5;i++){
         tooltip::show(w,{25,25},L"Tooltip   Ctrl+T");
@@ -134,7 +134,7 @@ static int graphicsChecks(HWND w){
     SetWindowText(edit,L"about:");
     SendMessage(edit,EM_SETSEL,6,6);
     suggest(w);
-    if(!dropdown||results.size()!=11) return 81;
+    if(!dropdown||results.size()!=12) return 81;
     SetWindowText(edit,L"about:set");
     SendMessage(edit,EM_SETSEL,9,9);
     suggest(w);
@@ -164,7 +164,6 @@ static int graphicsChecks(HWND w){
         SendMessage(w,WM_LBUTTONUP,0,pos(1));
         if(buttons[1]!=tool||toolDrag::active) return 86;
     }
-    animations=false;
     PostMessage(w,WM_KEYDOWN,VK_ESCAPE,0);
     trackActions(w,{px(320),px(96)});
     return 0;

@@ -1,3 +1,61 @@
+    if(options==L"--permissions"){
+        SetWindowPos(w,nullptr,0,0,px(820),px(600),SWP_NOACTIVATE);
+        navigate(w,L"https://plain.test/");
+        if(permissions::visible()||permissions::indicated()) return 121;
+        navigate(w,L"https://meet.test/");
+        if(!permissions::visible()||!permissions::pending()||hit(px(58),px(71))!=permissions::button) return 122;
+        auto popup=[](){
+            HWND panel=nullptr;
+            while((panel=FindWindowEx(nullptr,panel,L"BrowserPermissionPanel",nullptr))){
+                DWORD pid=0;GetWindowThreadProcessId(panel,&pid);
+                if(pid==GetCurrentProcessId()) return panel;
+            }
+            return HWND(nullptr);
+        };
+        auto click=[&](int x,int y){
+            HWND h=popup();
+            auto pt=MAKELPARAM(px(x),px(y));
+            SendMessage(h,WM_LBUTTONDOWN,MK_LBUTTON,pt);
+            SendMessage(h,WM_LBUTTONUP,0,pt);
+        };
+        if(!popup()) return 123;
+        click(265,104);
+        if(!permissions::visible()||tabs[active].permissions[0].answer!=1) return 124;
+        Surface canvas;
+        auto screen=GetDC(w);
+        auto h=canvas.acquire(screen,width,px(600));
+        ReleaseDC(w,screen);
+        paintHeader(w,h);
+        paintContent(w,h,{0,px(96),width,px(600)});
+        SetViewportOrgEx(h,px(icons.left),px(61),nullptr);
+        SendMessage(edit,WM_PRINTCLIENT,(WPARAM)h,PRF_CLIENT);
+        SetViewportOrgEx(h,px(12),px(92),nullptr);
+        auto clip=CreateRectRgn(0,0,0,0);
+        GetWindowRgn(popup(),clip);
+        OffsetRgn(clip,px(12),px(92));
+        SelectClipRgn(h,clip);
+        DeleteObject(clip);
+        SendMessage(popup(),WM_PRINTCLIENT,(WPARAM)h,PRF_CLIENT);
+        SelectClipRgn(h,nullptr);
+        SetViewportOrgEx(h,0,0,nullptr);
+        if(!preview(h,L"build/permissions.png",px(340))) return 125;
+        click(336,148);
+        if(permissions::visible()||permissions::pending()||tabs[active].permissions[1].answer!=2) return 126;
+        permissions::toggle(w);
+        newTab(w);
+        if(permissions::visible()||permissions::indicated()) return 127;
+        activate(w,0);
+        if(!permissions::indicated()||permissions::pending()) return 128;
+        navigate(w,L"about:permissions");
+        if(!permissions::visible()||tabs[active].permissions.size()!=40) return 129;
+        MSG esc{};esc.message=WM_KEYDOWN;esc.wParam=VK_ESCAPE;
+        if(!permissions::relay(w,esc)||permissions::visible()||!permissions::pending()) return 130;
+        navigate(w,L"https://push.test/");
+        if(tabs[active].permissions.size()!=1||tabs[active].permissions.front().kind!=2) return 131;
+        click(331,104);
+        if(permissions::visible()) return 132;
+        DestroyWindow(w);return 0;
+    }
     if(options==L"--peer-host"){
         navigate(w,L"https://remote.example/");
         newTab(w,false,true);navigate(w,L"https://secret.example/");

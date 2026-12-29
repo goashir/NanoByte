@@ -1,3 +1,4 @@
+#include "ui/permissions.h"
 #include "navigation.h"
 
 namespace {
@@ -48,6 +49,7 @@ void stopLoading(HWND w){
 void reloadPage(HWND w){
     startLoading(w);
     showInternal(w);
+    permissions::navigated(w);
 }
 
 std::wstring encoded(std::wstring text){

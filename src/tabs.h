@@ -14,7 +14,12 @@ struct Loading {
     Loading& operator=(const Loading&){ request.reset(); fraction=0; return *this; }
     explicit operator bool() const { return bool(request); }
 };
+struct PermissionDecision {
+    int kind;
+    int answer=0; // 0 pending, 1 yes, 2 no
+};
 struct Tab {
+    std::vector<PermissionDecision> permissions;
     std::wstring address;
     bool showSound=false, muted=false, privateMode=false, googleSearch=false;
     int zoom=100;

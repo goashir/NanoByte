@@ -1,3 +1,4 @@
+#include "permissions.h"
 #include <array>
 #include "about.h"
 #include "controls.h"
@@ -187,7 +188,7 @@ void drawPage(HWND w,HDC h){
         };
         int matches=0;
         auto link=[&](int id,std::wstring label,std::wstring value=L"",std::wstring detail=L""){
-            bool pageLink=id>=0&&id<11;
+            bool pageLink=id>=0&&id<int(std::size(pages));
             if(pageLink&&detail.empty()) detail=descriptions[id];
             if(pageId==2&&!settingsQuery.empty()&&!contains(label,settingsQuery)&&!contains(detail,settingsQuery)&&
                 !(id==30&&contains(L"Dark Light Auto Windows",settingsQuery))&&
@@ -242,7 +243,7 @@ void drawPage(HWND w,HDC h){
                 link(10,pageNames[10]);
             }
             if(group(3,L"Library")) for(int i:{5,4,3,9}) link(i,pageNames[i]);
-            if(group(4,L"System")) for(int i:{6,7}) link(i,pageNames[i]);
+            if(group(4,L"System")) for(int i:{11,6,7}) link(i,pageNames[i]);
             if(!matches) text({x,line,right,line+px(42)},L"No matching settings",sub);
         }else if(pageId==5){
             link(33,L"Manage bookmarks",L"",L"Folders, separators, editing and drag to reorder");
@@ -318,6 +319,13 @@ void drawPage(HWND w,HDC h){
                 std::wstring title=t.privateMode?L"Private tab":t.address.empty()?L"New tab":t.address;
                 link(1000+i,title,L"",std::wstring(t.sleeping?L"Sleeping   ":L"")+L"UI CPU "+std::to_wstring(t.cpuTicks/10000)+L" ms   /   Estimated tab data "+std::to_wstring((bytes+1023)/1024)+L" KiB");
             }
+        }else if(pageId==11){
+            link(35,L"Simulate all requests",L"",L"Reset the demo and show the permission panel");
+            link(36,L"Review decisions",L"",L"Click the icon beside the address to change an answer");
+            section(L"Try a sample site");
+            link(37,L"meet.test",L"",L"Microphone and camera");
+            link(38,L"push.test",L"",L"Push notifications");
+            link(39,L"maps.test",L"",L"Location");
         }else if(pageId==8){
             link(25,L"+ Create profile");
             for(auto& name:profiles()) link(26,name+(name==profile?L"    /    Current":L"    /    Open"),name);
@@ -352,9 +360,15 @@ void pageClick(HWND w,int id,std::wstring value){
             appearance::apply(w);appearance::save();
         }
     }else if(id==32) library::simulate(w);
+    else if(id==35) permissions::simulate(w);
+    else if(id==36){
+        if(tabs[active].permissions.empty()) permissions::simulate(w);
+        else permissions::toggle(w);
+    }
+    else if(id>=37&&id<=39) navigate(w,id==37?L"https://meet.test/":id==38?L"https://push.test/":L"https://maps.test/");
     else if(id==33) bookmarkTree(w);
     else if(id==34) bookmarkEditor(w);
-    else if(id<11){
+    else if(id<int(std::size(pages))){
         if(id==internal()) showInternal(w); else openPage(w,id);
     }else if(id==20){SetFocus(edit);SendMessage(edit,EM_SETSEL,0,-1);}
     else if(id==21) appearance::manage(w);

@@ -1,3 +1,4 @@
+#include "ui/permissions.h"
 #include "navigation.h"
 #include "drag.h"
 #include "ui/controls.h"
@@ -71,6 +72,7 @@ void sleepTab(HWND w,int i){
     refresh(w);
 }
 void activate(HWND w,int index){
+    permissions::dismiss();
     static unsigned long long serial=0;
     tabs[index].used=++serial;
     tabs[index].sleeping=false;
@@ -120,6 +122,8 @@ void newTab(HWND w,bool reopen,bool priv){
     activate(w,count()-1);
 }
 void closeTab(HWND w,int index){
+    permissions::dismiss();
+    tabs[index].permissions.clear();
     dismiss(w);
 
     saveAddress();

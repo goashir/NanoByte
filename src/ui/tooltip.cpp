@@ -1,3 +1,4 @@
+#include "permissions.h"
 #include "../navigation.h"
 #include "controls.h"
 #include "surface.h"
@@ -43,6 +44,7 @@ std::wstring describe(HWND owner,int id){
     case back: return L"Back   Alt+Left";
     case forward: return L"Forward   Alt+Right";
     case reload: return L"Reload   Ctrl+R";
+    case permissions::button:return permissions::pending()?L"Permission requested":L"Site permissions";
     case selector: return L"Switch search mode   Ctrl+Down";
     case goAction: return L"Go   Enter";
     case globeAction: return L"Show suggestions";

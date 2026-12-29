@@ -1,3 +1,4 @@
+#include "permissions.h"
 #include "controls.h"
 #include "../navigation.h"
 #include "../drag.h"
@@ -5,6 +6,7 @@
 void runLoop(HWND w){
     MSG m;
     while(GetMessage(&m,nullptr,0,0)>0){
+        if(permissions::relay(w,m)) continue;
         tooltip::relay(w,m);
         if(drag::state.index>=0&&(m.message==WM_KEYDOWN||m.message==WM_SYSKEYDOWN)){
             ReleaseCapture();

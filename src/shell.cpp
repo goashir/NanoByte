@@ -1,10 +1,10 @@
+#include "ui/permissions.h"
 #include "navigation.h"
 #include "ui/controls.h"
 
 HBRUSH fieldBrush=CreateSolidBrush(field);
 HWND edit;
 HFONT ui, headingFont;
-bool animations=true;
 int dpi=96, width, addressEnd, hover=-1;
 Typography typeface;
 bool privateWindow=false,overflow=false;
@@ -35,9 +35,6 @@ void layout(HWND window) {
 }
 void scale(HWND window) {
     dpi=GetDpiForWindow(window);
-    BOOL motion=TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
-    animations=motion!=FALSE;
     HFONT old=ui;
     typeface.update();
     resetPageFont();
@@ -86,7 +83,7 @@ void placeAddress(){
     icons.zoomRight=showStar?31:7;
     icons.zoomWidth=zoomExpanded?98:tabs[active].zoom!=100?50:0;
     icons.actionOffset=(showStar?41:17)+(icons.zoomWidth?icons.zoomWidth+5:0);
-    icons.left=mode?98:GetWindowTextLength(edit)?45:20;
+    icons.left=mode?98:permissions::indicated()?79:GetWindowTextLength(edit)?45:20;
     int left=px(icons.left);
     int W=std::max(1,addressEnd-left-px(icons.actionOffset+20));
     RECT r{};
@@ -139,6 +136,7 @@ int hit(int x,int y) {
         if(abs(x-addressEnd+px(icons.actionOffset))<=px(12)) return icons.secondary;
         for(int i=0;i<3;i++)
             if(abs(x-addressEnd-px(22+i*34))<=px(16)) return back+i;
+        if(permissions::indicated()&&x>=px(43)&&x<px(77)) return permissions::button;
         if(icons.left>20&&x>=px(10)&&x<px(mode?94:42)) return selector;
         if(overflow&&abs(x-width+px(76))<=px(16)) return 36;
         for(int i=0;i<shown;i++) if(abs(x-width+px(toolOffset(i)))<=px(16)) return toolBase+i;

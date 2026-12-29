@@ -1,3 +1,4 @@
+#include "permissions.h"
 #include "controls.h"
 #include "../navigation.h"
 #include "../drag.h"
@@ -69,7 +70,7 @@ void tabMenu(HWND w,int i,POINT pt){
     if(cmd==22){
         saveAddress();snapshot();
         int n=count();
-        for(int k=0;k<n;k++) if(chosen(k)){ Tab copy=tabs[k];tabs.push_back(std::move(copy)); }
+        for(int k=0;k<n;k++) if(chosen(k)){ Tab copy=tabs[k];copy.permissions.clear();tabs.push_back(std::move(copy)); }
         animate(w);activate(w,count()-1);
     }
     if(cmd==23) windows::detach(w,i,{px(200),px(130)});
@@ -212,6 +213,7 @@ void pageMenu(HWND w,POINT p){
         {-1,L"View Page Source",L"Ctrl+U"},{-1,L"Inspect",L"F12"},
         {0,L"",L""},{-1,L"Translate This Page",L""},
         {44,L"Site information and permissions",L""},
+        {45,L"Simulate permission requests",L""},
         {42,L"Downloads",L"Ctrl+J"},{43,L"Extensions",L"\u203A"}
     },323);
     if(cmd==40) toggleMark(w);
@@ -219,6 +221,7 @@ void pageMenu(HWND w,POINT p){
     if(cmd==42) library::show(w,library::Downloads);
     if(cmd==43) manageTools(w,p);
     if(cmd==44) appearance::site(w);
+    if(cmd==45) permissions::simulate(w);
 }
 
 

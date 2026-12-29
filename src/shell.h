@@ -52,7 +52,7 @@ extern Typography typeface;
 extern std::wstring profile;
 extern std::filesystem::path profileRoot;
 extern bool privateWindow,overflow,bookmarksBar,full,header,liveTitles;
-extern bool animations;
+inline constexpr bool animations=true;
 extern WINDOWPLACEMENT previousPlacement;
 extern std::vector<int> order,buttons;
 extern int status[8],mode,shown,engine;

@@ -4,6 +4,7 @@
 #ifdef BROWSER_SMOKE_TEST
 #include <psapi.h>
 #include "src/ui/surface.h"
+#include "src/ui/permissions.h"
 #include "tests/graphics.inc"
 void paintTestMenu(HDC);
 int runChecks(HWND w,const std::wstring& options,int restored){
