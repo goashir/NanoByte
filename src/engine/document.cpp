@@ -99,7 +99,7 @@ struct Tree {
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
-        if(depth>96||++nodes>20000){m.limited=1;return;}
+        if(depth>domDepthLimit||++nodes>50000){m.limited=1;return;}
         if(node->type==LXB_DOM_NODE_TYPE_TEXT){
             auto& data=lxb_dom_interface_character_data(node)->data;
             auto value=str(data.data,data.length);

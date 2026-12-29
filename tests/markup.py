@@ -58,8 +58,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header('Location', '/unexpected.css')
             self.end_headers()
             return
+        elif self.path == '/expanded':
+            body = b'<!--' + b'x' * (300*1024) + b'--><p>After the old HTML limit</p>'
         elif self.path == '/large':
-            body = b'<title>Long</title><p dir=auto>' + 'سلام'.encode() + b'<p>line' * 40000
+            body = b'<title>Long</title><p dir=auto>' + 'سلام'.encode() + b'<p>line' * 12000 + b'<!--' + b'x' * (1024*1024) + b'-->'
         elif self.path == '/css':
             body = b"""<style>
             :root { --ink:#145879; --box:123px }

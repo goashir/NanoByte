@@ -6,7 +6,7 @@
 namespace downloads {struct Manager;}
 namespace session {struct Writer;}
 #include "engine/worker.h"
-namespace net { struct Page; }
+namespace net { struct Page; struct TabCache; }
 #include <string>
 #include <vector>
 
@@ -36,6 +36,15 @@ struct WorkerSlot : std::shared_ptr<web::Worker> {
     WorkerSlot(const WorkerSlot&) : Base() {}
     WorkerSlot& operator=(const WorkerSlot&){reset();return *this;}
 };
+struct TabCacheSlot : std::shared_ptr<net::TabCache> {
+    using Base=std::shared_ptr<net::TabCache>;
+    using Base::operator=;
+    TabCacheSlot()=default;
+    TabCacheSlot(TabCacheSlot&&)=default;
+    TabCacheSlot& operator=(TabCacheSlot&&)=default;
+    TabCacheSlot(const TabCacheSlot&) : Base() {}
+    TabCacheSlot& operator=(const TabCacheSlot&){reset();return *this;}
+};
 struct Tab {
     Identity uid=newIdentity();
     struct {
@@ -48,6 +57,7 @@ struct Tab {
     bool crashed=false,received=false;
     WorkerSlot worker;
     std::shared_ptr<net::Page> response;
+    TabCacheSlot cache;
     std::vector<PermissionDecision> permissions;
     std::wstring address;
     bool showSound=false, muted=false, privateMode=false, googleSearch=false;

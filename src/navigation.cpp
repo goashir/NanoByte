@@ -66,7 +66,10 @@ void startLoading(HWND w){
             InvalidateRect(w,nullptr,FALSE);
             return;
         }
-        if(network)t.response=net::fetch(t.location,t.privateMode,t.worker);
+        if(network){
+            if(!t.cache)t.cache=std::make_shared<net::TabCache>();
+            t.response=net::fetch(t.location,t.privateMode,t.worker,t.cache);
+        }
         t.load.request=t.worker;
         t.load.fraction=.04f;
         if(!ticking){
@@ -146,7 +149,7 @@ void tickLoads(HWND w,web::Time now){
             if(done&&!p.bytes.empty()){
                 if(p.document&&p.document->meta.pendingStyles){
                     if(!p.stylesDeadline){
-                        p.stylesDeadline=now+4000;
+                        p.stylesDeadline=now+8000;
                         net::requestStyles(t.response,t.privateMode);
                     }else if(now>=p.stylesDeadline){
                         p.stylesCancel.request_stop();
@@ -193,6 +196,13 @@ void tickLoads(HWND w,web::Time now){
             browser().events.emit({EventType::Ready,t.uid});
         }
         else pending=true;
+        if(i==active&&!IsIconic(w)){
+            RECT status{};
+            GetClientRect(w,&status);
+            status.top=std::max<LONG>(0,status.bottom-px(24));
+            status.right=std::min<LONG>(status.right,px(240));
+            InvalidateRect(w,&status,FALSE);
+        }
         if(!header||IsIconic(w)) continue;
         if(i==active){
             RECT bar{0,px(91),addressEnd,px(96)};
@@ -216,6 +226,7 @@ void stopLoading(HWND w){
     permissions::dismiss();
     browser().events.emit({EventType::Stopped,tabs[active].uid});
     tickLoads(w,GetTickCount64());
+    InvalidateRect(w,nullptr,FALSE);
     refresh(w);
 }
 void reloadPage(HWND w){

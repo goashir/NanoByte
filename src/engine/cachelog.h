@@ -1,7 +1,11 @@
 #pragma once
 #include <string>
+#include <deque>
+#include <memory>
+#include <cstddef>
 #include <vector>
 namespace net {
 struct CacheEvent { std::wstring name,time; };
-std::vector<CacheEvent> cacheLog(bool priv);
+struct TabCache { size_t hits=0,misses=0; std::deque<CacheEvent> log; };
+TabCache cacheSnapshot(const std::shared_ptr<TabCache>&,bool includeLog=false);
 }

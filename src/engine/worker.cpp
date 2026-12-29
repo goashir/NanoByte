@@ -24,7 +24,7 @@ struct Channel {
     LONG inputSize,ready,iconSize,iconReady;
     LONG stylesReady;
     unsigned sheetSizes[sheetLimit];
-    char input[htmlLimit];
+    char input[resourceBuffer];
     Packet output;
     std::uint32_t pixels[iconSide*iconSide];
     alignas(8) LONG64 requests,allowed,denied,granted;
@@ -139,12 +139,11 @@ struct Process final : Worker {
     // network producer can race, but only one may publish.
     std::atomic<bool> stylesSent=false;
     void submitStyles(const Sheets& sheets) override {
-        static_assert(sheetLimit*textLimit<=htmlLimit);
         if(stylesSent.exchange(true))return;
         for(unsigned i=0;i<sheetLimit;++i){
-            auto size=sheets[i].size()<=textLimit?unsigned(sheets[i].size()):0;
+            auto size=sheets[i].size()<=sheetBytes?unsigned(sheets[i].size()):0;
             data->sheetSizes[i]=size;
-            if(size)memcpy(data->input+i*textLimit,sheets[i].data(),size);
+            if(size)memcpy(data->input+i*sheetBytes,sheets[i].data(),size);
         }
         InterlockedExchange(&data->stylesReady,1);
         SetEvent(changed);
@@ -279,8 +278,8 @@ int runWorker(const wchar_t* args){
                 Sheets sheets;
                 for(unsigned i=0;i<sheetLimit;++i){
                     auto n=c->sheetSizes[i];
-                    if(n>textLimit)return 6;
-                    sheets[i].assign(c->input+i*textLimit,n);
+                    if(n>sheetBytes)return 6;
+                    sheets[i].assign(c->input+i*sheetBytes,n);
                 }
                 parser->apply(sheets);
                 pending=true;

@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include "dns.h"
+#include "cachelog.h"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -32,7 +33,10 @@ struct Session {
     virtual ~Session()=default;
     virtual std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool)=0;
 };
+enum class Stage { Queued, Cache, Dns, Connect, Waiting, Receiving };
 struct Response : Metadata {
+    std::atomic<Stage>* progress=nullptr;
+    void stage(Stage value){if(progress)progress->store(value,std::memory_order_relaxed);}
     bool noRedirect=false;
     std::shared_ptr<Session> session;
     std::unique_ptr<Stream> stream;
@@ -50,6 +54,8 @@ struct Page {
     std::atomic<bool> done=false;
     std::stop_source cancel;
     std::atomic<unsigned> percent=0;
+    std::atomic<Stage> stage=Stage::Queued;
+    std::shared_ptr<TabCache> cache;
     std::wstring title,body,url,mime;
     std::string bytes;
     bool truncated=false;
@@ -74,7 +80,7 @@ std::wstring proxy();
 void configure(bool,const std::wstring&);
 void clear(bool priv);
 void shutdown();
-std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={});
+std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={});
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
 void requestStyles(const std::shared_ptr<Page>&,bool);
 }

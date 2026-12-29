@@ -135,7 +135,7 @@ struct Layout {
             }
             flush();
             if(s.kind==Kind::Close){close();continue;}
-            if(s.kind!=Kind::Open||stack.size()>98)break;
+            if(s.kind!=Kind::Open||stack.size()>web::domDepthLimit+2)break;
             auto& parent=stack.back();
             if(stack.size()<=2&&s.background)paper=s.background;
             float edges=float(2*s.border+s.padding[1]+s.padding[3]);

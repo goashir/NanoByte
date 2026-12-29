@@ -340,6 +340,7 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
         for(auto& c:j.host)c=towlower(c);
         std::string addresses;
         j.resolvedOn=networkId();
+        r.stage(route.empty()?Stage::Dns:Stage::Connect);
         if(route.empty()&&!dns.resolve(j.host,u.nPort,addresses)){
             r.error=L"DNS lookup failed";return {};
         }
@@ -351,6 +352,7 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
            curl_easy_setopt(j.easy,CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS,200L)){r.error=L"Cannot prepare HTTP request";return {};}
         {
             std::unique_lock lock(guard);
+            r.stage(Stage::Waiting);
             jobs.push_back(stream->job);
             wake();
             if(!j.changed.wait(lock,r.stop,[&]{return j.headersReady||j.done;}))return {};

@@ -8,7 +8,7 @@ namespace web {
 // favicon bytes and all codec state stay in the tab's sandbox during decode.
 bool decodeIcon(const char* bytes,unsigned size,std::uint32_t* pixels){
     using Microsoft::WRL::ComPtr;
-    if(!size||size>htmlLimit)return false;
+    if(!size||size>iconLimit)return false;
     auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     if(FAILED(init))return false;
     struct Cleanup {~Cleanup(){CoUninitialize();}} cleanup;

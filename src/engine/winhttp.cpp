@@ -107,8 +107,10 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
         if(!WinHttpSetOption(request.h,WINHTTP_OPTION_DECOMPRESSION,&compression,sizeof(compression)))return fail();
     }
     if(r.interrupted()){r.error=L"Session changed";return {};}
-    if(!WinHttpSendRequest(request.h,headers.empty()?nullptr:headers.c_str(),DWORD(headers.size()),nullptr,0,0,0)||
-       !WinHttpReceiveResponse(request.h,nullptr))return fail();
+    r.stage(Stage::Connect);
+    if(!WinHttpSendRequest(request.h,headers.empty()?nullptr:headers.c_str(),DWORD(headers.size()),nullptr,0,0,0))return fail();
+    r.stage(Stage::Waiting);
+    if(!WinHttpReceiveResponse(request.h,nullptr))return fail();
     DWORD n=sizeof(r.status);
     if(!WinHttpQueryHeaders(request.h,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&r.status,&n,nullptr))return fail();
     std::wstring actual(32768,0);n=DWORD(actual.size()*2);

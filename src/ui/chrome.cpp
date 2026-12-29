@@ -304,7 +304,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
     }
     if(logWidth()){
         if(hover==38)pill(W-157,54,108,34,8,0x22ffffff);
-        auto stats=net::stats(tabs[active].privateMode);
+        auto stats=net::cacheSnapshot(tabs[active].cache);
         auto& small=fontFor(typeface.body.lfFaceName,11.f,FontStyleRegular,UnitPixel);
         format.SetAlignment(StringAlignmentCenter);
         for(int i=0;i<2;++i){
@@ -480,6 +480,39 @@ void paintContent(HWND w,HDC dc,RECT dirty){
     int saved=SaveDC(dc);
     if(list) ExcludeClipRect(dc,next.left,next.top,next.right,next.bottom);
     if(RectVisible(dc,&dirty)) paintPage(w,dc,dirty);
+    const auto& tab=tabs[active];
+    if(tab.load){
+        const wchar_t* status=L"Preparing page…";
+        if(const auto& response=tab.response){
+            if(response->done){
+                status=response->stylesDeadline&&(!response->document||!response->document->meta.complete)
+                    ?L"Loading stylesheets…":L"Rendering page…";
+            }else{
+                switch(response->stage.load(std::memory_order_relaxed)){
+                case net::Stage::Cache: status=L"Checking cache…";break;
+                case net::Stage::Dns: status=L"Resolving DNS…";break;
+                case net::Stage::Connect: status=L"Connecting…";break;
+                case net::Stage::Waiting: status=L"Waiting for server…";break;
+                case net::Stage::Receiving: status=L"Receiving page…";break;
+                default:break;
+                }
+            }
+        }
+        RECT client{};
+        GetClientRect(w,&client);
+        RECT badge{0,client.bottom-px(24),std::min<LONG>(client.right,px(240)),client.bottom};
+        if(RectVisible(dc,&badge)){
+            SelectObject(dc,ui);
+            SetBkMode(dc,TRANSPARENT);
+            SetTextColor(dc,appearance::color(RGB(238,232,248)));
+            SIZE size{};
+            GetTextExtentPoint32(dc,status,int(wcslen(status)),&size);
+            badge.right=std::min<LONG>(badge.right,size.cx+px(16));
+            FillRect(dc,&badge,fieldBrush);
+            badge.left+=px(8);
+            DrawText(dc,status,-1,&badge,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
+        }
+    }
     RestoreDC(dc,saved);
     if(list) drawResults(w,dc);
     lastResults=next;

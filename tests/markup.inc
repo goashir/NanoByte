@@ -118,5 +118,21 @@ if(options.starts_with(L"--markup=")){
     navigate(w,base+L"/bad-utf8");
     auto invalid=wait();
     if(!invalid||text(*invalid)!=L"A\ufffd\ufffdB\ufffd\ufffd\ufffdC\ufffd")return 124;
+    navigate(w,base+L"/expanded");
+    auto expanded=wait();
+    if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;
+    auto counts=net::cacheSnapshot(tabs[active].cache);
+    if(!counts.hits||!counts.misses)return 131;
+    auto originalId=tabs[active].uid;
+    newTab(w);
+    auto empty=net::cacheSnapshot(tabs[active].cache);
+    if(empty.hits||empty.misses)return 132;
+    auto original=std::find_if(tabs.begin(),tabs.end(),[&](auto& tab){return tab.uid==originalId;});
+    closeTab(w,int(original-tabs.begin()));
+    newTab(w,true);
+    auto reopened=wait();
+    if(!reopened||text(*reopened)!=L"After the old HTML limit")return 133;
+    auto restored=net::cacheSnapshot(tabs[active].cache);
+    if(restored.hits!=counts.hits+1||restored.misses!=counts.misses)return 134;
     return 0;
 }

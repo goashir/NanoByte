@@ -7,10 +7,11 @@
 #include <vector>
 
 namespace web {
-constexpr unsigned htmlLimit=256*1024, textLimit=64*1024;
-constexpr unsigned sheetLimit=4;
+constexpr unsigned htmlLimit=1024*1024, textLimit=64*1024, iconLimit=256*1024;
+constexpr unsigned sheetLimit=8, sheetBytes=128*1024, domDepthLimit=160;
+constexpr unsigned resourceBuffer=htmlLimit>sheetLimit*sheetBytes?htmlLimit:sheetLimit*sheetBytes;
 using Sheets=std::array<std::string,sheetLimit>;
-constexpr unsigned itemLimit=4096, charLimit=192*1024, iconSide=32;
+constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 struct Span { unsigned start=0,length=0; };
 enum class Kind : unsigned { Open,Close,Text,Break };
 enum Flags : unsigned {

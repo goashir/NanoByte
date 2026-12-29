@@ -465,7 +465,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             case 38:{
                 POINT p{width-px(49),px(92)};ClientToScreen(w,&p);
                 std::vector<MenuRow> items;
-                for(auto& row:net::cacheLog(tabs[active].privateMode))items.push_back({1,row.name,row.time});
+                for(auto& row:net::cacheSnapshot(tabs[active].cache,true).log)items.push_back({1,row.name,row.time});
                 if(items.empty())items.push_back({1,L"No HTTP requests yet",L""});
                 trackPopup(w,p,std::move(items),370,true);break;
             }
