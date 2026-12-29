@@ -1,4 +1,6 @@
 if(options.starts_with(L"--markup=")){
+    extern bool checkIncrementalLayout();
+    if(!checkIncrementalLayout())return 135;
     const auto base=L"http://127.0.0.1:"+options.substr(9);
     if(_wgetenv(L"NANOBYTE_TEST_WINHTTP"))net::setBackend(net::Backend::WinHttp);
     net::configure(false,L"direct");

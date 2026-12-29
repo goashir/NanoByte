@@ -143,6 +143,8 @@ void tickLoads(HWND w,web::Time now){
             load.fraction=done?1.f:std::max(.04f,p.percent/100.f);
             web::Document update;
             if(t.worker->collect(update)){
+                if(p.document)
+                    update.previousLayout=p.document->layout?p.document:p.document->previousLayout;
                 p.document=std::make_shared<web::Document>(std::move(update));
                 if(i==active)InvalidateRect(w,nullptr,FALSE);
             }

@@ -43,6 +43,7 @@ struct Document {
     std::wstring text,title,icon;
     std::vector<Item> items;
     std::shared_ptr<Layout> layout;
+    std::shared_ptr<const Document> previousLayout;
     std::wstring_view read(Span span) const {
         if(span.start>text.size()||span.length>text.size()-span.start)return {};
         return std::wstring_view(text).substr(span.start,span.length);

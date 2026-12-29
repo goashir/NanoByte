@@ -11,6 +11,7 @@ using Microsoft::WRL::ComPtr;
 namespace {
 struct Graphics {
     ComPtr<IDWriteFactory> write;
+    ComPtr<IDWriteTextFormat> documentFormat;
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1DCRenderTarget> target;
     unsigned generation=0;
@@ -29,7 +30,8 @@ struct Graphics {
 Graphics graphics;
 struct Run {DWRITE_TEXT_RANGE range;const Item* item;};
 struct Line {
-    float x,y,height;
+    float x,y,height,width;
+    unsigned alignmentFlags;
     ComPtr<IDWriteTextLayout> layout;
     std::vector<Run> runs;
 };
@@ -67,13 +69,15 @@ struct Layout {
         if(!b)graphics.target->CreateSolidColorBrush(rgba(value),b.GetAddressOf());
         return b.Get();
     }
-    void build(const Document& doc,float available,float factor){
+    void build(const Document& doc,float available,float factor,const Document* previous){
         width=available;scale=factor;generation=graphics.generation;
-        ComPtr<IDWriteTextFormat> format;
-        if(FAILED(graphics.write->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,16,L"fa-IR",&format)))return;
-        format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-        if(doc.meta.limited)truncated=format;
+        if(!graphics.documentFormat){
+            if(FAILED(graphics.write->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,16,L"fa-IR",&graphics.documentFormat)))return;
+            graphics.documentFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        }
+        auto format=graphics.documentFormat.Get();
+        if(doc.meta.limited)truncated=graphics.documentFormat;
         std::vector<Frame> stack{{0,width,0,nullptr}};
         float y=0;
         std::wstring text;
@@ -81,11 +85,29 @@ struct Layout {
         auto flush=[&]{
             if(text.empty())return;
             auto& frame=stack.back();
-            Line line{frame.x,y,0,{},{}};
-            if(SUCCEEDED(graphics.write->CreateTextLayout(text.data(),UINT32(text.size()),format.Get(),
+            constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right;
+            auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
+            Line line{frame.x,y,0,frame.width,flags,{},{}};
+            // Reuse shaping even when preceding content moves this paragraph.
+            if(previous&&lines.size()<previous->layout->lines.size()){
+                const auto& old=previous->layout->lines[lines.size()];
+                constexpr unsigned appearance=Bold|Italic|Underline;
+                bool same=old.width==frame.width&&old.alignmentFlags==flags&&old.runs.size()==spans.size();
+                for(size_t i=0;same&&i<spans.size();++i){
+                    const auto& a=*old.runs[i].item;
+                    const auto& b=*spans[i].item;
+                    same=a.kind==b.kind&&a.size==b.size&&a.color==b.color&&
+                        (a.flags&appearance)==(b.flags&appearance)&&
+                        previous->read(a.text)==doc.read(b.text)&&previous->read(a.font)==doc.read(b.font);
+                }
+                if(same){
+                    line.layout=old.layout;
+                    line.height=old.height;
+                }
+            }
+            if(!line.layout&&SUCCEEDED(graphics.write->CreateTextLayout(text.data(),UINT32(text.size()),format,
                 std::max(1.f,frame.width),1000000.f,&line.layout))){
                 auto layout=line.layout.Get();
-                auto flags=frame.style?frame.style->flags:spans.front().item->flags;
                 bool rtl=flags&Rtl;
                 if(flags&AutoDirection)rtl=firstStrongRtl(text,rtl);
                 layout->SetReadingDirection(rtl?DWRITE_READING_DIRECTION_RIGHT_TO_LEFT:DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
@@ -105,9 +127,11 @@ struct Layout {
                 DWRITE_TEXT_METRICS metrics{};
                 layout->GetMetrics(&metrics);
                 line.height=metrics.height;
+            }
+            if(line.layout){
+                y+=line.height;
                 line.runs=std::move(spans);
                 lines.push_back(std::move(line));
-                y+=metrics.height;
             }
             text.clear();spans.clear();
         };
@@ -170,11 +194,10 @@ struct Layout {
         }
         auto ink=brush(0xff202124);
         if(!ink)return;
-        for(auto& line:lines){
-            if(line.y>last)break;
-            if(line.y+line.height<first)continue;
-            target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
-        }
+        auto visible=std::lower_bound(lines.begin(),lines.end(),first,
+            [](const Line& line,float y){return line.y+line.height<y;});
+        for(;visible!=lines.end()&&visible->y<=last;++visible)
+            target->DrawTextLayout(D2D1::Point2F(visible->x,visible->y),visible->layout.Get(),ink);
         if(last>=height-42&&truncated){
             auto area=D2D1::RectF(0,height-42,width,height);
             if(auto fill=brush(0xff302449))target->FillRectangle(area,fill);
@@ -190,6 +213,32 @@ struct Layout {
 
 void releaseDocumentGraphics(){web::graphics={};}
 
+#ifdef BROWSER_SMOKE_TEST
+bool checkIncrementalLayout(){
+    if(!web::graphics.init())return false;
+    auto build=[](std::wstring_view first,const web::Document* previous){
+        web::Document doc;
+        for(auto text:{first,std::wstring_view(L"متن ثابت")}){
+            web::Item open, run, close;
+            open.kind=web::Kind::Open;
+            close.kind=web::Kind::Close;
+            run.text={unsigned(doc.text.size()),unsigned(text.size())};
+            doc.text+=text;
+            doc.items.insert(doc.items.end(),{open,run,close});
+        }
+        doc.layout=std::make_shared<web::Layout>();
+        doc.layout->build(doc,240,1,previous);
+        return doc;
+    };
+    auto initial=build(L"Before",nullptr);
+    auto changed=build(L"A different label\nwith two lines", &initial);
+    auto& old=initial.layout->lines;
+    auto& next=changed.layout->lines;
+    return old.size()==2&&next.size()==2&&old[0].layout.Get()!=next[0].layout.Get()&&
+           old[1].layout.Get()==next[1].layout.Get()&&old[1].y<next[1].y;
+}
+#endif
+
 bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     auto& gfx=web::graphics;
     if(!gfx.init())return false;
@@ -199,7 +248,9 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     auto& layout=doc.layout;
     if(!layout||layout->width!=available||layout->scale!=scale||layout->generation!=gfx.generation){
         layout=std::make_shared<web::Layout>();
-        layout->build(doc,available,scale);
+        auto previous=std::move(doc.previousLayout);
+        if(previous&&previous->layout->generation!=gfx.generation)previous.reset();
+        layout->build(doc,available,scale,previous.get());
     }
     RECT client;GetClientRect(window,&client);
     int top=header?px(bookmarksBar?128:96):0;
