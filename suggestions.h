@@ -1,10 +1,10 @@
 #pragma once
-enum Source { Saved, Visit, OpenTab, Google };
+enum Source { Saved, Visit, OpenTab, Google, Search };
 struct Result {
     Source source;
     Site site;
     int tab=-1;
-    int height() const { return px(source==Google?32:49); }
+    int height() const { return px(source==Google?32:34); }
 };
 std::vector<Result> results;
 int chosen=-1, topRow=0;
@@ -22,6 +22,36 @@ std::wstring host(std::wstring url){
     if(start!=url.npos) url.erase(0,start+3);
     if(url.starts_with(L"www.")) url.erase(0,4);
     return url.substr(0,url.find(L'/'));
+}
+#include <memory>
+std::map<std::wstring,std::unique_ptr<Gdiplus::Bitmap>> favicons;
+Gdiplus::Bitmap* favicon(std::wstring name){
+    using namespace Gdiplus;
+    if(name.empty()||name.size()>180||name.find(L'.')==name.npos||
+       name.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")!=name.npos) return nullptr;
+    if(auto it=favicons.find(name);it!=favicons.end()) return it->second.get();
+    if(favicons.size()>=128) favicons.clear();
+    auto& cached=favicons[name];
+    for(auto ext:{L".png",L".ico"}){
+        auto path=markFile().parent_path()/L"favicons"/(name+ext);
+        std::error_code ec;
+        if(std::filesystem::file_size(path,ec)>512*1024||ec) continue;
+        Bitmap image(path.c_str());
+        if(image.GetLastStatus()!=Ok||!image.GetWidth()||image.GetWidth()>1024||image.GetHeight()>1024) continue;
+        cached=std::make_unique<Bitmap>(32,32,PixelFormat32bppPARGB);
+        Graphics g(cached.get());
+        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+        g.DrawImage(&image,0,0,32,32);
+        break;
+    }
+    return cached.get();
+}
+int section(int i){
+    if(results[i].source==Search) return 0;
+    return results[i].source==Google?2:1;
+}
+int heading(int i){
+    return section(i)&&(i==topRow||section(i)!=section(i-1))?px(23):0;
 }
 void suggest(HWND w){
     auto q=inputText();
@@ -50,7 +80,8 @@ void suggest(HWND w){
         }
     }
     if((mode==0||mode==3)&&!q.empty()){
-        int pos=mode==3?0:std::min(3,int(results.size()));
+        results.insert(results.begin(),Result{Search,{q,q}});
+        int pos=std::min(7,int(results.size()));
         std::vector<std::wstring> phrases={q};
         for(auto& h:history){
             auto name=host(h.url);
@@ -58,9 +89,9 @@ void suggest(HWND w){
             if(phrases.size()>=3) break;
         }
         for(auto suffix:{L" news",L" review",L" فارسی",L" قیمت"}) phrases.push_back(q+suffix);
-        int limit=mode==3?int(phrases.size()):2;
-        for(int i=0;i<limit;++i)
-            results.insert(results.begin()+pos+i,Result{Google,{phrases[i],phrases[i]}});
+        int limit=mode==3?int(phrases.size()):4;
+        for(int i=1;i<limit;++i)
+            results.insert(results.begin()+pos+i-1,Result{Google,{phrases[i],phrases[i]}});
     }
     dropdown=true;
     InvalidateRect(w,nullptr,FALSE);
@@ -68,15 +99,19 @@ void suggest(HWND w){
 int bottomRow(HWND w){
     RECT r;
     GetClientRect(w,&r);
-    int end=topRow, y=px(104);
-    while(end<int(results.size())&&end<topRow+8&&y+results[end].height()<=r.bottom-px(10))
-        y+=results[end++].height();
+    int end=topRow, y=px(108);
+    while(end<int(results.size())&&end<topRow+10&&y+heading(end)+results[end].height()<=r.bottom-px(10))
+        { y+=heading(end)+results[end].height(); ++end; }
     return end;
 }
 int rowAt(HWND w,int x,int y){
     if(!dropdown||x<px(8)||x>=addressEnd||y<px(100)) return -1;
-    int pos=px(100),end=bottomRow(w);
-    for(int i=topRow;i<end;i++) if(y<(pos+=results[i].height())) return i;
+    int pos=px(102),end=bottomRow(w);
+    for(int i=topRow;i<end;++i){
+        pos+=heading(i);
+        if(y<pos) return -1;
+        if(y<(pos+=results[i].height())) return i;
+    }
     return -1;
 }
 void moveChoice(HWND w,int delta){
@@ -104,12 +139,12 @@ void accept(HWND w){
     SetWindowText(edit,item.site.url.c_str());
     syncing=false;
     SendMessage(edit,EM_SETSEL,0,-1);
-    if(item.source!=Google&&mode!=2) remember(item.site);
+    if(item.source!=Google&&item.source!=Search&&mode!=2) remember(item.site);
 }
 void drawResults(HWND w,HDC dc){
     using namespace Gdiplus;
-    int end=bottomRow(w), height=px(10);
-    for(int i=topRow;i<end;++i) height+=results[i].height();
+    int end=bottomRow(w), height=px(12);
+    for(int i=topRow;i<end;++i) height+=heading(i)+results[i].height();
     if(results.empty()) height=px(52);
     int W=addressEnd-px(8);
     HDC h=CreateCompatibleDC(dc);
@@ -117,41 +152,80 @@ void drawResults(HWND w,HDC dc){
     auto old=SelectObject(h,bm);
     {
         Graphics g(h);
-        g.Clear(Color(0xff262235));
+        g.Clear(Color(0xff1c1b22));
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+        auto box=[&](int x,int y,int width,int ht,int r,ARGB color,bool border=false){
+            GraphicsPath path;
+            int d=px(r*2);
+            path.AddArc(x,y,d,d,180.f,90.f);
+            path.AddArc(x+width-d,y,d,d,270.f,90.f);
+            path.AddArc(x+width-d,y+ht-d,d,d,0.f,90.f);
+            path.AddArc(x,y+ht-d,d,d,90.f,90.f);
+            path.CloseFigure();
+            SolidBrush bg(color);
+            g.FillPath(&bg,&path);
+            if(border){ Pen edge(0xff726497); g.DrawPath(&edge,&path); }
+        };
+        box(1,1,W-3,height-3,10,0xff2e2557,true);
         Font title(L"Segoe UI",float(px(14)),FontStyleRegular,UnitPixel);
         Font small(L"Segoe UI",float(px(12)),FontStyleRegular,UnitPixel);
-        Font icon(L"Segoe MDL2 Assets",float(px(15)),FontStyleRegular,UnitPixel);
+        Font icon(L"Segoe MDL2 Assets",float(px(14)),FontStyleRegular,UnitPixel);
         StringFormat fmt;
         fmt.SetFormatFlags(StringFormatFlagsNoWrap);
         fmt.SetTrimming(StringTrimmingEllipsisCharacter);
         fmt.SetLineAlignment(StringAlignmentCenter);
-        auto label=[&](const std::wstring& text,Font& f,ARGB color,int x,int y,int ht){
+        auto label=[&](const std::wstring& text,Font& f,ARGB color,int x,int y,int ht,int maxWidth){
+            if(maxWidth<=0) return;
             SolidBrush brush(color);
-            g.DrawString(text.c_str(),-1,&f,RectF(x,y,W-x-px(12),ht),&fmt,&brush);
+            g.DrawString(text.c_str(),-1,&f,RectF(x,y,maxWidth,ht),&fmt,&brush);
         };
-        int y=px(4);
-        if(results.empty()) label(L"No matches",title,0xffb7aecb,px(16),0,height);
+        int y=px(6);
+        if(results.empty()) label(L"No matches",title,0xffb7aecb,px(16),0,height,W-px(32));
         for(int i=topRow;i<end;++i){
             auto& r=results[i];
-            int ht=r.height();
-            if(i==chosen){
-                SolidBrush highlight(0xff4b386e);
-                g.FillRectangle(&highlight,px(4),y,W-px(8),ht);
+            int ht=r.height(),head=heading(i);
+            if(head){
+                label(section(i)==2?L"Google suggestions":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
+                      small,0xffede7ff,px(12),y,head,W-px(24));
+                y+=head;
             }
-            if(r.source==Google){
-                label(L"G",small,0xffaaa0bf,px(19),y,ht);
-                label(r.site.title,small,0xffb6aec9,px(46),y,ht);
+            if(i==chosen||(chosen<0&&r.source==Search)) box(px(6),y,W-px(12),ht,7,0xff483d72);
+            int x=px(44), room=W-x-px(14);
+            if(r.source==Google||r.source==Search){
+                bool primary=r.source==Search;
+                label(primary?L"\uE721":L"G",primary?icon:small,0xffcbc1e6,px(16),y,ht,px(22));
+                label(r.site.title+(primary?L"  —  Search with Google":L""),primary?title:small,
+                      primary?0xfffaf7ff:0xffc7bcdf,x,y,ht,room);
             }else{
-                label(r.source==Saved?L"\uE735":r.source==Visit?L"\uE81C":L"\uE8B1",icon,
-                    r.source==Saved?0xffffce66:0xffbaa2eb,px(16),y,ht);
-                label(r.site.title,title,0xfff1ecff,px(46),y+px(3),px(22));
-                label(r.site.url.empty()?L"about:blank":r.site.url,small,0xffb4a1db,px(46),y+px(24),px(20));
+                auto name=host(r.site.url);
+                int iy=y+(ht-px(16))/2;
+                if(auto image=favicon(name)) g.DrawImage(image,px(15),iy,px(16),px(16));
+                else{
+                    unsigned hash=0;
+                    for(auto c:name) hash=hash*31+c;
+                    constexpr ARGB colors[]={0xff9262de,0xff2c80b9,0xffb94574,0xff287f80,0xff6859c7};
+                    box(px(15),iy,px(16),px(16),5,colors[hash%5]);
+                    std::wstring initial(1,name.empty()?L'?':wchar_t(towupper(name[0])));
+                    fmt.SetAlignment(StringAlignmentCenter);
+                    label(initial,small,0xffffffff,px(15),iy,px(16),px(16));
+                    fmt.SetAlignment(StringAlignmentNear);
+                }
+                if(r.source==Saved){
+                    label(L"\uE735",icon,0xffffce66,x,y,ht,px(20));
+                    x+=px(20); room-=px(20);
+                }
+                auto url=r.site.url.empty()?std::wstring(L"about:blank"):r.site.url;
+                if(url.starts_with(L"https://")) url.erase(0,8);
+                RectF bounds;
+                g.MeasureString(r.site.title.c_str(),-1,&title,PointF(0,0),&bounds);
+                int span=std::min(room*58/100,int(bounds.Width)+px(4));
+                label(r.site.title,title,0xfff6f2ff,x,y,ht,span);
+                label(L"—",small,0xff9f94bd,x+span,y,ht,px(20));
+                label(url,small,0xff54e3f2,x+span+px(20),y,ht,room-span-px(20));
             }
             y+=ht;
         }
-        Pen edge(0xff54476d);
-        g.DrawRectangle(&edge,0,0,W-1,height-1);
     }
     BitBlt(dc,px(8),px(96),W,height,h,0,0,SRCCOPY);
     SelectObject(h,old);

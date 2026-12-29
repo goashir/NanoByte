@@ -410,26 +410,17 @@ void transfer(HWND w,bool importing){
     }
     if(!ok) MessageBox(w,importing?L"Use a UTF-8 text file with one address per line (up to 1 MB and 1000 tabs).":L"Could not save tab addresses.",L"Browser",MB_ICONWARNING);
 }
+#include "action_menu.h"
 void showMenu(HWND w){
-    HMENU m=CreatePopupMenu();
-    AppendMenu(m,0,1,L"New tab\tCtrl+T");
-    AppendMenu(m,closed.empty()?MF_GRAYED:0,2,L"Reopen closed tab\tCtrl+Shift+T");
-    AppendMenu(m,0,3,L"Close tab\tCtrl+W");
-    AppendMenu(m,MF_SEPARATOR,0,nullptr);
-    AppendMenu(m,0,5,L"Private Tab\tCtrl+Shift+P");
-    AppendMenu(m,0,6,L"Import Data...");
-    AppendMenu(m,0,7,L"Export Data...");
-    AppendMenu(m,MF_SEPARATOR,0,nullptr);
-    AppendMenu(m,0,8,L"Settings");
-    AppendMenu(m,0,9,L"Advanced");
-    AppendMenu(m,0,10,L"Extensions");
-    AppendMenu(m,0,11,L"About");
-    AppendMenu(m,0,12,full?L"Exit fullscreen\tF11":L"Fullscreen\tF11");
-    AppendMenu(m,0,4,L"Exit\tAlt+F4");
-    POINT p{width-px(5),px(96)};
+    POINT p{width-px(5),px(91)};
     ClientToScreen(w,&p);
-    int command=TrackPopupMenu(m,TPM_RIGHTALIGN|TPM_RETURNCMD,p.x,p.y,0,w,nullptr);
-    DestroyMenu(m);
+    int command=trackActions(w,p);
+    if(command==13||command==14){
+        SetFocus(edit);
+        SendMessage(edit,EM_SETSEL,0,-1);
+        changeMode(w,command==13?1:0);
+        if(command==14) std::erase_if(results,[](const Result& r){ return r.source!=Saved; });
+    }
     if(command==1||command==2) newTab(w,command==2);
     if(command==3) closeTab(w,active);
     if(command==5) newTab(w,false,true);
@@ -643,6 +634,19 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
 }
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg){
+    case WM_MEASUREITEM:{
+        auto& m=*reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
+        if(m.CtlType!=ODT_MENU||!m.itemData||m.itemData>std::size(actions)) break;
+        m.itemWidth=px(296);
+        m.itemHeight=px(actions[m.itemData-1].command?28:9);
+        return TRUE;
+    }
+    case WM_DRAWITEM:{
+        auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if(d.CtlType!=ODT_MENU||!d.itemData||d.itemData>std::size(actions)) break;
+        drawMenuRow(d);
+        return TRUE;
+    }
     case WM_NCCALCSIZE:
         if(wp && IsZoomed(w)){
             MONITORINFO mi{};
@@ -906,6 +910,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     DwmSetWindowAttribute(w,33,&roundCorners,sizeof(roundCorners));
     loadMarks();
     if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"Browser",MB_ICONWARNING);
+    std::error_code dirError;
+    std::filesystem::create_directories(markFile().parent_path()/L"favicons",dirError);
     std::ifstream config(markFile().parent_path()/L"toolbar.txt");
     for(auto& state:status){
         int value;
@@ -968,6 +974,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     }
     if(db) sqlite3_close(db);
     DeleteObject(ui);  DeleteObject(fieldBrush);
+    favicons.clear();
     Gdiplus::GdiplusShutdown(token);
     return 0;
 }
