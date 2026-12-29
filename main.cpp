@@ -189,6 +189,7 @@ void fullscreen(HWND w){
 struct Tab {
     std::wstring address;
     bool showSound=false, muted=false, privateMode=false, googleSearch=false;
+    int zoom=100;
 };
 std::vector<Tab> tabs(1), closed;
 int active=0, first=0, pressed=-1;
@@ -263,11 +264,14 @@ auto& marks(){ return tabs[active].privateMode?privateMarks:bookmarks; }
 // When present, the bookmark star stays at the right edge.
 enum class PageKind { Home, Google, Site };
 constexpr int goAction=30, globeAction=31, installAction=32, star=7;
+constexpr int zoomLess=33, zoomBadge=34, zoomMore=35;
+constexpr UINT zoomTimer=8;
+bool zoomExpanded=false;
 struct AddressIcons {
     PageKind kind=PageKind::Home;
     bool saved=false;
     int primary=goAction, secondary=-1;
-    int left=20;
+    int left=20, zoomRight=0, zoomWidth=0, actionOffset=17;
 } icons;
 PageKind pageKind(){
     if(mode==3||tabs[active].googleSearch) return PageKind::Google;
@@ -295,16 +299,26 @@ void placeAddress(){
     int pageAction=icons.kind==PageKind::Home?goAction:
                    icons.kind==PageKind::Google?globeAction:installAction;
     bool showStar=icons.saved||icons.kind==PageKind::Site;
-    icons.primary=showStar?star:pageAction;
-    icons.secondary=showStar?pageAction:-1;
+    icons.primary=showStar?star:-1;
+    icons.secondary=pageAction;
+    icons.zoomRight=showStar?31:7;
+    icons.zoomWidth=zoomExpanded?98:tabs[active].zoom!=100?50:0;
+    icons.actionOffset=(showStar?41:17)+(icons.zoomWidth?icons.zoomWidth+5:0);
     icons.left=mode?98:GetWindowTextLength(edit)?45:20;
     int left=px(icons.left);
-    int W=std::max(1,addressEnd-left-px(icons.secondary<0?37:61));
+    int W=std::max(1,addressEnd-left-px(icons.actionOffset+20));
     RECT r{};
     GetWindowRect(edit,&r);
     MapWindowPoints(nullptr,GetParent(edit),reinterpret_cast<POINT*>(&r),2);
     if(r.left!=left||r.top!=px(61)||r.right-r.left!=W||r.bottom-r.top!=px(21))
         MoveWindow(edit,left,px(61),W,px(21),TRUE);
+}
+void changeZoom(HWND w,int delta){
+    int& zoom=tabs[active].zoom;
+    zoom=delta?std::clamp(zoom+delta,30,300):100;
+    zoomExpanded=SetTimer(w,zoomTimer,2000,nullptr)!=0;
+    reveal(w,true);
+    refresh(w);
 }
 std::filesystem::path markFile(){
     auto root=_wgetenv(L"LOCALAPPDATA");
@@ -373,6 +387,8 @@ void changeMode(HWND w,int value){
     suggest(w);
 }
 void activate(HWND w,int index){
+    KillTimer(w,zoomTimer);
+    zoomExpanded=false;
     dismiss(w);
     if(mode){ mode=0; layout(w); }
     syncing=true;
@@ -443,8 +459,14 @@ int hit(int x,int y) {
     if(!header||x<0||x>=width||y<0) return -1;
     if(y>=px(46)){
         if(abs(y-px(71))>px(16)) return -1;
-        if(abs(x-addressEnd+px(17))<=px(12)) return icons.primary;
-        if(abs(x-addressEnd+px(41))<=px(12)) return icons.secondary;
+        if(icons.primary==star&&abs(x-addressEnd+px(17))<=px(12)) return star;
+        int offset=addressEnd-x-px(icons.zoomRight);
+        if(icons.zoomWidth&&offset>=0&&offset<px(icons.zoomWidth)){
+            if(zoomExpanded&&offset<px(24)) return zoomMore;
+            if(zoomExpanded&&offset>=px(74)) return zoomLess;
+            return zoomBadge;
+        }
+        if(abs(x-addressEnd+px(icons.actionOffset))<=px(12)) return icons.secondary;
         for(int i=0;i<3;i++)
             if(abs(x-addressEnd-px(22+i*34))<=px(16)) return back+i;
         if(icons.left>20&&x>=px(10)&&x<px(mode?94:42)) return selector;
@@ -732,7 +754,26 @@ void drawChrome(HDC dc,HWND window){
         }
     };
     actionIcon(icons.primary,end-17);
-    actionIcon(icons.secondary,end-41);
+    actionIcon(icons.secondary,end-icons.actionOffset);
+    if(icons.zoomWidth){
+        float right=end-icons.zoomRight, left=right-icons.zoomWidth;
+        pill(left,59,icons.zoomWidth,24,8,hover==zoomBadge?0xff594481:0xff403461);
+        if(zoomExpanded){
+            pen.SetColor(ink);
+            pen.SetWidth(1.5f);
+            for(int dir:{-1,1}){
+                float x=dir<0?left+12:right-12;
+                if(hover==(dir<0?zoomLess:zoomMore)) pill(x-10,61,20,20,6,0x33ffffff);
+                line(x-4,71,x+4,71);
+                if(dir>0) line(x,67,x,75);
+            }
+        }
+        Font number(L"Segoe UI",12.f,FontStyleBold,UnitPixel);
+        SolidBrush fg(0xfff0eaff);
+        auto label=std::to_wstring(tabs[active].zoom)+L"%";
+        format.SetAlignment(StringAlignmentCenter);
+        g.DrawString(label.c_str(),-1,&number,RectF((left+right)/2-25,59,50,24),&format,&fg);
+    }
     pen.SetWidth(1.65f);
     if(shown){
         Font symbols(L"Segoe MDL2 Assets",16.f,FontStyleRegular,UnitPixel);
@@ -859,6 +900,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
     }
     case WM_TIMER:
+        if(wp==zoomTimer){
+            KillTimer(w,zoomTimer);
+            zoomExpanded=false;
+            refresh(w);
+            return 0;
+        }
         if(wp==drag::scrollTimer){ drag::scroll(w); return 0; }
         if(wp==windows::checkTimer){ windows::check(w); return 0; }
         if(wp==2){
@@ -1042,6 +1089,15 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             case installAction:
                 MessageBox(w,L"PWA installation is unavailable in this offline build.",L"Install app",MB_OK);
                 break;
+            case zoomLess: changeZoom(w,-10); break;
+            case zoomMore: changeZoom(w,10); break;
+            case zoomBadge:
+                if(zoomExpanded) changeZoom(w,0);
+                else {
+                    zoomExpanded=SetTimer(w,zoomTimer,2000,nullptr)!=0;
+                    refresh(w);
+                }
+                break;
             case star: toggleMark(w); break;
             case menu: showMenu(w); break;
             }
@@ -1154,7 +1210,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
         if(library::keys(m)) continue;
         if(m.message==WM_KEYDOWN&&!(GetKeyState(VK_MENU)&0x8000)){
             if(GetKeyState(VK_CONTROL)&0x8000){
-                if(library::visible()&&wcschr(L"DTWPL123456789",wchar_t(m.wParam))) library::hide();
+                if(library::visible()&&(wcschr(L"DTWPL123456789",wchar_t(m.wParam))||
+                   m.wParam==VK_TAB||m.wParam==VK_NEXT||m.wParam==VK_PRIOR||
+                   (m.wParam>=VK_NUMPAD1&&m.wParam<=VK_NUMPAD9))) library::hide();
             }
             if(library::visible()&&m.wParam==VK_F11) library::hide();
         }
@@ -1181,6 +1239,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
            !(GetKeyState(VK_MENU)&0x8000)){
             bool shift=GetKeyState(VK_SHIFT)&0x8000;
             switch(m.wParam){
+            case VK_OEM_PLUS: case VK_ADD: changeZoom(w,10); continue;
+            case VK_OEM_MINUS: case VK_SUBTRACT: changeZoom(w,-10); continue;
+            case '0': case VK_NUMPAD0: changeZoom(w,0); continue;
             case 'D': toggleMark(w); continue;
             case 'P': if(shift) newTab(w,false,true); continue;
             case 'T': newTab(w,shift); continue;
@@ -1198,8 +1259,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
                 continue;
             }
             }
-            if(m.wParam>='1'&&m.wParam<='9'){
-                int index=m.wParam=='9'?count()-1:int(m.wParam-'1');
+            auto key=m.wParam;
+            if(key>=VK_NUMPAD1&&key<=VK_NUMPAD9) key=key-VK_NUMPAD1+'1';
+            if(key>='1'&&key<='9'){
+                int index=key=='9'?count()-1:int(key-'1');
                 if(index<count()){ saveAddress(); activate(w,index); }
                 continue;
             }

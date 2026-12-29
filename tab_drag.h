@@ -4,6 +4,7 @@
 namespace windows {
 struct Transfer {
     DWORD version;
+    int zoom;
     POINT point;
     bool priv, sound, muted, googleSearch;
     wchar_t address[32768];
@@ -34,8 +35,8 @@ bool receive(LPWSTR args){
     incoming=(Transfer*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Transfer));
     if(!incoming) return false;
     CloseHandle(h);
-    if(incoming->version!=1||incoming->address[32767]) return false;
-    tabs[0]={incoming->address,incoming->sound,incoming->muted,incoming->priv,incoming->googleSearch};
+    if(incoming->version!=2||incoming->address[32767]) return false;
+    tabs[0]={incoming->address,incoming->sound,incoming->muted,incoming->priv,incoming->googleSearch,std::clamp(incoming->zoom,30,300)};
     return true;
 }
 bool launch(HWND w,const Tab& tab,POINT p){
@@ -45,7 +46,8 @@ bool launch(HWND w,const Tab& tab,POINT p){
     if(!h) return false;
     auto data=(Transfer*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Transfer));
     if(!data){ CloseHandle(h); return false; }
-    data->version=1;
+    data->version=2;
+    data->zoom=tab.zoom;
     data->point=p;
     data->priv=tab.privateMode;
     data->sound=tab.showSound;
