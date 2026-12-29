@@ -64,12 +64,54 @@ struct Popup {
     ULONGLONG start=0;
     explicit Popup(Layout model):layout(std::move(model)) {}
 
+    // Animate the highlight independently of hit testing and command dispatch.
+    struct Highlight {
+        float y=0,height=0,alpha=0;
+    } current,from,to;
+    ULONGLONG changed=0;
+    float offset=0;
+    bool sliding=false;
+    float closeFrom=0;
+
+    void select(HWND window,int index){
+        if(hot==index||closing) return;
+        hot=index;
+        from=current;
+        to=current;
+        if(index<0||layout.rows[index].command==40){
+            to.alpha=0;
+        }else{
+            float y=float(layout.edge[index]);
+            to={y,float(layout.edge[index+1])-y,1};
+            // Do not sweep across unrelated rows on wraparound or large jumps.
+            if(!from.alpha||std::abs(y-from.y)>px(65))
+                from={y,to.height,0};
+        }
+        changed=GetTickCount64();
+        if(!animations||!SetTimer(window,2,15,nullptr)) current=to;
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void advance(HWND window){
+        float t=std::min(1.f,float(GetTickCount64()-changed)/115.f);
+        float ease=1-(1-t)*(1-t)*(1-t);
+        auto mix=[ease](float a,float b){ return a+(b-a)*ease; };
+        current={mix(from.y,to.y),mix(from.height,to.height),mix(from.alpha,to.alpha)};
+        if(t>=1.f){
+            current=to;
+            KillTimer(window,2);
+        }
+        InvalidateRect(window,nullptr,FALSE);
+    }
     void step(HWND window){
         auto elapsed=GetTickCount64()-start;
-        float t=std::min(1.f,float(elapsed)/(closing?85.f:115.f));
+        float t=std::min(1.f,float(elapsed)/(closing?95.f:155.f));
         if(closing&&t>=1.f){ DestroyWindow(window); return; }
         BYTE alpha=closing?BYTE(opacity*(1.f-t*t)):BYTE(255*(1.f-(1.f-t)*(1.f-t)));
         if(!closing) opacity=alpha;
+        if(sliding){
+            offset=closing?closeFrom-(px(7)+closeFrom)*t*t:-px(7)*(1-t)*(1-t)*(1-t);
+            InvalidateRect(window,nullptr,FALSE);
+        }
         SetLayeredWindowAttributes(window,0,alpha,LWA_ALPHA);
         if(t>=1.f) KillTimer(window,1);
     }
@@ -101,6 +143,26 @@ struct Popup {
                 }
             };
             rounded(0,0,W-1,H-1,8,true);
+            g.TranslateTransform(-offset,0.f);
+            if(current.alpha>0){
+                bool down=pressed>=0&&pressed==hot;
+                float inset=float(px(down?8:5));
+                float y=current.y+(down?px(1):0);
+                float height=current.height-(down?px(2):0);
+                float d=float(px(12));
+                GraphicsPath path;
+                path.AddArc(inset,y,d,d,180.f,90.f);
+                path.AddArc(W-inset-d,y,d,d,270.f,90.f);
+                path.AddArc(W-inset-d,y+height-d,d,d,0.f,90.f);
+                path.AddArc(inset,y+height-d,d,d,90.f,90.f);
+                path.CloseFigure();
+                BYTE a=BYTE(255*current.alpha);
+                SolidBrush fill(Color((ARGB(a)<<24)|(down?0x7357ae:dark?0x414048:0x50417f)));
+                g.FillPath(&fill,&path);
+                Pen accent(Color(a,198,161,255),float(px(2)));
+                accent.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+                g.DrawLine(&accent,inset+px(3),y+height*.3f,inset+px(3),y+height*.7f);
+            }
             Font face(typeface.menu.lfFaceName,float(typeface.menuPx),FontStyleRegular,UnitPixel);
             StringFormat fmt;
             fmt.SetLineAlignment(StringAlignmentCenter);
@@ -125,7 +187,6 @@ struct Popup {
                     }
                     continue;
                 }
-                if(i==hot) rounded(px(5),top,W-2*px(5),bottom-top,5,false);
                 RectF rect(float(px(13)),float(top),float(W-2*px(13)),float(bottom-top));
                 SolidBrush fg(layout.enabled(i)?0xfffaf8ff:dark?0xff929292:0xffa097ba);
                 SolidBrush hint(layout.enabled(i)?dark?0xffcecece:0xffc2b9ec:0xff999999);
@@ -153,6 +214,7 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case WM_TIMER:
         if(wp==1) p->step(window);
+        else if(wp==2) p->advance(window);
         return 0;
     case WM_NCHITTEST:
         if(p->closing) return HTTRANSPARENT;
@@ -174,15 +236,20 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     case WM_LBUTTONUP:{
         int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);
         int i=p->layout.hit(x,y);
-        if(p->hot!=i){p->hot=i; InvalidateRect(window,nullptr,FALSE);}
+        p->select(window,i);
+        if(msg!=WM_MOUSEMOVE){
+            InvalidateRect(window,nullptr,FALSE);
+        }
         if(msg==WM_LBUTTONDOWN){
             p->pressed=i;
+            if(i>=0){ KillTimer(window,2); p->current=p->to; }
             if(x<0||y<0||x>=p->layout.width||y>=p->layout.height) p->done=true;
         }
         if(msg==WM_LBUTTONUP&&i>=0&&i==p->pressed){
             p->result=p->layout.rows[i].command;
             p->done=true;
         }
+        if(msg==WM_LBUTTONUP&&!p->done) p->pressed=-1;
         return 0;
     }
     case WM_CAPTURECHANGED: case WM_CANCELMODE: case WM_RBUTTONDOWN: case WM_DESTROY:
@@ -229,6 +296,8 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
             SetLayeredWindowAttributes(window,0,255,LWA_ALPHA);
         }
     }
+    popup.sliding=fade;
+    if(fade) popup.offset=-float(px(7));
     ShowWindow(window,SW_SHOWNOACTIVATE);
     UpdateWindow(window);
     SetCapture(window);
@@ -244,13 +313,13 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
             }
             if(m.wParam==VK_UP||m.wParam==VK_DOWN){
                 int dir=m.wParam==VK_UP?-1:1;
-                if(popup.hot<0&&dir<0) popup.hot=0;
+                int next=popup.hot;
+                if(next<0&&dir<0) next=0;
                 int total=int(l.rows.size());
                 for(int n=0;n<total;++n){
-                    popup.hot=(popup.hot+dir+total)%total;
-                    if(l.enabled(popup.hot)) break;
+                    next=(next+dir+total)%total;
+                    if(l.enabled(next)){ popup.select(window,next); break; }
                 }
-                InvalidateRect(window,nullptr,FALSE);
             }
             continue;
         }
@@ -263,6 +332,9 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
         // window owns the model until WM_NCDESTROY, including owner shutdown.
         if(fade&&popup.opacity&&SetTimer(window,1,15,nullptr)){
             SetWindowLongPtr(window,GWL_EXSTYLE,ex|WS_EX_TRANSPARENT);
+            KillTimer(window,2);
+            popup.closeFrom=popup.offset;
+            popup.sliding=true;
             popup.start=GetTickCount64();
             model.release()->closing=true;
         }else DestroyWindow(window);

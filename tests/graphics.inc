@@ -1,11 +1,14 @@
 // Exercise real Win32 paint and menu lifetimes with an isolated hidden owner.
 static HWND popupSeen;
 static BYTE openedAlpha;
+static ULONGLONG menuDeadline;
 static void CALLBACK dismissTestMenu(HWND w,UINT,UINT_PTR id,DWORD){
-    KillTimer(w,id);
+
     popupSeen=GetCapture();
     DWORD flags=0;
     GetLayeredWindowAttributes(popupSeen,nullptr,&openedAlpha,&flags);
+    if(openedAlpha!=255&&GetTickCount64()<menuDeadline) return;
+    KillTimer(w,id);
     PostMessage(w,WM_KEYDOWN,VK_ESCAPE,0);
 }
 
@@ -109,9 +112,11 @@ static int graphicsChecks(HWND w){
         tooltip::hide(w);
         openedAlpha=0;
         popupSeen=nullptr;
-        if(!SetTimer(w,80,200,dismissTestMenu)) return 63;
+        menuDeadline=GetTickCount64()+1500;
+        PostMessage(w,WM_KEYDOWN,VK_DOWN,0);
+        if(!SetTimer(w,80,50,dismissTestMenu)) return 63;
         trackActions(w,{px(320),px(96)});
-        if(!popupSeen||!openedAlpha) return 64;
+        if(!popupSeen||openedAlpha!=255) return 64;
         ULONGLONG until=GetTickCount64()+1500;
         while(IsWindow(popupSeen)&&GetTickCount64()<until){
             MSG msg{};
