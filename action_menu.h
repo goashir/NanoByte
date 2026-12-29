@@ -1,6 +1,6 @@
 #pragma once
-struct MenuRow { int command; LPCWSTR name; LPCWSTR shortcut; };
-constexpr MenuRow actions[]={
+struct MenuRow { int command; std::wstring name, shortcut; };
+const MenuRow actions[]={
     {1,L"New Tab",L"Ctrl+T"},
     {5,L"New Private Tab",L"Ctrl+Shift+P"},
     {2,L"Reopen Closed Tab",L"Ctrl+Shift+T"},
@@ -23,26 +23,30 @@ constexpr MenuRow actions[]={
     {4,L"Exit",L"Alt+F4"}
 };
 namespace actionMenu {
-constexpr int count=int(std::size(actions));
 struct Layout {
-    int edge[count+1]{};
-    int width=px(302),height;
-    Layout(){
+    std::vector<MenuRow> rows;
+    std::vector<int> edge;
+    int width,height;
+    bool dark;
+    Layout(std::vector<MenuRow> entries,int size):rows(std::move(entries)),width(px(size)),dark(size!=302){
         int y=5;
-        for(int i=0;i<count;++i){
-            edge[i]=px(y);
-            y+=actions[i].command?28:9;
+        for(auto& row:rows){
+            edge.push_back(px(y));
+            y+=row.command?(dark?30:28):9;
         }
-        edge[count]=px(y);
+        edge.push_back(px(y));
         height=px(y+5);
     }
     bool enabled(int i) const {
-        return i>=0&&i<count&&actions[i].command&&(actions[i].command!=2||!closed.empty());
+        return i>=0&&i<int(rows.size())&&rows[i].command>0&&(rows[i].command!=2||!closed.empty());
     }
     int hit(int x,int y) const {
         if(x<0||x>=width) return -1;
-        for(int i=0;i<count;++i)
-            if(y>=edge[i]&&y<edge[i+1]&&enabled(i)) return i;
+        for(int i=0;i<int(rows.size());++i){
+            if(y<edge[i]||y>=edge[i+1]) continue;
+            if(rows[i].command==40&&x<width*3/4) return -1;
+            return enabled(i)?i:-1;
+        }
         return -1;
     }
 };
@@ -60,7 +64,8 @@ struct Popup {
             Graphics g(h);
             g.SetSmoothingMode(SmoothingModeAntiAlias);
             g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
-            g.Clear(Color(0xff2d2456));
+            bool dark=layout.dark;
+            g.Clear(Color(dark?0xff222222:0xff2d2456));
             auto rounded=[&](int x,int y,int w,int ht,int radius,bool border){
                 GraphicsPath path;
                 int d=px(2*radius);
@@ -70,10 +75,10 @@ struct Popup {
                 path.AddArc(x,y+ht-d,d,d,90.f,90.f);
                 path.CloseFigure();
                 if(border){
-                    Pen outline(0xff706493);
+                    Pen outline(dark?0xff454545:0xff706493);
                     g.DrawPath(&outline,&path);
                 }else{
-                    SolidBrush fill(0xff493d73);
+                    SolidBrush fill(dark?0xff414141:0xff493d73);
                     g.FillPath(&fill,&path);
                 }
             };
@@ -82,28 +87,40 @@ struct Popup {
             StringFormat fmt;
             fmt.SetLineAlignment(StringAlignmentCenter);
             fmt.SetFormatFlags(StringFormatFlagsNoWrap);
-            for(int i=0;i<count;++i){
-                auto& item=actions[i];
+            for(int i=0;i<int(layout.rows.size());++i){
+                auto& item=layout.rows[i];
                 int top=layout.edge[i],bottom=layout.edge[i+1],cy=(top+bottom)/2;
                 if(!item.command){
-                    SolidBrush line(i==4?0xffbe80ef:0xff594e81);
+                    SolidBrush line(dark?0xff575757:i==4?0xffbe80ef:0xff594e81);
                     g.FillRectangle(&line,px(5),cy,W-2*px(5),1);
+                    continue;
+                }
+                if(item.command==40){
+                    Font glyph(L"Segoe MDL2 Assets",float(px(16)),FontStyleRegular,UnitPixel);
+                    LPCWSTR icons[]={L"\uE72B",L"\uE72A",L"\uE72C",marks().contains(markAddress())?L"\uE735":L"\uE734"};
+                    fmt.SetAlignment(StringAlignmentCenter);
+                    for(int k=0;k<4;k++){
+                        int x=px(5)+k*(W-px(10))/4;
+                        if(i==hot&&k==3) rounded(x,top,(W-px(10))/4,bottom-top,5,false);
+                        SolidBrush color(k<3?0xff898989:0xfffafafa);
+                        g.DrawString(icons[k],-1,&glyph,RectF(x,top,(W-px(10))/4,bottom-top),&fmt,&color);
+                    }
                     continue;
                 }
                 if(i==hot) rounded(px(5),top,W-2*px(5),bottom-top,5,false);
                 RectF rect(float(px(13)),float(top),float(W-2*px(13)),float(bottom-top));
-                SolidBrush fg(layout.enabled(i)?0xfffaf8ff:0xffa097ba);
-                SolidBrush hint(layout.enabled(i)?0xffc2b9ec:0xffa097ba);
+                SolidBrush fg(layout.enabled(i)?0xfffaf8ff:dark?0xff929292:0xffa097ba);
+                SolidBrush hint(layout.enabled(i)?dark?0xffcecece:0xffc2b9ec:0xff999999);
                 fmt.SetAlignment(StringAlignmentNear);
-                g.DrawString(item.command==12&&full?L"Exit Fullscreen":item.name,-1,&face,rect,&fmt,&fg);
-                if(item.shortcut[0]==L'\u203A'){
+                g.DrawString(item.command==12&&full?L"Exit Fullscreen":item.name.c_str(),-1,&face,rect,&fmt,&fg);
+                if(!item.shortcut.empty()&&item.shortcut[0]==L'\u203A'){
                     Pen arrow(0xffaaa1ca,1.2f);
                     int x=W-px(23);
                     g.DrawLine(&arrow,x,cy-px(5),x+px(5),cy);
                     g.DrawLine(&arrow,x+px(5),cy,x,cy+px(5));
                 }else{
                     fmt.SetAlignment(StringAlignmentFar);
-                    g.DrawString(item.shortcut,-1,&face,rect,&fmt,&hint);
+                    g.DrawString(item.shortcut.c_str(),-1,&face,rect,&fmt,&hint);
                 }
             }
         }
@@ -138,7 +155,7 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
             if(x<0||y<0||x>=p->layout.width||y>=p->layout.height) p->done=true;
         }
         if(msg==WM_LBUTTONUP&&i>=0&&i==p->pressed){
-            p->result=actions[i].command;
+            p->result=p->layout.rows[i].command;
             p->done=true;
         }
         return 0;
@@ -149,21 +166,22 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     return DefWindowProc(window,msg,wp,lp);
 }
 }
-int trackActions(HWND owner,POINT anchor){
+int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,bool alignRight=false){
     using namespace actionMenu;
     WNDCLASS wc{};
     wc.hInstance=GetModuleHandle(nullptr);
+    wc.style=CS_DROPSHADOW;
     wc.lpszClassName=L"BrowserActions";
     wc.lpfnWndProc=proc;
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
     RegisterClass(&wc);
-    Popup popup;
+    Popup popup{Layout(std::move(entries),size)};
     auto& l=popup.layout;
     MONITORINFO mi{};
     mi.cbSize=sizeof(mi);
     GetMonitorInfo(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi);
     auto area=full?mi.rcMonitor:mi.rcWork;
-    int x=std::max<int>(area.left,anchor.x-l.width);
+    int x=std::max<int>(area.left,alignRight||anchor.x+l.width>area.right?anchor.x-l.width:anchor.x);
     int y=std::max<int>(area.top,std::min(anchor.y,area.bottom-l.height));
     HWND window=CreateWindowEx(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,wc.lpszClassName,L"Menu",WS_POPUP,
                                x,y,l.width,l.height,owner,nullptr,wc.hInstance,&popup);
@@ -180,13 +198,14 @@ int trackActions(HWND owner,POINT anchor){
         if(m.message==WM_KEYDOWN||m.message==WM_SYSKEYDOWN){
             if(m.wParam==VK_ESCAPE||m.message==WM_SYSKEYDOWN) break;
             if(m.wParam==VK_RETURN&&l.enabled(popup.hot)){
-                popup.result=actions[popup.hot].command;
+                popup.result=l.rows[popup.hot].command;
                 break;
             }
             if(m.wParam==VK_UP||m.wParam==VK_DOWN){
                 int dir=m.wParam==VK_UP?-1:1;
                 if(popup.hot<0&&dir<0) popup.hot=0;
-                do popup.hot=(popup.hot+dir+actionMenu::count)%actionMenu::count;
+                int total=int(l.rows.size());
+                do popup.hot=(popup.hot+dir+total)%total;
                 while(!l.enabled(popup.hot));
                 InvalidateRect(window,nullptr,FALSE);
             }
@@ -198,4 +217,9 @@ int trackActions(HWND owner,POINT anchor){
     DestroyWindow(window);
     if(IsWindow(owner)) refresh(owner);
     return popup.result;
+}
+
+
+int trackActions(HWND owner,POINT anchor){
+    return trackPopup(owner,anchor,{std::begin(actions),std::end(actions)},302,true);
 }

@@ -41,38 +41,6 @@ void applyTools(HWND w,bool save){
     hover=-1;
     layout(w);
 }
-void manageTools(HWND w,POINT p){
-    HMENU m=CreatePopupMenu();
-    AppendMenu(m,MF_GRAYED,0,L"Extension Manager");
-    AppendMenu(m,MF_SEPARATOR,0,nullptr);
-    for(int i=0;i<8;i++){
-        std::wstring name=toolNames[i];
-        name+=status[i]==2?L"    •    Disable":status[i]?L"    •    Enable":L"    +    Add";
-        AppendMenu(m,status[i]==2?MF_CHECKED:0,1+i,name.c_str());
-    }
-    int cmd=TrackPopupMenu(m,TPM_RETURNCMD,p.x,p.y,0,w,nullptr);
-    DestroyMenu(m);
-    if(cmd){
-        int& state=status[cmd-1];
-        state=state==2?1:2;
-        applyTools(w,true);
-    }
-}
-void customize(HWND w,POINT p,int index){
-    if(index<0){ manageTools(w,p); return; }
-    HMENU m=CreatePopupMenu();
-    AppendMenu(m,0,1,L"Extension Manager");
-    AppendMenu(m,MF_SEPARATOR,0,nullptr);
-    AppendMenu(m,0,2,L"Disable");
-    AppendMenu(m,0,3,L"Delete");
-    int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);
-    DestroyMenu(m);
-    if(cmd==1) manageTools(w,p);
-    if(cmd==2||cmd==3){
-        status[buttons[index]]=cmd==2?1:0;
-        applyTools(w,true);
-    }
-}
 void layout(HWND window) {
     RECT r;
     GetClientRect(window,&r);
@@ -265,7 +233,7 @@ auto& marks(){ return tabs[active].privateMode?privateMarks:bookmarks; }
 enum class PageKind { Home, Google, Site };
 constexpr int goAction=30, globeAction=31, installAction=32, star=7;
 constexpr int zoomLess=33, zoomBadge=34, zoomMore=35;
-constexpr UINT zoomTimer=8;
+constexpr UINT zoomTimer=8, zoomHoverTimer=9;
 bool zoomExpanded=false;
 struct AddressIcons {
     PageKind kind=PageKind::Home;
@@ -316,7 +284,7 @@ void placeAddress(){
 void changeZoom(HWND w,int delta){
     int& zoom=tabs[active].zoom;
     zoom=delta?std::clamp(zoom+delta,30,300):100;
-    zoomExpanded=SetTimer(w,zoomTimer,2000,nullptr)!=0;
+    if(zoomExpanded) SetTimer(w,zoomTimer,350,nullptr);
     reveal(w,true);
     refresh(w);
 }
@@ -551,6 +519,7 @@ void transfer(HWND w,bool importing){
 }
 #include "action_menu.h"
 #include "library.h"
+#include "context_menu.h"
 void showMenu(HWND w){
     POINT p{width-px(4),px(92)};
     ClientToScreen(w,&p);
@@ -900,8 +869,17 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
     }
     case WM_TIMER:
+        if(wp==zoomHoverTimer){
+            KillTimer(w,zoomHoverTimer);
+            if(hover==zoomBadge&&pressed<0&&icons.zoomWidth){
+                zoomExpanded=true;
+                refresh(w);
+            }
+            return 0;
+        }
         if(wp==zoomTimer){
             KillTimer(w,zoomTimer);
+            if(hover>=zoomLess&&hover<=zoomMore) return 0;
             zoomExpanded=false;
             refresh(w);
             return 0;
@@ -1003,6 +981,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(frozenCount&&!overStrip(w)) releaseSlots(w);
         int next=msg==WM_MOUSELEAVE?-1:hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+        if(next==zoomBadge&&!zoomExpanded&&hover!=zoomBadge)
+            SetTimer(w,zoomHoverTimer,180,nullptr);
+        if(zoomExpanded){
+            if(next>=zoomLess&&next<=zoomMore) KillTimer(w,zoomTimer);
+            else if(hover>=zoomLess&&hover<=zoomMore) SetTimer(w,zoomTimer,350,nullptr);
+        }
         if(next!=hover){
             hover=next;
             TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};
@@ -1014,7 +998,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_RBUTTONUP:{
         int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);
-        if(header&&y>=px(46)&&y<px(96)&&x>addressEnd+px(106)){
+        if(!header||y>=px(96)){
+            dismiss(w);
+            POINT pt{x,y};
+            ClientToScreen(w,&pt);
+            pageMenu(w,pt);
+        }else if(y>=px(46)&&x>addressEnd+px(106)){
             dismiss(w);
             POINT pt{x,y};
             ClientToScreen(w,&pt);
@@ -1092,11 +1081,9 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             case zoomLess: changeZoom(w,-10); break;
             case zoomMore: changeZoom(w,10); break;
             case zoomBadge:
-                if(zoomExpanded) changeZoom(w,0);
-                else {
-                    zoomExpanded=SetTimer(w,zoomTimer,2000,nullptr)!=0;
-                    refresh(w);
-                }
+                zoomExpanded=true;
+                SetTimer(w,zoomTimer,2000,nullptr);
+                refresh(w);
                 break;
             case star: toggleMark(w); break;
             case menu: showMenu(w); break;
