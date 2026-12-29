@@ -48,6 +48,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         elif path == '/gzip':
             headers['Content-Encoding'] = 'gzip'
             data = gzip.compress(b'uncompressed')
+        elif path in ('/br', '/zstd'):
+            encoding = path[1:]
+            assert encoding in self.headers.get('Accept-Encoding', '')
+            headers['Content-Encoding'] = encoding
+            # Encoded forms of b'uncompressed' avoid optional Python dependencies.
+            data = bytes.fromhex('8b0580756e636f6d7072657373656403' if encoding == 'br'
+                                 else '28b52ffd200c610000756e636f6d70726573736564')
         elif path == '/big':
             data = bytes(range(251)) * 8192
         elif path == '/renew':

@@ -178,7 +178,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     }
     page.url=r.finalUrl;
     auto type=lower(r.header(Header::Type));
-    page.title=L"HTTP "+std::to_wstring(r.status)+L"   /   "+type;
+    page.title=(r.http2?L"HTTP/2 ":L"HTTP ")+std::to_wstring(r.status)+L"   /   "+type;
     auto cc=lower(r.header(Header::CacheControl));
     auto until=expiry(cc,r.header(Header::Age));
     bool eligible=r.finalUrl==url&&r.header(Header::SetCookie).empty()&&

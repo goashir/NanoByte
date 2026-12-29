@@ -4,6 +4,11 @@ if(options==L"--live-https"||options.starts_with(L"--network=")){
 }
 if(options==L"--live-https"){
     bool ok=downloads::checkHttps();
+    if(ok){
+        net::Response probe;
+        if(probe.open(L"https://raw.githubusercontent.com/goashir/NanoByte/master/README.md",false))
+            std::wofstream("build/https.log",std::ios::app)<<L" HTTP/2: "<<probe.http2;
+    }
     DestroyWindow(w);return ok?0:170;
 }
 if(options.starts_with(L"--network=")){
@@ -33,6 +38,8 @@ if(options.starts_with(L"--network=")){
     if(get(L"/renew")!=L"ok"||get(L"/renew")!=L"ok"||get(L"/renew")!=L"ok")return 171;
     if(get(L"/conflict")!=L"1"||get(L"/conflict")!=L"2")return 172;
     if(get(L"/gzip")!=L"uncompressed")return 181;
+    if(net::backend()==net::Backend::Curl&&
+       (get(L"/br")!=L"uncompressed"||get(L"/zstd")!=L"uncompressed"))return 193;
     if(get(L"/big").size()!=65536)return 182;
     {
         net::Response transfer;

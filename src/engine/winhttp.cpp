@@ -57,7 +57,11 @@ WinSession::WinSession(const std::wstring& proxy){
     pool.h=WinHttpOpen(L"NanoByte/0.01",proxy.empty()?WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY:
         direct?WINHTTP_ACCESS_TYPE_NO_PROXY:WINHTTP_ACCESS_TYPE_NAMED_PROXY,
         proxy.empty()||direct?nullptr:proxy.c_str(),nullptr,0);
-    if(pool.h) WinHttpSetTimeouts(pool.h,5000,6000,8000,10000);
+    if(pool.h){
+        WinHttpSetTimeouts(pool.h,5000,6000,8000,10000);
+        DWORD protocols=WINHTTP_PROTOCOL_FLAG_HTTP2;
+        WinHttpSetOption(pool.h,WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,&protocols,sizeof(protocols));
+    }
 }
 
 std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,const std::wstring& headers,bool download){
@@ -93,6 +97,10 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
     std::wstring actual(32768,0);n=DWORD(actual.size()*2);
     if(!WinHttpQueryOption(request.h,WINHTTP_OPTION_URL,actual.data(),&n))return fail();
     r.finalUrl=actual.c_str();
+    DWORD protocol=0;
+    n=sizeof(protocol);
+    r.http2=WinHttpQueryOption(request.h,WINHTTP_OPTION_HTTP_PROTOCOL_USED,&protocol,&n)&&
+        (protocol&WINHTTP_PROTOCOL_FLAG_HTTP2);
     constexpr DWORD codes[]={WINHTTP_QUERY_CONTENT_TYPE,WINHTTP_QUERY_CACHE_CONTROL,WINHTTP_QUERY_AGE,
         WINHTTP_QUERY_SET_COOKIE,WINHTTP_QUERY_VARY,WINHTTP_QUERY_ETAG,WINHTTP_QUERY_CONTENT_LENGTH,
         WINHTTP_QUERY_CONTENT_ENCODING,WINHTTP_QUERY_CONTENT_RANGE,WINHTTP_QUERY_LOCATION};

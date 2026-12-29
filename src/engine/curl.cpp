@@ -98,6 +98,9 @@ struct Job {
     }
     bool capture(long status){
         meta.status=DWORD(status);
+        long version=0;
+        curl_easy_getinfo(easy,CURLINFO_HTTP_VERSION,&version);
+        meta.http2=version==CURL_HTTP_VERSION_2_0;
         char* url=nullptr;
         if(curl_easy_getinfo(easy,CURLINFO_EFFECTIVE_URL,&url)||!url)return false;
         meta.finalUrl=wide(url);
@@ -136,6 +139,7 @@ struct Job {
             pos=end+2;
         }
         return !curl_easy_setopt(easy,CURLOPT_URL,address.c_str())&&
+            !curl_easy_setopt(easy,CURLOPT_HTTP_VERSION,long(CURL_HTTP_VERSION_2TLS))&&
             !curl_easy_setopt(easy,CURLOPT_PROTOCOLS_STR,"http,https")&&
             !curl_easy_setopt(easy,CURLOPT_DISALLOW_USERNAME_IN_URL,1L)&&
             !curl_easy_setopt(easy,CURLOPT_USERAGENT,"NanoByte/0.01")&&
@@ -146,7 +150,7 @@ struct Job {
             !curl_easy_setopt(easy,CURLOPT_LOW_SPEED_LIMIT,1L)&&
             !curl_easy_setopt(easy,CURLOPT_LOW_SPEED_TIME,10L)&&
             !curl_easy_setopt(easy,CURLOPT_HTTPHEADER,headers)&&
-            (download||!curl_easy_setopt(easy,CURLOPT_ACCEPT_ENCODING,"gzip, deflate"))&&
+            (download||!curl_easy_setopt(easy,CURLOPT_ACCEPT_ENCODING,"gzip, deflate, br, zstd"))&&
             !curl_easy_setopt(easy,CURLOPT_HEADERFUNCTION,header)&&
             !curl_easy_setopt(easy,CURLOPT_HEADERDATA,this)&&
             !curl_easy_setopt(easy,CURLOPT_WRITEFUNCTION,write)&&
@@ -176,6 +180,10 @@ struct CurlSession final : Session {
             resolver.h=WinHttpOpen(L"NanoByte/0.01",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0);
             if(resolver.h)WinHttpSetTimeouts(resolver.h,5000,6000,8000,10000);
         }
+        // Limit sockets and multiplexed streams separately per privacy context.
+        if(multi&&(curl_multi_setopt(multi.get(),CURLMOPT_MAX_TOTAL_CONNECTIONS,12L)||
+                   curl_multi_setopt(multi.get(),CURLMOPT_MAX_HOST_CONNECTIONS,6L)||
+                   curl_multi_setopt(multi.get(),CURLMOPT_MAX_CONCURRENT_STREAMS,16L)))multi.reset();
         if(multi)worker=std::jthread([this](std::stop_token token){run(token);});
     }
     ~CurlSession(){

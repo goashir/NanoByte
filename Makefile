@@ -15,7 +15,7 @@ endif
 
 SOURCES := main.cpp $(wildcard src/*.cpp src/ui/*.cpp src/storage/*.cpp src/engine/*.cpp)
 OBJECTS := $(patsubst %.cpp,build/$(MODE)/%.o,$(SOURCES))
-$(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a $(DEPS)/lib/libcurl.a $(DEPS)/lib/libzs.a
+$(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a $(DEPS)/lib/libcurl.a $(DEPS)/lib/libzs.a $(DEPS)/lib/libnghttp2.a $(DEPS)/lib/libbrotlidec.a $(DEPS)/lib/libbrotlicommon.a $(DEPS)/lib/libzstd.a
 	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 build/$(MODE)/%.o: %.cpp Makefile

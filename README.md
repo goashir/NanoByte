@@ -24,7 +24,7 @@ Run `./tests/resources.ps1` for a one-hour resource check or pass `-Seconds 60` 
 
 Pages and downloads default to libcurl with Windows Schannel. Choose **Settings → System → HTTP transport** to switch to WinHTTP. Switching clears cookies and the HTTP cache for both modes in that window and reconnects active downloads. The selection is saved when restoring a regular window. Both transports use the same download queue and cache policy.
 
-The static libcurl build supports HTTP/1.1, HTTPS and gzip/deflate. Each browsing mode uses a separate multi handle and a 64 KiB buffer per transfer. Cookies are partitioned by exact hostname with up to 64 hosts per mode, so sign-ins shared across subdomains may behave differently. WinHTTP reads directly into the caller's buffer and adjusts the read size to the transfer rate.
+The static libcurl build negotiates HTTP/2 over TLS with HTTP/1.1 fallback. Page previews accept Brotli, Zstandard, gzip and deflate. Downloads request identity encoding for byte ranges. Each libcurl pool allows up to 12 connections, 6 per host and 16 concurrent streams per HTTP/2 connection. WinHTTP also requests HTTP/2 where Windows supports it. Each browsing mode uses a separate multi handle and a 64 KiB buffer per transfer. Cookies are partitioned by exact hostname with up to 64 hosts per mode, so sign-ins shared across subdomains may behave differently. WinHTTP reads directly into the caller's buffer and adjusts the read size to the transfer rate.
 
 Open Settings → System to switch between system, direct and custom proxy modes, clear the session, or work offline. Cookies and a small in-memory HTTP cache are separate for normal and private tabs in each window. The in-memory LRU stores up to 32 entries and 1 MiB of charged data per mode. It accepts a conservative subset of public text responses with explicit max-age and can revalidate using ETags. Clear HTTP cache keeps cookies. Local storage shows the sizes of the history, session and bookmark files.
 
@@ -46,7 +46,7 @@ These figures come from one snapshot of the running offline preview using PowerS
 
 ## Build on Windows
 
-Install w64devkit, CMake and Ninja and add their bin directories to PATH. The first build uses Windows curl.exe and tar.exe to fetch and verify pinned source archives for libcurl 8.24.0 and zlib 1.4. The build caches the static libraries in `build/deps`. No separate libcurl or zlib DLL is required at runtime. [Third-party notices](THIRD_PARTY.txt) are embedded in the executable.
+Install w64devkit, CMake and Ninja and add their bin directories to PATH. The first build uses Windows curl.exe and tar.exe to fetch and verify pinned source archives for libcurl 8.24.0, zlib 1.4, nghttp2 1.68.0, Brotli 1.2.0 and Zstandard 1.5.7. The build caches the static libraries in `build/deps`. No separate libcurl or zlib DLL is required at runtime. [Third-party notices](THIRD_PARTY.txt) are embedded in the executable.
 
 From PowerShell in the project directory, run the following commands.
 
