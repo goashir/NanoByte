@@ -1,4 +1,5 @@
 #include "permissions.h"
+#include "../engine/network.h"
 #include <array>
 #include "about.h"
 #include "controls.h"
@@ -206,7 +207,7 @@ void drawPage(HWND w,HDC h){
             int end=right-px(id==21?134:65);
             text({x+px(52),line,end,r.bottom-(detail.empty()?0:px(20))},label,ink);
             if(!detail.empty()) text({x+px(52),cy,end,r.bottom-px(5)},detail,sub);
-            if(id==22||id==23) toggle(cy,id==22?bookmarksBar:liveTitles);
+            if(id==22||id==23||id==40) toggle(cy,id==40?net::offline():id==22?bookmarksBar:liveTitles);
             else if(id>=0){
                 if(id==21) text({end, line,right-px(40),r.bottom},appearance::provider(),accent);
                 symbol(right-px(26),cy,id==21?L"\uE72C":L"\uE76C",sub);
@@ -243,7 +244,12 @@ void drawPage(HWND w,HDC h){
                 link(10,pageNames[10]);
             }
             if(group(3,L"Library")) for(int i:{5,4,3,9}) link(i,pageNames[i]);
-            if(group(4,L"System")) for(int i:{11,6,7}) link(i,pageNames[i]);
+            if(group(4,L"System")){
+                link(40,L"Work offline",L"",L"Use cached copies and pause downloads in this window");
+                link(41,L"Proxy",L"",net::proxy().empty()?L"Windows system settings":net::proxy());
+                link(42,L"Clear session data",L"",L"Clear cookies and HTTP cache for this browsing mode");
+                for(int i:{11,6,7}) link(i,pageNames[i]);
+            }
             if(!matches) text({x,line,right,line+px(42)},L"No matching settings",sub);
         }else if(pageId==5){
             link(33,L"Manage bookmarks",L"",L"Folders, separators, editing and drag to reorder");
@@ -253,7 +259,7 @@ void drawPage(HWND w,HDC h){
             if(pageId==3) link(32,L"Simulate download",L"",L"Preview progress and speed without network access");
         }
         else if(pageId==6||pageId==10){
-            constexpr LPCWSTR hints[]={L"Browse local downloads",L"Check protection status in the offline preview",
+            constexpr LPCWSTR hints[]={L"Browse local downloads",L"Check connection status and site permissions",
                 L"Find previously visited pages",L"Open your saved addresses",L"Start a fresh tab",
                 L"Open a separate private window",L"Hide the toolbar and tabs",L"Manage browser preferences"};
             auto toolRow=[&](int i,RECT r,bool lifted){
@@ -360,6 +366,19 @@ void pageClick(HWND w,int id,std::wstring value){
             appearance::apply(w);appearance::save();
         }
     }else if(id==32) library::simulate(w);
+    else if(id==40) net::configure(!net::offline(),net::proxy());
+    else if(id==41){
+        POINT pt;GetCursorPos(&pt);
+        int choice=trackPopup(w,pt,{{1,L"Windows settings",L""},{2,L"Direct",L""},{3,L"Custom proxy",L""}},250);
+        if(choice==3){
+            Prompt p{L"Proxy host:port",L""};
+            if(!prompt(w,p)) return;
+            if(p.value.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-[]")!=p.value.npos||
+               p.value.find(L':')==p.value.npos){MessageBox(w,L"Enter host:port",L"Proxy",MB_OK);return;}
+            net::configure(net::offline(),p.value);
+        }else if(choice) net::configure(net::offline(),choice==1?L"":L"direct");
+    }
+    else if(id==42) net::clear(tabs[active].privateMode);
     else if(id==35) permissions::simulate(w);
     else if(id==36){
         if(tabs[active].permissions.empty()) permissions::simulate(w);
@@ -396,6 +415,7 @@ void pageClick(HWND w,int id,std::wstring value){
         std::rotate(closed.begin()+(id-200),closed.begin()+(id-199),closed.end());
         newTab(w,true);
     }
+    if(id==40||id==41)session::save(w);
     if((id>=21&&id<=23)||(id>=100&&id<108)) preferences(w);
     InvalidateRect(w,nullptr,FALSE);
 }

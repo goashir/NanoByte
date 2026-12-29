@@ -20,6 +20,7 @@ void recolor(){
 struct Entry {
     std::wstring name, detail, value;
     ULONGLONG time=0;
+    Identity task=0;
 };
 struct Files {
     std::wstring folder;
@@ -62,6 +63,7 @@ unsigned __stdcall scan(void* arg){
         if(search!=INVALID_HANDLE_VALUE){
             do{
                 if(fd.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM)) continue;
+                if(std::wstring_view(fd.cFileName).starts_with(L"NB-")&&std::wstring_view(fd.cFileName).ends_with(L".download.part"))continue;
                 auto bytes=(ULONGLONG(fd.nFileSizeHigh)<<32)|fd.nFileSizeLow;
                 FILETIME local{};
                 SYSTEMTIME date{};
@@ -98,7 +100,24 @@ void complete(){
     loading=false;
     if(visible()&&page==Downloads) filter();
 }
+Identity selectedTask(){
+    int i=SendMessage(list,LB_GETCURSEL,0,0);
+    return i>=0&&i<int(items.size())?items[i].task:0;
+}
+void updateActions(){
+    if(page!=Downloads)return;
+    auto task=downloads::row(selectedTask());
+    SetWindowText(buttons[4],task.id?task.action.c_str():L"Show in folder");
+    SetWindowText(buttons[5],task.id?L"Cancel task":L"Open folder");
+    EnableWindow(buttons[5],task.id||!files.folder.empty());
+}
+void tickDownloads(){
+    if(!downloads::poll())return;
+    if(visible()&&page==Downloads){reload();filter();}
+}
 void filter(){
+    auto selected=selectedTask();
+    auto top=SendMessage(list,LB_GETTOPINDEX,0,0);
     wchar_t text[512]{};
     GetWindowText(query,text,512);
     std::wstring term=text;
@@ -107,6 +126,7 @@ void filter(){
         if(contains(e.name,term)||contains(e.detail,term)) items.push_back(e);
     };
     if(page==Downloads){
+        for(auto& job:downloads::rows())add({job.name,job.detail,L"",0,job.id});
         if(demoStart) add({L"Example.zip   /   24 MB",progressText(),L""});
         for(auto& file:files.rows) add(file);
     }else if(page==Bookmarks){
@@ -123,14 +143,17 @@ void filter(){
     }
     SendMessage(list,WM_SETREDRAW,FALSE,0);
     SendMessage(list,LB_SETCOUNT,items.size(),0);
-    SendMessage(list,LB_SETCURSEL,items.size()>1&&items.front().value.empty()?1:0,0);
-    SendMessage(list,LB_SETTOPINDEX,0,0);
+    int choice=items.size()>1&&page==History&&items.front().value.empty()?1:0;
+    for(int i=0;selected&&i<int(items.size());i++)if(items[i].task==selected)choice=i;
+    SendMessage(list,LB_SETCURSEL,choice,0);
+    SendMessage(list,LB_SETTOPINDEX,selected?top:0,0);
     SendMessage(list,WM_SETREDRAW,TRUE,0);
     RedrawWindow(list,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME);
     RECT caption{0,px(82),width,px(112)};
     InvalidateRect(pane,&caption,FALSE);
     EnableWindow(buttons[4],!items.empty());
     EnableWindow(buttons[5],page==Downloads?!files.folder.empty():!items.empty());
+    updateActions();
 }
 void arrange(){
     if(!pane||!query) return;
@@ -161,7 +184,7 @@ void selectPage(Page p){
     SetWindowText(buttons[6],p==History?L"Clear history":p==Bookmarks?L"Manage":L"Refresh");
     if(p==Downloads){
         reload();
-        SetWindowText(buttons[6],downloads::running()?L"Cancel download":L"Download URL");
+        SetWindowText(buttons[6],L"Download URL");
         SetTimer(pane,82,300,nullptr);
     }else KillTimer(pane,82);
     SetWindowText(query,L"");
@@ -187,10 +210,14 @@ void action(int id){
             }
         }else if(page==Downloads){
             downloads::begin(pane);
-            SetWindowText(buttons[6],downloads::running()?L"Cancel download":L"Download URL");
+            SetWindowText(buttons[6],L"Download URL");
         }
         filter();
         return;
+    }
+    if(page==Downloads&&id>=4&&selectedTask()){
+        downloads::control(selectedTask(),id==5);
+        tickDownloads();updateActions();return;
     }
     if(id==5&&page==Downloads){
         if(!files.folder.empty()) ShellExecuteW(pane,L"open",files.folder.c_str(),nullptr,nullptr,SW_SHOW);
@@ -257,8 +284,12 @@ void draw(const DRAWITEMSTRUCT& d){
             RestoreDC(h,saved);return;
         }
         if(page==Downloads&&e.value.empty()){
-            e.detail=progressText();
-            RECT bar{r.left,r.bottom-px(3),r.left+(r.right-r.left)*percent()/100,r.bottom};
+            int amount=percent();
+            if(e.task){
+                auto task=downloads::row(e.task);
+                e.name=task.name;e.detail=task.detail;amount=task.percent;
+            }else e.detail=progressText();
+            RECT bar{r.left,r.bottom-px(3),r.left+(r.right-r.left)*amount/100,r.bottom};
             SetDCBrushColor(h,appearance::color(RGB(166,128,255)));
             FillRect(h,&bar,brush);
         }
@@ -284,15 +315,24 @@ void draw(const DRAWITEMSTRUCT& d){
 }
 LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
+    case WM_CONTEXTMENU:
+        if(page==Downloads&&(HWND)wp==list){
+            POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            if(pt.x==-1&&pt.y==-1)GetCursorPos(&pt);
+            POINT local=pt;ScreenToClient(list,&local);
+            auto hit=SendMessage(list,LB_ITEMFROMPOINT,0,MAKELPARAM(local.x,local.y));
+            if(!HIWORD(hit))SendMessage(list,LB_SETCURSEL,LOWORD(hit),0);
+            downloads::options(owner,selectedTask(),pt);
+            tickDownloads();updateActions();return 0;
+        }
+        break;
     case WM_TIMER:
         if(wp==82){
-            if(downloads::poll()){
-                reload();
-                SetWindowText(buttons[6],L"Download URL");
-                InvalidateRect(w,nullptr,FALSE);
-            }else if(downloads::running()){
+            tickDownloads();
+            if(downloads::pending()){
                 RECT line{0,px(83),width,px(110)};
                 InvalidateRect(w,&line,FALSE);
+                InvalidateRect(list,nullptr,FALSE);
             }
             return 0;
         }
@@ -301,6 +341,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     case WM_COMMAND:
         if(!changing&&(HWND)lp==query&&HIWORD(wp)==EN_CHANGE) filter();
+        else if((HWND)lp==list&&HIWORD(wp)==LBN_SELCHANGE) updateActions();
         else if((HWND)lp==list&&HIWORD(wp)==LBN_DBLCLK) action(4);
         else if(LOWORD(wp)>=100&&LOWORD(wp)<=106&&HIWORD(wp)==BN_CLICKED) action(LOWORD(wp)-100);
         return 0;
@@ -327,7 +368,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         if(page==Downloads&&loading) caption=L"Reading Downloads...";
         else if(page==Downloads&&files.failed) caption=L"Downloads folder unavailable";
         else if(items.empty()) caption+=L"   \u00B7   No items";
-        if(page==Downloads&&!downloads::status().empty()) caption=downloads::status();
+        if(page==Downloads&&!downloads::status().empty()) caption=downloads::status()+L"   /   Right-click for options";
         RECT line{px(16),px(84),r.right,px(110)};
         label(h,line,caption.c_str(),small,appearance::color(RGB(195,180,224)));
         RestoreDC(h,saved);
@@ -390,6 +431,7 @@ bool keys(MSG& m){
         if(ctrl&&m.wParam=='F'){SetFocus(query);SendMessage(query,EM_SETSEL,0,-1);return true;}
         if(m.hwnd==query&&ctrl&&m.wParam=='A'){SendMessage(query,EM_SETSEL,0,-1);return true;}
         if(m.hwnd==query&&m.wParam==VK_DOWN){SetFocus(list);return true;}
+        if(m.hwnd==list&&selectedTask()&&(m.wParam==VK_SPACE||m.wParam==VK_DELETE)){action(m.wParam==VK_SPACE?4:5);return true;}
         if(m.hwnd==list&&m.wParam==VK_DELETE&&page!=Downloads){action(5);return true;}
         if(m.wParam==VK_RETURN){
             if(m.hwnd==query||m.hwnd==list) action(4);

@@ -1,9 +1,10 @@
 #include "src/ui/controls.h"
 #include "src/drag.h"
 #include "src/navigation.h"
+#include "src/engine/network.h"
+#include "src/storage/download.h"
 #ifdef BROWSER_SMOKE_TEST
 #include <psapi.h>
-#include "src/storage/download.h"
 #include "src/ui/surface.h"
 #include "src/ui/permissions.h"
 #include "tests/graphics.inc"
@@ -66,6 +67,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
         DestroyWindow(w);
         return 0;
     }
+    downloads::restore();
     if(windows::incoming){
         auto r=windows::placement(windows::incoming->point);
         SetWindowPos(w,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);
@@ -112,6 +114,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
     HRESULT ole=OleInitialize(nullptr);
     int result=runBrowser(instance,args,show);
     UnregisterClass(L"BrowserShell",instance);
+    downloads::shutdown();
+    net::shutdown();
     closeSites();
     DeleteObject(ui);
     DeleteObject(headingFont);

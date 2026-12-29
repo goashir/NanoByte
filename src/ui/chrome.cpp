@@ -1,4 +1,5 @@
 #include "permissions.h"
+#include "../engine/network.h"
 #include "about.h"
 #include "controls.h"
 #include "surface.h"
@@ -316,6 +317,30 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
         SetTextColor(dc,appearance::color(RGB(232,222,255)));
         SelectObject(dc,ui);
         DrawText(dc,L"This tab stopped. Press F5 to restart it.",-1,&client,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        RestoreDC(dc,state);
+        return;
+    }
+    if(auto p=tabs[active].response;p&&p->done&&!overlay){
+        links.clear();
+        FillRect(dc,&dirty,bg);
+        RECT client;GetClientRect(w,&client);
+        auto state=SaveDC(dc);
+        int start=header?px(bookmarksBar?128:96):0;
+        IntersectClipRect(dc,0,start,width,client.bottom);
+        SetBkMode(dc,TRANSPARENT);
+        SelectObject(dc,ui);
+        RECT area{px(26),start+px(20)-scrollPage,width-px(26),client.bottom};
+        SetTextColor(dc,appearance::color(RGB(199,166,255)));
+        auto title=p->title+L"    "+p->url;
+        DrawText(dc,title.c_str(),-1,&area,DT_NOPREFIX|DT_SINGLELINE|DT_END_ELLIPSIS);
+        area.top+=px(38);
+        SetTextColor(dc,appearance::color(RGB(228,225,238)));
+        constexpr UINT format=DT_NOPREFIX|DT_WORDBREAK|DT_EDITCONTROL;
+        auto measured=area;
+        DrawText(dc,p->body.c_str(),-1,&measured,format|DT_CALCRECT);
+        maxScroll=std::max(0,int(measured.bottom+scrollPage+px(30)-client.bottom));
+        area.bottom=measured.bottom+px(10);
+        DrawText(dc,p->body.c_str(),-1,&area,format);
         RestoreDC(dc,state);
         return;
     }

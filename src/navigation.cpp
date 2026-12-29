@@ -1,9 +1,12 @@
 #include "ui/permissions.h"
 #include "navigation.h"
 #include <psapi.h>
+#include "engine/network.h"
 
 namespace {
 void release(Tab& t){
+    if(t.response)t.response->cancel=true;
+    t.response.reset();
     t.load={};
     t.worker.reset();
     t.received=false;
@@ -54,6 +57,7 @@ void startLoading(HWND w){
             return;
         }
         browser().emit({EventType::Started,t.uid});
+        t.response=net::fetch(t.location,t.privateMode);
         t.load.request=t.worker;
         t.load.fraction=.04f;
         if(!ticking) ticking=SetTimer(w,loadingTimer,animations?30:100,nullptr)!=0;
@@ -84,7 +88,18 @@ void tickLoads(HWND w,web::Time now){
             permissions::receive(w,i,t.worker->requested());
         }
         load.fraction=t.worker?std::max(.04f,t.worker->progress()/1000.f):1.f;
-        if(now-load.started>15000&&load.fraction<1){
+        if(t.response){
+            auto& p=*t.response;
+            load.fraction=p.done?1.f:std::max(.04f,p.percent/100.f);
+            if(!p.done&&now-load.started>60000){
+                p.cancel=true;
+                t.response=std::make_shared<net::Page>();
+                t.response->title=L"Network timeout";
+                t.response->done=true;
+                load.fraction=1;
+            }
+        }
+        if(!t.response&&now-load.started>15000&&load.fraction<1){
             release(t);t.crashed=true;
             browser().emit({EventType::Crashed,t.uid});
             InvalidateRect(w,nullptr,FALSE);
@@ -92,6 +107,7 @@ void tickLoads(HWND w,web::Time now){
         }
         if(load.fraction>=1.f){
             load={};
+            if(t.response&&i==active) InvalidateRect(w,nullptr,FALSE);
             browser().emit({EventType::Ready,t.uid});
         }
         else pending=true;

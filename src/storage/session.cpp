@@ -1,5 +1,6 @@
 #include "../shell.h"
 #include "sqlite.h"
+#include "../engine/network.h"
 
 #include <utility>
 #include <iomanip>
@@ -7,6 +8,8 @@
 namespace session {
 struct State {
     Identity window=0;
+    bool offline=false;
+    std::wstring proxy;
     RECT rect{};
     int maximized=0, current=0;
     std::vector<Tab> open,recent;
@@ -31,6 +34,7 @@ std::wstring encode(const State& s){
     for(auto list:{&s.open,&s.recent}) for(auto& t:*list) out<<t.pinned<<' '<<t.collapsed<<' ';
     out<<L"ids1 "<<s.window<<' ';
     for(auto list:{&s.open,&s.recent}) for(auto& t:*list) out<<t.uid<<' ';
+    out<<L"network1 "<<s.offline<<' '<<std::quoted(s.proxy);
     return out.str();
 }
 bool decode(std::wstring text,State& s){
@@ -56,6 +60,7 @@ bool decode(std::wstring text,State& s){
         for(auto list:{&s.open,&s.recent}) for(auto& item:*list)
             if(!(in>>item.uid)||!item.uid||!seen.insert(item.uid).second) item.uid=newIdentity();
     }
+    if(in>>extension&&extension==L"network1") in>>s.offline>>std::quoted(s.proxy);
     return int(s.open.size())==n&&s.current>=0&&s.current<n;
 }
 unsigned __stdcall writeLoop(void*){
@@ -112,6 +117,8 @@ void save(HWND w,bool done){
     if(full) wp=previousPlacement;
     State next;
     next.window=browser().uid;
+    next.offline=net::offline();
+    next.proxy=net::proxy();
     next.rect=wp.rcNormalPosition;
     next.maximized=wp.showCmd==SW_SHOWMAXIMIZED||(wp.flags&WPF_RESTORETOMAXIMIZED);
     next.open.reserve(count());
@@ -181,6 +188,7 @@ int start(HWND w,bool restore,bool explicitRequest){
     if(!found) return 0;
     for(auto& t:state.open) t.sleeping=!t.location.empty()&&!t.location.starts_with(L"about:");
     if(state.window) browser().uid=state.window;
+    net::configure(state.offline,state.proxy);
     tabs=std::move(state.open); closed=std::move(state.recent);
     activate(w,state.current);
     RECT r=state.rect;

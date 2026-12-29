@@ -1,3 +1,36 @@
+if(options.starts_with(L"--network=")){
+    auto base=L"http://127.0.0.1:"+options.substr(10);
+    net::configure(false,L"direct");
+    auto get=[&](std::wstring path,bool priv=false){
+        auto page=net::fetch(base+path,priv);
+        if(!page)return std::wstring();
+        for(int i=0;i<500&&!page->done;i++)Sleep(10);
+        return page->done?page->body:std::wstring();
+    };
+    navigate(w,base+L"/preview");
+    for(int i=0;i<500&&tabs[active].load;i++){Sleep(10);tickLoads(w,GetTickCount64());}
+    auto page=tabs[active].response;
+    if(!page||!page->done||page->body!=L"ok"||tabs[active].load)return 160;
+    if(get(L"/redirect")!=L"ok") return 161;
+    if(get(L"/cookie")!=L"present"||get(L"/cookie",true)!=L"none") return 162;
+    if(get(L"/cache")!=L"1"||get(L"/cache")!=L"1")return 163;
+    net::configure(true,L"direct");
+    if(get(L"/cache")!=L"1"||!get(L"/offline").empty())return 164;
+    net::configure(false,L"direct");
+    if(!downloads::checkTransfer(base+L"/file")) return 165;
+    if(!downloads::checkTransfer(base+L"/changed")) return 166;
+    if(get(L"/nostore")!=L"1"||get(L"/nostore")!=L"2")return 167;
+    net::configure(false,L"127.0.0.1:"+options.substr(10));
+    net::Response proxyTest;
+    if(!proxyTest.open(L"http://demo.invalid/proxy",false)||proxyTest.status!=201)return 168;
+    net::configure(false,L"direct");
+    if(auto port=_wgetenv(L"NANOBYTE_TLS_PORT")){
+        net::Response tls;
+        if(tls.open(std::wstring(L"https://127.0.0.1:")+port+L"/",false)||
+            !tls.error.starts_with(L"TLS"))return 169;
+    }
+    DestroyWindow(w);return 0;
+}
 if(options==L"--runtime"){
     if(!downloads::checkDownload()) return 153;
     auto window=browser().uid;

@@ -1,4 +1,5 @@
 #include "permissions.h"
+#include "../storage/download.h"
 #include "controls.h"
 #include "surface.h"
 #include "../navigation.h"
@@ -73,6 +74,8 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_COPYDATA: return peerMessage(w,(HWND)wp,(COPYDATASTRUCT*)lp);
     case WM_CLOSE:
         if(count()>1&&MessageBox(w,(L"Close all "+std::to_wstring(count())+L" tabs?").c_str(),L"Close window",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return 0;
+        if(downloads::pending()&&!downloads::park()&&
+           MessageBox(w,L"Cannot save the queue. Cancel unfinished downloads and close?",L"Downloads",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return 0;
         break;
     case library::ready: library::complete(); return 0;
     case WM_NCCALCSIZE:
@@ -170,7 +173,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MOVE: permissions::dismiss();session::mark(w); break;
     case WM_TIMER:
-        if(wp==81){ maintainEngines(w);return 0; }
+        if(wp==81){ library::tickDownloads();maintainEngines(w);return 0; }
         if(wp==toolDrag::timer){toolDrag::tick(w);return 0;}
         if(wp==session::timer){session::save(w);return 0;}
         if(wp==loadingTimer){tickLoads(w,GetTickCount64());return 0;}
@@ -222,7 +225,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_MOUSEWHEEL:
         if(GetKeyState(VK_CONTROL)&0x8000){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
-        if(!dropdown&&internal()>=0&&maxScroll>0){
+        if(!dropdown&&(internal()>=0||tabs[active].response)&&maxScroll>0){
             scrollPage=std::clamp(scrollPage+(GET_WHEEL_DELTA_WPARAM(wp)>0?-px(88):px(88)),0,maxScroll);
             InvalidateRect(w,nullptr,FALSE);return 0;
         }
@@ -426,7 +429,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             case goAction: SetFocus(edit); accept(w); break;
             case globeAction: SetFocus(edit); suggest(w); break;
             case installAction:
-                MessageBox(w,L"PWA installation is unavailable in this offline build.",L"Install app",MB_OK);
+                MessageBox(w,L"PWA installation requires a web renderer.",L"Install app",MB_OK);
                 break;
             case zoomLess: changeZoom(w,-10); break;
             case zoomMore: changeZoom(w,10); break;

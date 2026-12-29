@@ -1,3 +1,4 @@
+#include "../engine/network.h"
 #include "permissions.h"
 #include "controls.h"
 #include "../navigation.h"
@@ -100,7 +101,13 @@ void manage(HWND w){
 void site(HWND w){
     if(permissions::indicated()){permissions::toggle(w);return;}
     auto& t=tabs[active];
-    std::wstring info=host(t.location)+L"\nOffline preview  /  No connection\n\nCamera, microphone, location and notifications\nNo access granted.";
+    std::wstring info=host(t.location)+L"\n";
+    if(net::offline())info+=L"Working offline\n";
+    if(auto p=t.response){
+        if(p->done)info+=p->title+L"\n"+p->url;
+        else info+=L"Connecting...";
+    }else info+=L"Local preview";
+    info+=L"\n\nNo device access granted.";
     MessageBox(w,info.c_str(),L"Site information",MB_OK);
 }
 }

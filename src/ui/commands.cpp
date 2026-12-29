@@ -70,7 +70,7 @@ void tabMenu(HWND w,int i,POINT pt){
     if(cmd==22){
         saveAddress();snapshot();
         int n=count();
-        for(int k=0;k<n;k++) if(chosen(k)){ Tab copy=tabs[k];copy.uid=newIdentity();copy.crashed=false;copy.worker.reset();copy.sleeping=!copy.location.empty()&&!copy.location.starts_with(L"about:");copy.permissions.clear();tabs.push_back(std::move(copy)); }
+        for(int k=0;k<n;k++) if(chosen(k)){ Tab copy=tabs[k];copy.uid=newIdentity();copy.crashed=false;copy.worker.reset();copy.response.reset();copy.sleeping=!copy.location.empty()&&!copy.location.starts_with(L"about:");copy.permissions.clear();tabs.push_back(std::move(copy)); }
         animate(w);activate(w,count()-1);
     }
     if(cmd==23) windows::detach(w,i,{px(200),px(130)});
@@ -247,7 +247,7 @@ void showMenu(HWND w){
     if(command==8) openPage(w,2);
     if(command==9) openPage(w,9);
     if(command==10) openPage(w,6);
-    if(command==11) MessageBox(w,L"NanoByte 0.01  /  Native Windows preview\nOffline tab and interface testing",L"About",MB_OK);
+    if(command==11) MessageBox(w,L"NanoByte 0.01  /  Native Windows preview\nHTTP text preview and downloads",L"About",MB_OK);
     if(command==12) fullscreen(w);
     if(command==4) PostMessage(w,WM_CLOSE,0,0);
 }

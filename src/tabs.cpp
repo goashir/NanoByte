@@ -1,5 +1,6 @@
 #include "ui/permissions.h"
 #include "navigation.h"
+#include "engine/network.h"
 #include "drag.h"
 #include "ui/controls.h"
 
@@ -73,6 +74,8 @@ void sleepTab(HWND w,int i){
     if(i==active) return;
     auto& t=tabs[i];
     t.load={};
+    if(t.response)t.response->cancel=true;
+    t.response.reset();
     t.worker.reset();
     t.permissions.clear();
     t.sleeping=true;
@@ -141,6 +144,8 @@ void closeTab(HWND w,int index){
     saveAddress();
     session::mark(w);
     tabs[index].load={};
+    if(tabs[index].response)tabs[index].response->cancel=true;
+    tabs[index].response.reset();
     tabs[index].worker.reset();
     browser().emit({EventType::Stopped,tabs[index].uid});
     std::vector<unsigned>().swap(tabs[index].preview);
@@ -174,7 +179,7 @@ void closeTab(HWND w,int index){
     InvalidateRect(w,nullptr,FALSE);
     if(!freeze) animate(w);
     else first=std::min(first,count()-1);
-    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();}
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();net::clear(true);}
     if(index==active) activate(w,mostRecent(std::min(active,count()-1)));
     else {
         if(index<active) --active;

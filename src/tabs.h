@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/engine.h"
 #include "engine/worker.h"
+namespace net { struct Page; }
 #include <string>
 #include <vector>
 
@@ -35,6 +36,7 @@ struct Tab {
     Identity uid=newIdentity();
     bool crashed=false,received=false;
     WorkerSlot worker;
+    std::shared_ptr<net::Page> response;
     std::vector<PermissionDecision> permissions;
     std::wstring address;
     bool showSound=false, muted=false, privateMode=false, googleSearch=false;

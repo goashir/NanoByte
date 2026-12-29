@@ -1,4 +1,5 @@
 #include "drag.h"
+#include "engine/network.h"
 #include "ui/controls.h"
 
 // The child receives only an inherited anonymous mapping. No address is written
@@ -77,6 +78,7 @@ bool launch(HWND w,const Tab& tab,POINT p){
     CloseHandle(pi.hThread);
     pending={pi.hProcess,data,tab};
     pending.backup.worker.reset();
+    pending.backup.response.reset();
     SetTimer(w,checkTimer,50,nullptr);
     return true;
 }
@@ -118,7 +120,7 @@ void detach(HWND w,int index,POINT point){
         if(index<active) --active;
         refresh(w);
     }
-    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();}
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();net::clear(true);}
 }
 }
 namespace drag {
