@@ -8,7 +8,7 @@ This offline preview lets you try tabs, bookmarks, session restore, address sugg
 ## See NanoByte in action
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4"><img src="Graphic/intro.png" width="480" alt="NanoByte Browser in Windows Task Manager"></a><br>
+  <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4"><img src="intro.png" width="480" alt="NanoByte Browser in Windows Task Manager"></a><br>
   <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4">برای مشاهده ویدئو کلیک کنید</a>
 </p>
 
