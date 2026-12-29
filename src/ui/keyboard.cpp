@@ -96,7 +96,7 @@ void runLoop(HWND w){
             case '0': case VK_NUMPAD0: changeZoom(w,0); continue;
             case 'D': toggleMark(w); continue;
             case 'T': newTab(w,shift); continue;
-            case 'W': case VK_F4: closeTab(w,active); continue;
+            case 'W': case VK_F4: closeTab(w,active); session::save(w); continue;
             case 'L': case 'A':
                 reveal(w,true);
                 SetFocus(edit);

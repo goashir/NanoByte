@@ -13,7 +13,7 @@ std::wstring cleanUrl(std::wstring);
 void copyText(HWND,std::wstring);
 bool contains(const std::wstring&,const std::wstring&);
 std::wstring host(std::wstring);
-enum Source { Saved, Visit, OpenTab, Google, Search };
+enum Source { Saved, Visit, OpenTab, InternalPage, Google, Search };
 struct Result {
     Source source;
     Site site;

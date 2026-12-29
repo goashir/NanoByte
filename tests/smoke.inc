@@ -1,3 +1,16 @@
+    if(options==L"--close-last"){
+        navigate(w,L"https://closed-last.test/");
+        closeTab(w,0);
+        DestroyWindow(w);
+        return 0;
+    }
+    if(options==L"--restore-check"){
+        if(!restored||count()!=1||!tabs[0].address.empty()||closed.size()!=1) return 87;
+        newTab(w,true);
+        if(tabs[active].location!=L"https://closed-last.test/") return 88;
+        DestroyWindow(w);
+        return 0;
+    }
 if(options.starts_with(L"--private")){
         if(!privateWindow||session::enabled||!tabs[0].privateMode) return 41;
         newTab(w);

@@ -51,3 +51,17 @@ void runLoop(HWND);
 
 struct Prompt { LPCWSTR title; std::wstring value; };
 bool prompt(HWND,Prompt&);
+void resetPageFont();
+void releasePageFont();
+namespace toolDrag {
+constexpr UINT timer=28;
+extern bool active;
+extern float lift;
+void begin(HWND,int,int,int,bool);
+void move(HWND,int,int);
+void cancel(HWND);
+void tick(HWND);
+bool lifted(int,bool);
+int delta(bool);
+int shift(int,bool);
+}

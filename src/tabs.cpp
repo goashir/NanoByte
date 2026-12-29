@@ -82,7 +82,7 @@ void newTab(HWND w,bool reopen,bool priv){
 }
 void closeTab(HWND w,int index){
     dismiss(w);
-    if(count()==1){ PostMessage(w,WM_CLOSE,0,0); return; }
+
     saveAddress();
     session::mark(w);
     tabs[index].load={};
@@ -102,6 +102,14 @@ void closeTab(HWND w,int index){
     if(!privateWindow&&!tabs[index].privateMode){
         if(closed.size()==20) closed.erase(closed.begin());
         closed.push_back(std::move(tabs[index]));
+    }
+    if(count()==1){
+        // Keep the explicitly closed tab in Recently Closed only.
+        KillTimer(w,2);
+        progress=1;
+        tabs.front()=Tab{};
+        PostMessage(w,WM_CLOSE,0,0);
+        return;
     }
     tabs.erase(tabs.begin()+index);
     InvalidateRect(w,nullptr,FALSE);

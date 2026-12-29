@@ -15,7 +15,7 @@ SRWLOCK lock=SRWLOCK_INIT;
 State queued;
 bool stopping=false, dirty=false, enabled=false;
 void mark(HWND w){
-    if(enabled&&!dirty) dirty=SetTimer(w,timer,400,nullptr)!=0;
+    if(enabled&&!dirty) dirty=SetTimer(w,timer,60000,nullptr)!=0;
 }
 long long id=0;
 std::filesystem::path path;

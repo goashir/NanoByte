@@ -2,7 +2,7 @@ param([switch]$Stress)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
 & .\build.ps1 -TestBuild
-$scenarios=@('--new','','--crash','','--private','--feature','--graphics')
+$scenarios=@('--new','','--crash','','--private','--feature','--graphics','--close-last','--restore-check')
 if($Stress){$scenarios+='--stress'}
 $env:BROWSER_TEST_ID=[guid]::NewGuid().ToString()
 try {

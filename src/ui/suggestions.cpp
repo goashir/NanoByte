@@ -1,3 +1,4 @@
+#include "about.h"
 #include "../navigation.h"
 #include "surface.h"
 
@@ -56,14 +57,20 @@ void suggest(HWND w){
     if(!q.empty()&&SendMessage(edit,EM_GETSEL,0,0)==MAKELONG(0,int(q.size()))) q.clear();
     std::vector<Result> next;
     auto match=[&](auto& site){return contains(site.url,q)||contains(site.title,q);};
-    if(mode==0){
+    bool about=mode==0&&_wcsnicmp(q.c_str(),L"about:",6)==0;
+    if(about){
+        auto term=q.substr(6);
+        for(int i=0;i<int(std::size(pages));++i)
+            if(contains(pages[i],term)||contains(pageNames[i],term))
+                next.push_back({InternalPage,{pageNames[i],std::wstring(L"about:")+pages[i]},i});
+    }else if(mode==0){
         for(auto& url:marks()){
             if(auto site=findSite(url)){
                 if(match(*site)) next.push_back({Saved,*site});
             }else if(contains(url,q)) next.push_back({Saved,{host(url),url}});
         }
     }
-    if(mode==0||mode==1){
+    if(!about&&(mode==0||mode==1)){
         for(auto& h:history)
             if(match(h)&&(mode||!marks().contains(h.url))) next.push_back({Visit,h});
     }
@@ -75,7 +82,7 @@ void suggest(HWND w){
             if(match(item)) next.push_back({OpenTab,item,i});
         }
     }
-    if((mode==0||mode==3)&&!q.empty()){
+    if(!about&&(mode==0||mode==3)&&!q.empty()){
         next.insert(next.begin(),Result{Search,{q,q}});
         int pos=std::min(7,int(next.size()));
         std::vector<std::wstring> phrases={q};
@@ -97,7 +104,7 @@ void suggest(HWND w){
     dropdown=!results.empty();
     invalidateResults(w);
 }
-constexpr int visibleRows=10;
+constexpr int visibleRows=11;
 int bottomRow(HWND w){
     RECT r;
     GetClientRect(w,&r);
@@ -140,6 +147,7 @@ void accept(HWND w){
     dismiss(w);
     auto q=inputText();
     Result item=index>=0?results[index]:Result{mode==3?Google:Visit,{host(q),q}};
+    if(item.source==InternalPage){ navigate(w,item.site.url); return; }
     if(item.source==OpenTab){
         if(item.tab<count()) activate(w,item.tab);
         return;
@@ -258,7 +266,7 @@ void drawResults(HWND w,HDC dc){
             int ht=r.height();
             y+=heading(i);
             if(i==chosen||(chosen<0&&r.source==Search)) box(px(6),y,W-px(12),ht,7,0xff483d72);
-            if(r.source!=Google&&r.source!=Search){
+            if(r.source!=InternalPage&&r.source!=Google&&r.source!=Search){
                 auto name=host(r.site.url);
                 int iy=y+(ht-px(16))/2;
                 if(auto image=favicon(name)) g.DrawImage(image,px(15),iy,px(16),px(16));
@@ -278,7 +286,7 @@ void drawResults(HWND w,HDC dc){
         auto& r=results[i];
         int ht=r.height(),head=heading(i);
         if(head){
-            label(section(i)==2?std::wstring(engines[engine])+L" suggestions":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
+            label(section(i)==2?std::wstring(engines[engine])+L" suggestions":r.source==InternalPage?L"Browser pages":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
                   fonts.body,0xffede7ff,px(12),y,head,W-px(24));
             y+=head;
         }
@@ -289,6 +297,7 @@ void drawResults(HWND w,HDC dc){
             label(r.site.title+(primary?std::wstring(L"  —  Search with ")+engines[engine]:L""),primary?ui:fonts.body,
                   primary?0xfffaf7ff:0xffc7bcdf,x,y,ht,room);
         }else{
+            if(r.source==InternalPage) label(pageIcons[r.tab],fonts.icon,0xffc7a6ff,px(14),y,ht,px(20),DT_CENTER);
             if(auto initial=initials[i-topRow])
                 label({&initial,1},fonts.body,0xffffffff,px(15),y,ht,px(16),DT_CENTER);
             if(r.source==Saved){

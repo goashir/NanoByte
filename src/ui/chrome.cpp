@@ -1,3 +1,4 @@
+#include "about.h"
 #include "controls.h"
 #include "surface.h"
 #include "../drag.h"
@@ -70,6 +71,10 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 g.DrawEllipse(&track,x+12.f,16.f,14.f,14.f);
                 float angle=animations?load.fraction*720.f-90.f:-90.f;
                 g.DrawArc(&spin,x+12.f,16.f,14.f,14.f,angle,animations?110.f+100.f*load.fraction:180.f);
+            }else if(int pageId=aboutIndex(tabs[i].location);pageId>=0){
+                Font icon(L"Segoe MDL2 Assets",15.f,FontStyleRegular,UnitPixel);
+                SolidBrush color(lavender);
+                g.DrawString(pageIcons[pageId],-1,&icon,RectF(x+9,6,24,34),&format,&color);
             }else{
                 float cx=x+19;
                 LinearGradientBrush globe(PointF(cx-6,16),PointF(cx+6,30),Color(0xffe6c6ff),Color(tabs[i].privateMode?0xff00c8ac:0xff8653ff));
@@ -228,10 +233,25 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
         Font symbols(L"Segoe MDL2 Assets",16.f,FontStyleRegular,UnitPixel);
         format.SetAlignment(StringAlignmentCenter);
         for(int i=0;i<shown;i++){
-            float x=W-toolOffset(i);
+            int index=int(std::find(order.begin(),order.end(),buttons[i])-order.begin());
+            float x=W-toolOffset(i)+toolDrag::shift(index,true)/scale;
+            if(toolDrag::lifted(index,true)){
+                pill(x-15,56,30,30,8,0x33100c19);
+                continue;
+            }
             if(hover==toolBase+i||(movingTool>=0&&dropTool>=0&&order[dropTool]==buttons[i])) pill(x-16,55,32,32,9,0x22ffffff);
             SolidBrush fg(buttons[i]==1?0xff85dec4:ink);
             g.DrawString(glyphs[buttons[i]],-1,&symbols,RectF(x-16,55,32,32),&format,&fg);
+        }
+        if(movingTool>=0&&toolDrag::lifted(movingTool,true)){
+            auto it=std::find(buttons.begin(),buttons.end(),order[movingTool]);
+            float x=W-toolOffset(int(it-buttons.begin()))+toolDrag::delta(true)/scale;
+            x=std::clamp(x,end+114,W-55);
+            float rise=4*toolDrag::lift;
+            pill(x-18,54,36,36,10,0x77000000);
+            pill(x-18,53-rise,36,36,10,0xff594483,lavender);
+            SolidBrush fg(0xffffffff);
+            g.DrawString(glyphs[order[movingTool]],-1,&symbols,RectF(x-16,55-rise,32,32),&format,&fg);
         }
         pen.SetColor(0xff51475f); line(W-51,62,W-51,80);
     }

@@ -1,3 +1,4 @@
+#include "about.h"
 #include "controls.h"
 #include "../navigation.h"
 #include "../drag.h"
@@ -34,13 +35,8 @@ void launchWindow(HWND w,std::wstring args,std::wstring name){
         CloseHandle(pi.hProcess);CloseHandle(pi.hThread);
     }else MessageBox(w,L"Could not open window.",L"Browser",MB_ICONWARNING);
 }
-constexpr LPCWSTR pages[]={L"home",L"newtab",L"settings",L"downloads",L"history",L"bookmarks",L"extensions",L"performance",L"profiles",L"sessionrestore",L"customize"};
-constexpr LPCWSTR pageNames[]={L"Home",L"New Tab",L"Settings",L"Downloads",L"History",L"Bookmarks",L"Extensions",L"Performance",L"Profiles",L"Session restore",L"Customize toolbar"};
 int internal(){
-    auto& s=tabs[active].location;
-    if(!s.starts_with(L"about:")) return -1;
-    for(int i=0;i<11;i++) if(std::wstring_view(s).substr(6)==pages[i]) return i;
-    return -1;
+    return aboutIndex(tabs[active].location);
 }
 void showInternal(HWND w){
     InvalidateRect(w,nullptr,FALSE);
@@ -76,6 +72,12 @@ std::vector<std::wstring> profiles(){
         if(!d.is_symlink(ec)&&d.is_directory(ec)&&validProfile(d.path().filename().wstring())) names.push_back(d.path().filename().wstring());
     return names;
 }
+static HFONT symbolFont;
+void resetPageFont(){
+    DeleteObject(symbolFont);
+    symbolFont=CreateFontW(-px(17),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe MDL2 Assets");
+}
+void releasePageFont(){ DeleteObject(symbolFont); symbolFont=nullptr; }
 int movingTool=-1,dropTool=-1;
 std::vector<Link> links;
 int linkAt(int x,int y){
@@ -122,40 +124,124 @@ void drawPage(HWND w,HDC h){
     if(pageId>=0){
         IntersectClipRect(h,0,header?y:0,width,client.bottom);
         if(full) y=0; // the revealed toolbar overlays the existing page
-        int x=std::max(px(22),(width-px(660))/2),right=width-x;
-        int line=y+px(30)-scrollPage;
+        int x=std::max(px(20),(width-px(738))/2),right=width-x;
+        int line=y+px(26)-scrollPage;
+        constexpr COLORREF ink=RGB(245,242,255),sub=RGB(179,173,201),accent=RGB(196,164,255);
+        auto box=[&](RECT r,int radius,COLORREF color){
+            SetDCBrushColor(h,color);
+            RoundRect(h,r.left,r.top,r.right,r.bottom,px(radius*2),px(radius*2));
+        };
+        auto symbol=[&](int cx,int cy,LPCWSTR code,COLORREF color){
+            RECT r{cx-px(15),cy-px(15),cx+px(15),cy+px(15)};
+            SelectObject(h,symbolFont);
+            SetTextColor(h,color);
+            DrawText(h,code,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+            SelectObject(h,ui);
+        };
+        box({x,line,right,line+px(84)},16,RGB(49,39,76));
+        box({x+px(17),line+px(19),x+px(63),line+px(65)},14,RGB(78,57,125));
+        symbol(x+px(40),line+px(42),pageIcons[pageId],ink);
         SelectObject(h,headingFont);
-        text({x,line,right,line+px(40)},pageNames[pageId],RGB(241,234,255));
-        SelectObject(h,ui); line+=px(56);
-        auto link=[&](int id,std::wstring label,std::wstring value=L""){
-            RECT r{x,line,right,line+px(38)};
+        text({x+px(80),line+px(9),right-px(12),line+px(47)},pageNames[pageId],ink);
+        SelectObject(h,ui);
+        text({x+px(80),line+px(45),right-px(12),line+px(72)},descriptions[pageId],sub);
+        line+=px(92);
+        auto section=[&](LPCWSTR name){
+            text({x+px(5),line,right,line+px(38)},name,accent);
+            RECT rule{x+px(150),line+px(19),right,line+px(19)+1};
+            SetDCBrushColor(h,RGB(65,59,80));
+            FillRect(h,&rule,brush);
+            line+=px(38);
+        };
+        auto toggle=[&](int cy,bool on){
+            int left=right-px(58);
+            box({left,cy-px(11),left+px(40),cy+px(11)},11,on?RGB(143,102,228):RGB(83,79,99));
+            int cx=left+px(on?29:11);
+            SetDCBrushColor(h,on?ink:RGB(201,197,213));
+            Ellipse(h,cx-px(8),cy-px(8),cx+px(8),cy+px(8));
+        };
+        auto link=[&](int id,std::wstring label,std::wstring value=L"",std::wstring detail=L""){
+            bool pageLink=id>=0&&id<11;
+            if(pageLink&&detail.empty()) detail=descriptions[id];
+            int ht=px(detail.empty()?44:60);
+            RECT r{x,line,right,line+ht};
             if(id>=0) links.push_back({r,id,value});
-            bool hot=id>=100&&id<108&&(id-100==movingTool||id-100==dropTool);
-            SetDCBrushColor(h,hot?RGB(95,65,154):RGB(43,38,61));
-            RoundRect(h,x,line,right,r.bottom,px(14),px(14));
-            if(id>=0){
-                RECT arrow{right-px(36),line,right-px(8),r.bottom};
-                text(arrow,id>=100&&id<108&&pageId==10?L"\u2630":L"\u203A",RGB(185,147,250));
-                r.right-=px(26);
+            box(r,11,RGB(42,39,55));
+            int cy=line+ht/2;
+            auto icon=pageLink?pageIcons[id]:id==20||id==21?L"\uE721":id==22?pageIcons[5]:
+                id==23?L"\uE8C4":id==24?L"\uE72C":id==25?L"\uE710":id==26?pageIcons[8]:
+                id==28?L"\uE74D":id<0?pageIcons[pageId]:pageIcons[9];
+            symbol(x+px(27),cy,icon,accent);
+            int end=right-px(id==21?160:65);
+            text({x+px(52),line,end,r.bottom-(detail.empty()?0:px(20))},label,ink);
+            if(!detail.empty()) text({x+px(52),cy,end,r.bottom-px(5)},detail,sub);
+            if(id==22||id==23) toggle(cy,id==22?bookmarksBar:liveTitles);
+            else if(id>=0){
+                if(id==21) text({end, line,right-px(40),r.bottom},engines[engine],accent);
+                symbol(right-px(26),cy,id==21?L"\uE72C":L"\uE76C",sub);
             }
-            r.left+=px(14);r.right-=px(14);
-            text(r,label,id<0?RGB(184,174,208):RGB(234,227,254));
-            line+=px(44);
+            line+=ht+px(6);
         };
         if(pageId<=1){
+            section(L"Quick access");
             link(20,L"Search or enter an address     Ctrl+L");
-            for(int i:{5,4,3,2,6,7,8,9}) link(i,pageNames[i]);
+            for(int i:{5,4,3,2,6,7,8,9,10}) link(i,pageNames[i]);
         }else if(pageId==2){
-            link(21,std::wstring(L"Search engine     /     ")+engines[engine]);
-            link(22,bookmarksBar?L"Hide bookmarks toolbar":L"Show bookmarks toolbar");
-            link(23,liveTitles?L"Live tab titles     /     On":L"Live tab titles     /     Off");
-            for(int i:{10,6,7,8,9}) link(i,pageNames[i]);
+            section(L"General");
+            link(21,L"Search engine",L"",L"Click to cycle through search providers");
+            link(22,L"Bookmarks toolbar",L"",L"Show bookmarks below the address bar");
+            link(23,L"Live tab titles",L"",L"Update the tab title as you type");
+            section(L"Appearance & tools");
+            for(int i:{10,6,7}) link(i,pageNames[i]);
+            section(L"Your browser");
+            for(int i:{8,9,5,4,3}) link(i,pageNames[i]);
         }else if(pageId<=5) link(pageId,L"Open list");
         else if(pageId==6||pageId==10){
-            link(-1,pageId==10?L"Drag to reorder. Click to show or hide.":L"Built-in toolbar tools");
-            for(int i=0;i<8;i++){
-                int id=order[i];
-                link(100+i,std::wstring(toolNames[id])+(status[id]==2?L"    /    Enabled":status[id]?L"    /    Disabled":L"    /    Add"));
+            constexpr LPCWSTR hints[]={L"Browse local downloads",L"Check protection status in the offline preview",
+                L"Find previously visited pages",L"Open your saved addresses",L"Start a fresh tab",
+                L"Open a separate private window",L"Hide the toolbar and tabs",L"Manage browser preferences"};
+            auto toolRow=[&](int i,RECT r,bool lifted){
+                int id=order[i],cy=(r.top+r.bottom)/2;
+                if(lifted){
+                    RECT shadow=r;OffsetRect(&shadow,0,px(5));
+                    box(shadow,13,RGB(16,14,24));
+                    box(r,12,accent);
+                    InflateRect(&r,-1,-1);
+                }
+                box(r,11,lifted?RGB(66,51,100):RGB(42,39,55));
+                if(pageId==10) symbol(r.left+px(16),cy,L"\uE700",sub);
+                symbol(r.left+px(47),cy,glyphs[id],status[id]==2?accent:sub);
+                text({r.left+px(74),r.top+px(3),right-px(70),cy+px(2)},toolNames[id],ink);
+                text({r.left+px(74),cy,right-px(70),r.bottom-px(3)},hints[id],sub);
+                if(status[id]) toggle(cy,status[id]==2);
+                else symbol(right-px(38),cy,L"\uE710",RGB(89,230,167));
+            };
+            RECT floating{};
+            for(int group:{1,0}){
+                section(group?L"On toolbar":L"Hidden & available");
+                for(int i=0;i<8;i++){
+                    if((status[order[i]]==2)!=bool(group)) continue;
+                    RECT r{x,line,right,line+px(54)};
+                    links.push_back({r,100+i,L""});
+                    if(toolDrag::lifted(i,false)){
+                        box(r,11,RGB(33,30,45));
+                        floating=r;
+                    }else{
+                        OffsetRect(&r,0,toolDrag::shift(i,false));
+                        toolRow(i,r,false);
+                    }
+                    if(i==dropTool&&toolDrag::active){
+                        SetDCBrushColor(h,accent);
+                        RECT marker{x,line-px(3),right,line-px(1)};
+                        FillRect(h,&marker,brush);
+                    }
+                    line+=px(60);
+                }
+            }
+            if(!IsRectEmpty(&floating)){
+                InflateRect(&floating,int(px(5)*toolDrag::lift),0);
+                OffsetRect(&floating,0,toolDrag::delta(false)-int(px(3)*toolDrag::lift));
+                toolRow(movingTool,floating,true);
             }
             if(pageId==6) link(10,pageNames[10]);
         }else if(pageId==7){

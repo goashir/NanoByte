@@ -145,6 +145,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MOVE: session::mark(w); break;
     case WM_TIMER:
+        if(wp==toolDrag::timer){toolDrag::tick(w);return 0;}
         if(wp==session::timer){session::save(w);return 0;}
         if(wp==loadingTimer){tickLoads(w,GetTickCount64());return 0;}
         if(wp==tooltip::timer){tooltip::fire(w);return 0;}
@@ -236,9 +237,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_MOUSEMOVE:
         if(movingTool>=0){
-            int id=toolTarget(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
-            int target=id>=100&&id<108?id-100:-1;
-            if(dropTool!=target){dropTool=target;InvalidateRect(w,nullptr,FALSE);}
+            toolDrag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             SetCursor(LoadCursor(nullptr,IDC_SIZEALL));return 0;
         }
         if(drag::state.index>=0){
@@ -316,7 +315,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(GetCapture()==w) ReleaseCapture();
         break;
     case WM_CAPTURECHANGED:
-        movingTool=dropTool=-1;
+        toolDrag::cancel(w);
         drag::cancel(w);
         pressed=-1;
         return 0;
@@ -331,15 +330,15 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
             for(auto& a:links) if(PtInRect(&a.r,{x,y})){
                 if(internal()==10&&a.id>=100&&a.id<108){
-                    movingTool=a.id-100;SetCapture(w);
+                    toolDrag::begin(w,a.id-100,x,y,false);
                 }else pageClick(w,a.id,a.value);
                 return 0;
             }
         }
         pressed=hit(x,y);
         if(internal()==10&&msg==WM_LBUTTONDOWN&&pressed>=toolBase&&pressed<toolBase+shown){
-            movingTool=toolTarget(x,y)-100;
-            pressed=-1;SetCapture(w);return 0;
+            toolDrag::begin(w,toolTarget(x,y)-100,x,y,true);
+            pressed=-1;return 0;
         }
         if(pressed>=tabBase&&(pressed-tabBase)%3==0&&msg==WM_LBUTTONDOWN&&(wp&(MK_CONTROL|MK_SHIFT))){
             selectTabs(w,(pressed-tabBase)/3,wp&MK_SHIFT); pressed=-1;return 0;
@@ -354,9 +353,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_LBUTTONUP:{
         if(movingTool>=0){
             int from=movingTool,to=toolTarget(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))-100;
+            bool dragged=toolDrag::active;
             ReleaseCapture();
-            if(to==from) pageClick(w,100+from,L"");
-            else if(to>=0&&to<8){
+            if(to==from&&!dragged) pageClick(w,100+from,L"");
+            else if(dragged&&to!=from&&to>=0&&to<8){
+                if((status[order[from]]==2)!=(status[order[to]]==2))
+                    status[order[from]]=status[order[to]]==2?2:1;
                 int v=order[from];order.erase(order.begin()+from);order.insert(order.begin()+to,v);
                 preferences(w);
             }
@@ -432,7 +434,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_ENDSESSION: if(wp) session::save(w,true); return 0;
-    case WM_DESTROY: tooltip::hide(w); session::save(w,true); PostQuitMessage(0); return 0;
+    case WM_DESTROY: releasePageFont(); tooltip::hide(w); session::save(w,true); PostQuitMessage(0); return 0;
     }
     return DefWindowProc(w,msg,wp,lp);
 }

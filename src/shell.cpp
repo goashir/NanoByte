@@ -40,6 +40,7 @@ void scale(HWND window) {
     animations=motion!=FALSE;
     HFONT old=ui;
     typeface.update();
+    resetPageFont();
     ui=typeface.create(2);
     SendMessage(edit,WM_SETFONT,(WPARAM)ui,FALSE);
     DeleteObject(old);

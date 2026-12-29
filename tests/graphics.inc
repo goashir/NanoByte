@@ -130,6 +130,40 @@ static int graphicsChecks(HWND w){
         if(i==1){gdi=g;users=u;}
         if(i>1&&(g>gdi+1||u>users+1)) return 66;
     }
+    SetWindowPos(w,nullptr,0,0,px(960),px(960),SWP_NOACTIVATE);
+    SetWindowText(edit,L"about:");
+    SendMessage(edit,EM_SETSEL,6,6);
+    suggest(w);
+    if(!dropdown||results.size()!=11) return 81;
+    SetWindowText(edit,L"about:set");
+    SendMessage(edit,EM_SETSEL,9,9);
+    suggest(w);
+    if(results.size()!=1||results.front().source!=InternalPage) return 82;
+    chosen=0;accept(w);
+    if(internal()!=2) return 83;
+    status[0]=status[1]=status[7]=2;
+    applyTools(w,false);
+    Surface pageImage;
+    auto dc=pageImage.acquire(h,width,px(960));
+    for(int id:{2,10}){
+        openPage(w,id);
+        paintHeader(w,dc);
+        paintContent(w,dc,{0,px(96),width,px(960)});
+        SetViewportOrgEx(dc,px(icons.left),px(61),nullptr);
+        SendMessage(edit,WM_PRINTCLIENT,(WPARAM)dc,PRF_CLIENT);
+        SetViewportOrgEx(dc,0,0,nullptr);
+        if(!preview(dc,id==2?L"build/settings.png":L"build/customize.png",px(960))) return 84;
+    }
+    if(shown<2) return 89;
+    {
+        int tool=buttons[0];
+        auto pos=[](int i){return MAKELPARAM(width-px(toolOffset(i)),px(71));};
+        SendMessage(w,WM_LBUTTONDOWN,MK_LBUTTON,pos(0));
+        SendMessage(w,WM_MOUSEMOVE,MK_LBUTTON,pos(1));
+        if(!toolDrag::active) return 85;
+        SendMessage(w,WM_LBUTTONUP,0,pos(1));
+        if(buttons[1]!=tool||toolDrag::active) return 86;
+    }
     animations=false;
     PostMessage(w,WM_KEYDOWN,VK_ESCAPE,0);
     trackActions(w,{px(320),px(96)});
