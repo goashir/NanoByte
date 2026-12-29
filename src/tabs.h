@@ -38,6 +38,10 @@ struct WorkerSlot : std::shared_ptr<web::Worker> {
 };
 struct Tab {
     Identity uid=newIdentity();
+    struct {
+        int offset=0,limit=0;
+        int measuredWidth=0,measuredDpi=0,textHeight=0;
+    } viewport;
     bool crashed=false,received=false;
     WorkerSlot worker;
     std::shared_ptr<net::Page> response;

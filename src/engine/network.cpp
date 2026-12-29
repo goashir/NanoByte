@@ -12,18 +12,21 @@
 #include <cwctype>
 namespace net {
 namespace {
+enum class CacheResult { Miss,Hit,Revalidated };
 struct Context {
     std::shared_ptr<Session> session;
     LruCache<Cached> cache{8192,64u<<20};
     size_t hits=0,misses=0;
     std::deque<CacheEvent> log;
-    void record(const std::wstring& url,bool hit,bool disk){
+    void record(const std::wstring& url,CacheResult result,bool disk){
+        const bool hit=result!=CacheResult::Miss;
         if(hit)++hits;else ++misses;
         SYSTEMTIME t{};GetLocalTime(&t);
         wchar_t stamp[16];
         swprintf(stamp,16,L"%02d:%02d:%02d",t.wHour,t.wMinute,t.wSecond);
         URL_COMPONENTS u{};
-        std::wstring label=hit?(disk?L"Hit · Disk   ":L"Hit · RAM   "):L"Miss   ";
+        std::wstring label=result==CacheResult::Revalidated?L"Hit · 304 · ":hit?L"Hit · ":L"Miss   ";
+        if(hit)label+=disk?L"Disk   ":L"RAM   ";
         if(split(url,u))label.append(u.lpszHostName,std::min<DWORD>(48,u.dwHostNameLength));
         log.push_front({label,stamp});
         if(log.size()>12)log.pop_back();
@@ -75,7 +78,11 @@ std::optional<long long> expiry(std::wstring cc,const Metadata& r,bool& strict){
             ttl=std::min(3600ul,wcstoul(seconds.c_str(),nullptr,10));
         }else if(directive==L"must-revalidate")strict=true;
         else if(directive==L"no-cache")strict=check=true;
-        else if(directive!=L"immutable")return {};
+        // This is a browser cache. Shared-cache lifetimes don't override
+        // max-age, and we revalidate stale entries before showing them online.
+        else if(directive!=L"immutable"&&directive!=L"proxy-revalidate"&&
+                !directive.starts_with(L"s-maxage=")&&!directive.starts_with(L"stale-while-revalidate=")&&
+                !directive.starts_with(L"stale-if-error="))return {};
         if(end==cc.npos)break;
         from=end+1;
     }
@@ -206,33 +213,42 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     auto& s=service();
     auto& ctx=s.contexts[priv];
     page.url=url;
+    std::wstring encoding;
     Cached old{};
     std::optional<Cached> saved;
     {
         std::lock_guard lock(s.guard);
+        // RAM is cleared on transport changes. The shared disk cache must
+        // match the advertised encoding list for Vary: Accept-Encoding.
+        encoding=previewEncoding(s.backend);
         if(auto item=ctx.cache.find(url))saved=*item;
     }
     bool disk=!priv&&!saved;
-    if(disk)saved=s.disk.get(url);
+    if(disk)saved=s.disk.get(url,encoding);
     {
         std::lock_guard lock(s.guard);
         if(generation!=ctx.generation){page.title=L"Session changed";return;}
         if(saved){
             if(disk)ctx.cache.put(url,*saved,saved->cost());
             if(saved->until>std::time(nullptr)||(s.disconnected&&!saved->revalidate)){
-                ctx.record(url,true,disk);
+                ctx.record(url,CacheResult::Hit,disk);
                 page.title=(s.disconnected?L"Offline copy   /   ":L"Cache   /   ")+saved->title;
                 page.bytes=std::move(saved->bytes);
                 return;
             }
             old=std::move(*saved);
         }
-        ctx.record(url,false,false);
     }
+    // A conditional request is a hit only when we reuse the stored body.
+    auto record=[&](CacheResult result){
+        std::lock_guard lock(s.guard);
+        if(generation==ctx.generation&&!page.cancel.stop_requested())
+            ctx.record(url,result,disk);
+    };
     Response r(page.cancel.get_token());
     page.percent=8;
     if(!r.open(url,priv,old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):L"If-None-Match: "+old.etag+L"\r\n",false,&generation)){
-        page.title=r.error;return;
+        record(CacheResult::Miss);page.title=r.error;return;
     }
     page.url=r.finalUrl;
     auto type=lower(r.header(Header::Type));
@@ -242,8 +258,11 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     auto until=expiry(cc,r,strict);
     auto modified=r.header(Header::Modified);
     if(modified.size()>128||modified.find_first_of(L"\r\n")!=modified.npos||!date(modified))modified.clear();
-    bool eligible=r.finalUrl==url&&r.header(Header::SetCookie).empty()&&
-                  r.header(Header::Vary).empty();
+    auto vary=lower(r.header(Header::Vary));
+    auto first=vary.find_first_not_of(L" \t");
+    bool supported=vary.empty()||(first!=vary.npos&&
+        vary.substr(first,vary.find_last_not_of(L" \t")-first+1)==L"accept-encoding");
+    bool eligible=r.finalUrl==url&&r.header(Header::SetCookie).empty()&&supported;
     auto etag=r.header(Header::ETag);
     if(etag.size()>1024||etag.find_first_of(L"\r\n")!=etag.npos)etag.clear();
     auto store=[&](Cached entry){
@@ -254,13 +273,17 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
             ctx.cache.put(url,std::move(entry),cost);
         }
     };
-    if(r.status==304&&eligible&&(!old.etag.empty()||!old.modified.empty())&&
-       (old.etag.empty()||etag.empty()||etag==old.etag)){
+    bool validated=r.status==304&&eligible&&(!old.etag.empty()||!old.modified.empty())&&
+                   (old.etag.empty()||etag.empty()||etag==old.etag);
+    record(validated?CacheResult::Revalidated:CacheResult::Miss);
+    if(validated){
         page.bytes=old.bytes;page.title=L"Revalidated   /   "+old.title;
         // A Last-Modified validation may supply the first ETag. Keep the
         // existing expiry and strictness if Cache-Control wasn't replaced.
         if(until||cc.empty()){
-            bool changed=(!etag.empty()&&etag!=old.etag)||(!modified.empty()&&modified!=old.modified);
+            bool changed=(!etag.empty()&&etag!=old.etag)||(!modified.empty()&&modified!=old.modified)||
+                         (!vary.empty()&&old.acceptEncoding!=encoding);
+            if(!vary.empty())old.acceptEncoding=encoding;
             if(!etag.empty())old.etag=etag;
             if(!modified.empty())old.modified=modified;
             if(until){old.revalidate=strict;old.until=*until;}
@@ -293,7 +316,8 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     if(truncated)body.resize(limit);
     page.bytes=std::move(body);
     page.truncated=truncated;
-    if(!truncated&&eligible&&until&&r.status==200)store({page.title,etag,page.bytes,*until,modified,strict});
+    if(!truncated&&eligible&&until&&r.status==200)
+        store({page.title,etag,page.bytes,*until,modified,strict,vary.empty()?L"":encoding});
 }
 void run(std::stop_token stop){
     auto& s=service();
@@ -327,6 +351,10 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv){
     if(!external(url))return {};
     if(url.find(L"://")==url.npos)url=L"https://"+url;
     if(auto pos=url.find(L'#');pos!=url.npos)url.resize(pos);
+    // Match the request target and effective URL for bare origins.
+    auto path=url.find_first_of(L"/?",url.find(L"://")+3);
+    if(path==url.npos)url+=L'/';
+    else if(url[path]==L'?')url.insert(path,1,L'/');
     auto& s=service();
     auto page=std::make_shared<Page>();
     std::lock_guard lock(s.guard);

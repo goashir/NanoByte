@@ -48,6 +48,9 @@ void trim(HWND w,bool reserve){
 void startLoading(HWND w){
     auto& t=tabs[active];
     release(t);
+    // Keep the offset on reload or wake. Layout will clamp it to the new document.
+    t.viewport.measuredWidth=0;
+    t.viewport.limit=0;
     t.crashed=false;
     auto& ticking=browser().ticking;
     auto now=GetTickCount64();
@@ -229,6 +232,7 @@ void navigate(HWND w,std::wstring url,bool record){
         t.forward.clear();
     }
     t.preview.clear();
+    t.viewport={};
     t.sleeping=false;
     t.location=url;
     t.address=url;

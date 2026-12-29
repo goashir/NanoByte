@@ -114,7 +114,6 @@ void saveAddress(){
     if(mode!=2) tabs[active].address=inputText();
 }
 bool bookmarksBar=false;
-int scrollPage=0;
 void changeMode(HWND w,int value){
     mode=value;
     saveAddress();

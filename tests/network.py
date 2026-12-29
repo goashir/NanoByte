@@ -73,6 +73,22 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             # Encoded forms of b'uncompressed' avoid optional Python dependencies.
             data = bytes.fromhex('8b0580756e636f6d7072657373656403' if encoding == 'br'
                                  else '28b52ffd200c610000756e636f6d70726573736564')
+        elif path == '/':
+            # Browser freshness is zero, even though a CDN may reuse it for a day.
+            headers['Cache-Control'] = 'max-age=0, public, s-maxage=86400, stale-while-revalidate=604800'
+            headers['Last-Modified'] = 'Mon, 28 Dec 2026 17:43:15 GMT'
+            if self.headers.get('If-Modified-Since') == headers['Last-Modified'] and hits[path] in (2, 3):
+                status, data = 304, b''
+            else:
+                headers['Vary'] = 'Accept-Encoding'
+                headers['Content-Encoding'] = 'gzip'
+                data = gzip.compress(str(hits[path]).encode())
+        elif path in ('/vary', '/encoding'):
+            headers['Cache-Control'] = 'public, max-age=120'
+            headers['Vary'] = 'Accept-Encoding'
+            data = str(hits[path]).encode()
+        elif path == '/scroll':
+            data = b'line 1\nline 2\nline 3\n' * 200
         elif path == '/big':
             data = bytes(range(251)) * 8192
         elif path in ('/persist', '/private-only'):
@@ -140,6 +156,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.send_header(key, value)
         if path == '/conflict':
             self.send_header('Cache-Control', 'no-store')
+        if path == '/vary':
+            self.send_header('Vary', 'Cookie')
         self.end_headers()
         if path == '/drop' and not self.headers.get('Range'):
             self.close_connection = True
@@ -197,6 +215,8 @@ if __name__ == '__main__':
             assert hits['/persist'] == hits['/private-only'] == 1
             assert hits['/modified'] == 2
             assert hits['/promote'] == 3
+            assert hits['/'] == 4 and hits['/scroll'] == 1 and hits['/vary'] == 2
+            assert hits['/encoding'] == 2
             assert len(connections) < 3, 'Expected connection reuse'
             assert not hits['/offline'] and hits['/cache'] == 1
             assert hits['/renew'] == 2 and hits['/conflict'] == 2

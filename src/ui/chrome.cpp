@@ -328,6 +328,36 @@ void paintHeader(HWND w,HDC dc){
     BitBlt(dc,0,0,width,px(96),h,0,0,SRCCOPY);
 }
 
+// Only the dimensions belong to a tab. Draw into the same shared back
+// buffer as internal pages so switching tabs never presents a blank frame.
+static void drawPreview(HWND w,HDC dc,const net::Page& page){
+    RECT client;GetClientRect(w,&client);
+    int top=header?px(bookmarksBar?128:96):0;
+    IntersectClipRect(dc,0,top,width,client.bottom);
+    SetBkMode(dc,TRANSPARENT);
+    SelectObject(dc,ui);
+    auto& view=tabs[active].viewport;
+    constexpr UINT format=DT_NOPREFIX|DT_WORDBREAK|DT_EDITCONTROL;
+    if(view.measuredWidth!=width||view.measuredDpi!=dpi){
+        RECT measured{0,0,width-2*px(26),0};
+        DrawText(dc,page.body.c_str(),-1,&measured,format|DT_CALCRECT);
+        view.textHeight=measured.bottom;
+        view.measuredWidth=width;
+        view.measuredDpi=dpi;
+    }
+    int start=(full?0:top)+px(20);
+    view.limit=std::max(0,start+px(38)+view.textHeight+px(30)-int(client.bottom));
+    view.offset=std::min(view.offset,view.limit);
+    RECT area{px(26),start-view.offset,width-px(26),client.bottom};
+    SetTextColor(dc,appearance::color(RGB(199,166,255)));
+    auto title=page.title+L"    "+page.url;
+    DrawText(dc,title.c_str(),-1,&area,DT_NOPREFIX|DT_SINGLELINE|DT_END_ELLIPSIS);
+    area.top+=px(38);
+    area.bottom=area.top+view.textHeight+px(10);
+    SetTextColor(dc,appearance::color(RGB(228,225,238)));
+    DrawText(dc,page.body.c_str(),-1,&area,format);
+}
+
 // Keep the full-screen notice on top of the current content. In an empty
 // tab only the notice or bookmarks bar needs backing storage.
 static void paintPage(HWND w,HDC dc,RECT dirty){
@@ -347,31 +377,9 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
         RestoreDC(dc,state);
         return;
     }
-    if(auto p=tabs[active].response;p&&p->done&&p->bytes.empty()&&!overlay){
-        links.clear();
-        FillRect(dc,&dirty,bg);
-        RECT client;GetClientRect(w,&client);
-        auto state=SaveDC(dc);
-        int start=header?px(bookmarksBar?128:96):0;
-        IntersectClipRect(dc,0,start,width,client.bottom);
-        SetBkMode(dc,TRANSPARENT);
-        SelectObject(dc,ui);
-        RECT area{px(26),start+px(20)-scrollPage,width-px(26),client.bottom};
-        SetTextColor(dc,appearance::color(RGB(199,166,255)));
-        auto title=p->title+L"    "+p->url;
-        DrawText(dc,title.c_str(),-1,&area,DT_NOPREFIX|DT_SINGLELINE|DT_END_ELLIPSIS);
-        area.top+=px(38);
-        SetTextColor(dc,appearance::color(RGB(228,225,238)));
-        constexpr UINT format=DT_NOPREFIX|DT_WORDBREAK|DT_EDITCONTROL;
-        auto measured=area;
-        DrawText(dc,p->body.c_str(),-1,&measured,format|DT_CALCRECT);
-        maxScroll=std::max(0,int(measured.bottom+scrollPage+px(30)-client.bottom));
-        area.bottom=measured.bottom+px(10);
-        DrawText(dc,p->body.c_str(),-1,&area,format);
-        RestoreDC(dc,state);
-        return;
-    }
-    if(internal()<0){
+    auto& response=tabs[active].response;
+    const bool preview=response&&response->done&&response->bytes.empty();
+    if(!preview&&internal()<0){
         RECT widgets=overlay?notice:RECT{0,px(96),width,px(128)};
         if(!overlay&&(!header||!bookmarksBar)){
             links.clear();
@@ -392,6 +400,7 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
     if(dest) SetViewportOrgEx(h,-dirty.left,-dirty.top,nullptr);
     FillRect(h,&dirty,bg);
     drawPage(w,h);
+    if(preview)drawPreview(w,h,*response);
     RestoreDC(h,state);
     if(dest&&W==width&&H>=px(170)&&!overlay&&internal()>=0){
         static Surface thumbnail;

@@ -79,6 +79,42 @@ if(options.starts_with(L"--network=")){
     for(int i=0;i<500&&tabs[active].load;i++){Sleep(10);tickLoads(w,GetTickCount64());}
     auto page=tabs[active].response;
     if(!page||!page->done||page->body!=L"ok"||tabs[active].load)return 160;
+    navigate(w,base+L"/scroll");
+    for(int i=0;i<500&&tabs[active].load;i++){Sleep(10);tickLoads(w,GetTickCount64());}
+    {
+        auto original=tabs[active].response;
+        if(!original||tabs[active].load||original->body.empty())return 221;
+        Surface image;
+        RECT area;GetClientRect(w,&area);
+        HDC screen=GetDC(w);
+        HDC dc=image.acquire(screen,width,area.bottom);
+        ReleaseDC(w,screen);
+        if(!dc)return 222;
+        area.top=px(96);
+        paintContent(w,dc,area);
+        SendMessage(w,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+        int offset=tabs[active].viewport.offset,index=active;
+        if(!offset)return 223;
+        newTab(w);
+        if(tabs[active].viewport.offset||tabs[active].viewport.limit)return 224;
+        int other=active;
+        activate(w,index);
+        paintContent(w,dc,area);
+        if(tabs[active].viewport.offset!=offset||tabs[active].response!=original||tabs[active].load)return 225;
+        closeTab(w,other);
+        navigate(w,L"about:newtab");
+        if(tabs[active].viewport.offset||tabs[active].viewport.limit)return 226;
+    }
+    {
+        auto initial=net::stats(false);
+        if(get(L"")!=L"1"||get(L"/")!=L"1")return 227;
+        net::trimCaches();
+        if(get(L"/#fragment")!=L"1")return 228;
+        auto validated=net::stats(false);
+        if(validated.misses!=initial.misses+1||validated.hits!=initial.hits+2)return 229;
+        if(get(L"/")!=L"4"||net::stats(false).misses!=initial.misses+2)return 230;
+        if(get(L"/vary")!=L"1"||get(L"/vary")!=L"2")return 231;
+    }
     if(get(L"/redirect")!=L"ok") return 161;
     if(get(L"/cookie")!=L"present"||get(L"/cookie",true)!=L"none") return 162;
     if(get(L"/cache")!=L"1"||get(L"/cache")!=L"1")return 163;
@@ -140,8 +176,10 @@ if(options.starts_with(L"--network=")){
             !tls.error.starts_with(L"TLS"))return 169;
     }
     if(get(L"/set")!=L"ok"||get(L"/cookie")!=L"present")return 188;
+    if(get(L"/encoding")!=L"1"||get(L"/encoding")!=L"1")return 232;
     if(!downloads::checkTransfer(base+L"/switch",downloads::TransferCheck::Switch))return 192;
     if(get(L"/cookie")!=L"none")return 189;
+    if(get(L"/encoding")!=L"2"||get(L"/encoding")!=L"2")return 233;
     if(get(L"/persist")!=L"ok"||get(L"/private-only",true)!=L"ok")return 201;
     if(get(L"/modified")!=L"ok"||get(L"/modified")!=L"ok")return 202;
     if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 203;

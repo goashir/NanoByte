@@ -118,7 +118,7 @@ struct Job {
             curl_header* field=nullptr;
             auto& out=meta.fields[i];
             for(size_t k=0;curl_easy_header(easy,names[i],k,CURLH_HEADER,-1,&field)==CURLHE_OK;++k){
-                if(i==size_t(Header::SetCookie)||i==size_t(Header::Vary)){out=L"present";break;}
+                if(i==size_t(Header::SetCookie)){out=L"present";break;}
                 if(k)out+=L',';
                 // Preserve header octets exactly for strong validators and If-Range.
                 for(auto p=(const unsigned char*)field->value;*p;++p){
@@ -167,7 +167,7 @@ struct Job {
             !curl_easy_setopt(easy,CURLOPT_LOW_SPEED_LIMIT,1L)&&
             !curl_easy_setopt(easy,CURLOPT_LOW_SPEED_TIME,10L)&&
             !curl_easy_setopt(easy,CURLOPT_HTTPHEADER,headers)&&
-            (download||!curl_easy_setopt(easy,CURLOPT_ACCEPT_ENCODING,"gzip, deflate, br, zstd"))&&
+            (download||!curl_easy_setopt(easy,CURLOPT_ACCEPT_ENCODING,curlPreviewEncoding))&&
             !curl_easy_setopt(easy,CURLOPT_HEADERFUNCTION,header)&&
             !curl_easy_setopt(easy,CURLOPT_HEADERDATA,this)&&
             !curl_easy_setopt(easy,CURLOPT_WRITEFUNCTION,write)&&

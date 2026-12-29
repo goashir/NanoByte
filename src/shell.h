@@ -105,7 +105,6 @@ struct Position { float left=0, size=0; };
 extern std::vector<Position> origins;
 extern float progress;
 extern ULONGLONG started;
-extern int scrollPage;
 extern ULONGLONG noticeStart;
 constexpr UINT noticeTimer=1, hideTimer=3;
 extern bool hidePending;

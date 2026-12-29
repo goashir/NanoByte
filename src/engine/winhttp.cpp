@@ -40,13 +40,14 @@ std::wstring WinStream::query(DWORD code) const {
         DWORD n=0,probe=index;
         WinHttpQueryHeaders(request.h,code,nullptr,nullptr,&n,&probe);
         if(!n)return result;
-        if(n>65536||result.size()+n/2>32768)return {};
+        if(n>65536||result.size()+n/2>32768)
+            return code==WINHTTP_QUERY_VARY||code==WINHTTP_QUERY_SET_COOKIE?L"*":L"";
         std::wstring out(n/2,0);
         auto before=index;
         if(!WinHttpQueryHeaders(request.h,code,nullptr,out.data(),&n,&index))return {};
         if(!result.empty())result+=L",";
         result.append(out.data(),n/2);
-        if(code!=WINHTTP_QUERY_CACHE_CONTROL||index<=before)return result;
+        if((code!=WINHTTP_QUERY_CACHE_CONTROL&&code!=WINHTTP_QUERY_VARY)||index<=before)return result;
     }
 }
 
@@ -93,8 +94,8 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
        !WinHttpSetOption(request.h,WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,&redirects,sizeof(redirects))||
        !WinHttpSetOption(request.h,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)))return fail();
     if(!download){
-        DWORD compression=WINHTTP_DECOMPRESSION_FLAG_GZIP|WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
-        WinHttpSetOption(request.h,WINHTTP_OPTION_DECOMPRESSION,&compression,sizeof(compression));
+        DWORD compression=winPreviewCompression;
+        if(!WinHttpSetOption(request.h,WINHTTP_OPTION_DECOMPRESSION,&compression,sizeof(compression)))return fail();
     }
     if(r.interrupted()){r.error=L"Session changed";return {};}
     if(!WinHttpSendRequest(request.h,headers.empty()?nullptr:headers.c_str(),DWORD(headers.size()),nullptr,0,0,0)||

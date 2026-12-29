@@ -2,6 +2,12 @@
 #include "network.h"
 #include <winhttp.h>
 namespace net {
+inline constexpr char curlPreviewEncoding[]="gzip, deflate, br, zstd";
+inline constexpr DWORD winPreviewCompression=WINHTTP_DECOMPRESSION_FLAG_GZIP|WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+inline std::wstring previewEncoding(Backend backend){
+    if(backend==Backend::WinHttp)return L"gzip, deflate";
+    return {curlPreviewEncoding,curlPreviewEncoding+sizeof(curlPreviewEncoding)-1};
+}
 struct Handle {
     HINTERNET h=nullptr;
     ~Handle(){if(h) WinHttpCloseHandle(h);}

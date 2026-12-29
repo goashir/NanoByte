@@ -73,8 +73,9 @@ void runLoop(HWND w){
             }
             if(library::visible()&&m.wParam==VK_F11) library::hide();
         }
-        if(m.message==WM_KEYDOWN&&m.hwnd==w&&(GetKeyState(VK_CONTROL)&0x8000)&&m.wParam==VK_DOWN&&internal()>=0){
-            scrollPage=maxScroll;InvalidateRect(w,nullptr,FALSE);continue;
+        if(m.message==WM_KEYDOWN&&m.hwnd==w&&(GetKeyState(VK_CONTROL)&0x8000)&&m.wParam==VK_DOWN&&
+           (internal()>=0||tabs[active].response)){
+            tabs[active].viewport.offset=tabs[active].viewport.limit;InvalidateRect(w,nullptr,FALSE);continue;
         }
         if(m.message==WM_KEYDOWN&&m.hwnd==edit){
             bool ctrl=GetKeyState(VK_CONTROL)&0x8000;

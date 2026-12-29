@@ -97,7 +97,6 @@ int toolTarget(int x,int y){
 std::wstring settingsQuery;
 bool settingsTyping=false;
 int settingsSection=0;
-int maxScroll=0;
 void drawPage(HWND w,HDC h){
     links.clear();
     int pageId=internal();
@@ -132,7 +131,8 @@ void drawPage(HWND w,HDC h){
         IntersectClipRect(h,0,header?y:0,width,client.bottom);
         if(full) y=0; // the revealed toolbar overlays the existing page
         int x=std::max(px(20),(width-px(738))/2),right=width-x;
-        int line=y+px(26)-scrollPage;
+        auto& view=tabs[active].viewport;
+        int line=y+px(26)-view.offset;
         const COLORREF ink=appearance::color(RGB(245,242,255)),sub=appearance::color(RGB(179,173,201)),accent=appearance::color(RGB(196,164,255));
         auto box=[&](RECT r,int radius,COLORREF color){
             SetDCBrushColor(h,color);
@@ -360,7 +360,11 @@ void drawPage(HWND w,HDC h){
             for(int i=int(closed.size())-1;i>=0;i--)
                 link(200+i,closed[i].address.empty()?L"New Tab":closed[i].address);
         }
-        maxScroll=std::max(0,int(line+scrollPage-client.bottom)+px(12));
+        view.limit=std::max(0,int(line+view.offset-client.bottom)+px(12));
+        if(view.offset>view.limit){
+            view.offset=view.limit;
+            InvalidateRect(w,nullptr,FALSE);
+        }
     }
     RestoreDC(h,saved);
 }
@@ -372,7 +376,7 @@ void pageClick(HWND w,int id,std::wstring value){
         settingsSection=id==65?0:id-60;
         settingsTyping=id==65;
         if(!settingsTyping) settingsQuery.clear();
-        scrollPage=0;SetFocus(w);
+        tabs[active].viewport.offset=0;SetFocus(w);
     }else if(id==30||id==31){
         POINT pt;GetCursorPos(&pt);
         std::vector<MenuRow> items;
@@ -454,7 +458,7 @@ void pageClick(HWND w,int id,std::wstring value){
         launchWindow(w,L"--new",p.value);
     }else if(id==26) launchWindow(w,L"--new",value);
     else if(id==27) launchWindow(w,L"--restore");
-    else if(id==28){ if(MessageBox(w,L"Clear recently closed tabs?",L"NanoByte",MB_YESNO|MB_DEFBUTTON2)==IDYES){closed.clear();session::mark(w);scrollPage=0;} }
+    else if(id==28){ if(MessageBox(w,L"Clear recently closed tabs?",L"NanoByte",MB_YESNO|MB_DEFBUTTON2)==IDYES){closed.clear();session::mark(w);tabs[active].viewport.offset=0;} }
     else if(id>=100&&id<108){
         auto& state=status[order[id-100]];
         state=state==2?1:2;

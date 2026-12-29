@@ -70,7 +70,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(settingsTyping&&internal()==2){
             if(wp==8&&!settingsQuery.empty()) settingsQuery.pop_back();
             if(wp>=32&&settingsQuery.size()<128) settingsQuery+=wchar_t(wp);
-            scrollPage=0;InvalidateRect(w,nullptr,FALSE);return 0;
+            tabs[active].viewport.offset=0;InvalidateRect(w,nullptr,FALSE);return 0;
         }
         break;
     case WM_COPYDATA: return peerMessage(w,(HWND)wp,(COPYDATASTRUCT*)lp);
@@ -249,8 +249,9 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_MOUSEWHEEL:
         if(GetKeyState(VK_CONTROL)&0x8000){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
-        if(!dropdown&&(internal()>=0||tabs[active].response)&&maxScroll>0){
-            scrollPage=std::clamp(scrollPage+(GET_WHEEL_DELTA_WPARAM(wp)>0?-px(88):px(88)),0,maxScroll);
+        if(!dropdown&&(internal()>=0||tabs[active].response)&&tabs[active].viewport.limit>0){
+            auto& view=tabs[active].viewport;
+            view.offset=std::clamp(view.offset+(GET_WHEEL_DELTA_WPARAM(wp)>0?-px(88):px(88)),0,view.limit);
             InvalidateRect(w,nullptr,FALSE);return 0;
         }
         [[fallthrough]];

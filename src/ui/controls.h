@@ -3,7 +3,7 @@
 
 struct Link { RECT r; int id; std::wstring value; };
 extern std::vector<Link> links;
-extern int movingTool,dropTool,maxScroll;
+extern int movingTool,dropTool;
 int toolTarget(int,int);
 void toolAction(HWND,int);
 void pageClick(HWND,int,std::wstring);

@@ -111,7 +111,6 @@ void activate(HWND w,int index){
     browser().events.emit({EventType::Activated,tabs[index].uid});
     if(mode){ mode=0; layout(w); }
     syncing=true;
-    scrollPage=0;
     for(auto& t:tabs) t.selected=false;
     InvalidateRect(w,nullptr,FALSE);
     follow=true;
