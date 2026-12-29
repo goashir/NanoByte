@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <tuple>
+#include <optional>
 
 namespace web::markup {
 namespace {
@@ -25,6 +26,22 @@ int length(Name raw,int em,int fallback=0){
     else if(unit=="%")n*=em/100.;
     else if(unit!="px"&&!unit.empty())return fallback;
     return int(std::round(std::clamp(n,0.,8192.)));
+}
+std::optional<BoxLength> boxLength(Name raw,int em){
+    if(raw=="auto"||raw=="none"||raw=="initial"||raw=="unset"||raw=="revert")return BoxLength{};
+    double value=0;
+    auto [end,error]=std::from_chars(raw.data(),raw.data()+raw.size(),value);
+    if(error!=std::errc{}||!std::isfinite(value)||value<0)return {};
+    Name unit(end,raw.data()+raw.size()-end);
+    auto type=SizeUnit::Pixels;
+    if(unit=="%")type=SizeUnit::Percent;
+    else if(unit=="vw")type=SizeUnit::ViewWidth;
+    else if(unit=="vh")type=SizeUnit::ViewHeight;
+    else if(unit=="em")value*=em;
+    else if(unit=="rem")value*=16;
+    else if(unit=="pt")value*=4./3;
+    else if(unit!="px"&&(!unit.empty()||value!=0))return {};
+    return BoxLength{float(std::min(value,8192.)),type};
 }
 unsigned color(Name raw,unsigned fallback){
     auto s=trim(raw);
@@ -260,10 +277,17 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="center")item.flags|=Center;
         }else if(key=="white-space")flag(item,Pre,value.starts_with("pre"));
         else if(key=="box-sizing")flag(item,BorderBox,value=="border-box");
-        else if(key=="width"){
-            flag(item,Percent,value.ends_with('%'));
-            item.width=length(value,item.flags&Percent?100:item.size);
-        }else if(key=="height")item.height=length(value,item.size);
+        else if(key=="width"||key=="height"||key=="min-width"||key=="max-width"||
+                key=="min-height"||key=="max-height"){
+            BoxLength Item::* member=&Item::width;
+            if(key=="height")member=&Item::height;
+            else if(key=="min-width")member=&Item::minWidth;
+            else if(key=="max-width")member=&Item::maxWidth;
+            else if(key=="min-height")member=&Item::minHeight;
+            else if(key=="max-height")member=&Item::maxHeight;
+            if(value=="inherit")item.*member=parent.*member;
+            else if(auto size=boxLength(value,item.size))item.*member=*size;
+        }
         else if(key=="margin"||key.starts_with("margin-"))sides(item,key,value,true);
         else if(key=="padding"||key.starts_with("padding-"))sides(item,key,value,false);
         else if(key=="border-color")item.borderColor=color(value,item.color);

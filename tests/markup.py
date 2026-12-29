@@ -58,6 +58,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header('Location', '/unexpected.css')
             self.end_headers()
             return
+        elif self.path == '/sizing':
+            body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
+                    b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'
+                    b'padding:12px;border:2px solid red}</style><article>Box</article>')
         elif self.path == '/expanded':
             body = b'<!--' + b'x' * (300*1024) + b'--><p>After the old HTML limit</p>'
         elif self.path == '/large':

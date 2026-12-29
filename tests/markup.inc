@@ -41,7 +41,7 @@ if(options.starts_with(L"--markup=")){
         if(!doc->read(s.link).empty()&&s.kind==web::Kind::Text)linkColor=s.color==0xff147967;
         if(doc->read(s.text).ends_with(L"قلم ضخیم"))
             inherited=s.size==18&&s.color==0xff185346&&(s.flags&web::Bold)&&(s.flags&web::Rtl);
-        if(s.kind==web::Kind::Open&&s.width==80&&s.padding[0]==28&&s.border==2&&
+        if(s.kind==web::Kind::Open&&s.width.value==80&&s.width.unit==web::SizeUnit::Percent&&s.padding[0]==28&&s.border==2&&
            s.background==0xffffffff&&(s.flags&web::BorderBox))box=true;
         if(doc->read(s.link).starts_with(L"javascript:"))return 105;
     }
@@ -104,7 +104,7 @@ if(options.starts_with(L"--markup=")){
     bool shorthand=false,recovery=false;
     for(auto& item:css->items)if(item.kind==web::Kind::Text){
         if(css->read(item.text)==L"rules")
-            shorthand=item.width==123&&item.color==0xff145879&&item.background==0xff008000&&
+            shorthand=item.width.value==123&&item.width.unit==web::SizeUnit::Pixels&&item.color==0xff145879&&item.background==0xff008000&&
                       item.margin[0]==5&&item.size==19&&(item.flags&web::Italic)&&(item.flags&web::Bold)&&
                       css->read(item.font)==L"Tahoma";
         if(css->read(item.text)==L"second")recovery=item.color==0xff0000ff&&item.padding[0]==8;
@@ -120,6 +120,10 @@ if(options.starts_with(L"--markup=")){
     navigate(w,base+L"/bad-utf8");
     auto invalid=wait();
     if(!invalid||text(*invalid)!=L"A\ufffd\ufffdB\ufffd\ufffd\ufffdC\ufffd")return 124;
+    navigate(w,base+L"/sizing");
+    auto sizing=wait();
+    extern bool checkViewportSizing(const web::Document&);
+    if(!sizing||!checkViewportSizing(*sizing))return 136;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;

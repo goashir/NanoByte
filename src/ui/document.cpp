@@ -39,7 +39,23 @@ struct Box {
     float x,y,width,height;
     const Item* style;
 };
-struct Frame {float x,width;size_t box;const Item* style;};
+struct Frame {
+    float x,width;
+    size_t box;
+    const Item* style;
+    float contentHeight=-1,minHeight=0,maxHeight=1e9f,verticalEdges=0;
+};
+float resolve(BoxLength length,float basis,float viewportWidth,float viewportHeight,float fallback){
+    float value=length.value;
+    switch(length.unit){
+    case SizeUnit::Auto:return fallback;
+    case SizeUnit::Pixels:break;
+    case SizeUnit::Percent:if(basis<0)return fallback;value*=basis/100;break;
+    case SizeUnit::ViewWidth:value*=viewportWidth/100;break;
+    case SizeUnit::ViewHeight:value*=viewportHeight/100;break;
+    }
+    return std::clamp(value,0.f,8192.f);
+}
 bool firstStrongRtl(std::wstring_view text,bool inherited){
     WORD types[128];
     while(!text.empty()){
@@ -57,7 +73,8 @@ D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
 }
 
 struct Layout {
-    float width=0,height=0,scale=1;
+    float width=0,height=0,viewportHeight=0,scale=1;
+    bool orderedLines=true;
     unsigned generation=0,paper=0xffffffff;
     std::vector<Box> boxes;
     std::vector<Line> lines;
@@ -69,8 +86,8 @@ struct Layout {
         if(!b)graphics.target->CreateSolidColorBrush(rgba(value),b.GetAddressOf());
         return b.Get();
     }
-    void build(const Document& doc,float available,float factor,const Document* previous){
-        width=available;scale=factor;generation=graphics.generation;
+    void build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous){
+        width=available;viewportHeight=visibleHeight;scale=factor;generation=graphics.generation;
         if(!graphics.documentFormat){
             if(FAILED(graphics.write->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,16,L"fa-IR",&graphics.documentFormat)))return;
@@ -79,7 +96,7 @@ struct Layout {
         auto format=graphics.documentFormat.Get();
         if(doc.meta.limited)truncated=graphics.documentFormat;
         std::vector<Frame> stack{{0,width,0,nullptr}};
-        float y=0;
+        float y=0,extent=0;
         std::wstring text;
         std::vector<Run> spans;
         auto flush=[&]{
@@ -130,6 +147,8 @@ struct Layout {
             }
             if(line.layout){
                 y+=line.height;
+                extent=std::max(extent,y);
+                if(!lines.empty()&&lines.back().y+lines.back().height>line.y)orderedLines=false;
                 line.runs=std::move(spans);
                 lines.push_back(std::move(line));
             }
@@ -140,9 +159,10 @@ struct Layout {
             auto frame=stack.back();stack.pop_back();
             auto& s=*frame.style;
             auto& box=boxes[frame.box];
-            float extra=float(s.padding[0]+s.padding[2]+2*s.border);
-            y+=s.padding[2]+s.border;
-            box.height=std::max(y-box.y,s.height+((s.flags&BorderBox)?0.f:extra));
+            float content=frame.contentHeight;
+            if(content<0)content=std::clamp(y-box.y-s.padding[0]-s.border,frame.minHeight,frame.maxHeight);
+            box.height=content+frame.verticalEdges;
+            extent=std::max(extent,box.y+box.height);
             y=box.y+box.height+s.margin[2];
         };
         size_t used=0;
@@ -164,19 +184,34 @@ struct Layout {
             if(stack.size()<=2&&s.background)paper=s.background;
             float edges=float(2*s.border+s.padding[1]+s.padding[3]);
             float outer=parent.width-s.margin[1]-s.margin[3];
-            float boxWidth=s.width?((s.flags&Percent)?parent.width*s.width/100.f:float(s.width)):outer;
-            if(s.width&&!(s.flags&BorderBox))boxWidth+=edges;
-            boxWidth=std::clamp(boxWidth,1.f,std::max(1.f,outer));
+            const bool borderBox=s.flags&BorderBox;
+            auto bound=[&](BoxLength length,float basis,float fallback){
+                return resolve(length,basis,width,viewportHeight,fallback);
+            };
+            float widthEdges=borderBox?edges:0.f;
+            float minWidth=std::max(0.f,bound(s.minWidth,parent.width,0.f)-widthEdges);
+            float maxWidth=std::max(minWidth,bound(s.maxWidth,parent.width,1e9f)-widthEdges);
+            float contentWidth=bound(s.width,parent.width,-1.f);
+            if(contentWidth<0)contentWidth=std::max(0.f,outer-edges);
+            else contentWidth=std::max(0.f,contentWidth-widthEdges);
+            float boxWidth=std::clamp(contentWidth,minWidth,maxWidth)+edges;
+            float verticalEdges=float(2*s.border+s.padding[0]+s.padding[2]);
+            float heightEdges=borderBox?verticalEdges:0.f;
+            float minHeight=std::max(0.f,bound(s.minHeight,parent.contentHeight,0.f)-heightEdges);
+            float maxHeight=std::max(minHeight,bound(s.maxHeight,parent.contentHeight,1e9f)-heightEdges);
+            float contentHeight=bound(s.height,parent.contentHeight,-1.f);
+            if(contentHeight>=0)contentHeight=std::clamp(contentHeight-heightEdges,minHeight,maxHeight);
             float x=parent.x+s.margin[3];
             if(s.flags&AutoLeft)x+=(outer-boxWidth)*((s.flags&AutoRight)?.5f:1.f);
             y+=s.margin[0];
             boxes.push_back({x,y,boxWidth,0,&s});
             y+=s.border+s.padding[0];
-            stack.push_back({x+s.border+s.padding[3],std::max(1.f,boxWidth-edges),boxes.size()-1,&s});
+            stack.push_back({x+s.border+s.padding[3],std::max(0.f,boxWidth-edges),boxes.size()-1,&s,
+                             contentHeight,minHeight,maxHeight,verticalEdges});
         }
         flush();
         while(stack.size()>1)close();
-        height=y+(doc.meta.limited?42.f:0.f);
+        height=std::max(y,extent)+(doc.meta.limited?42.f:0.f);
     }
     void paint(float first,float last){
         auto target=graphics.target.Get();
@@ -194,10 +229,14 @@ struct Layout {
         }
         auto ink=brush(0xff202124);
         if(!ink)return;
-        auto visible=std::lower_bound(lines.begin(),lines.end(),first,
+        auto visible=lines.begin();
+        if(orderedLines)visible=std::lower_bound(visible,lines.end(),first,
             [](const Line& line,float y){return line.y+line.height<y;});
-        for(;visible!=lines.end()&&visible->y<=last;++visible)
-            target->DrawTextLayout(D2D1::Point2F(visible->x,visible->y),visible->layout.Get(),ink);
+        for(;visible!=lines.end();++visible){
+            if(orderedLines&&visible->y>last)break;
+            if(visible->y<=last&&visible->y+visible->height>=first)
+                target->DrawTextLayout(D2D1::Point2F(visible->x,visible->y),visible->layout.Get(),ink);
+        }
         if(last>=height-42&&truncated){
             auto area=D2D1::RectF(0,height-42,width,height);
             if(auto fill=brush(0xff302449))target->FillRectangle(area,fill);
@@ -214,6 +253,19 @@ struct Layout {
 void releaseDocumentGraphics(){web::graphics={};}
 
 #ifdef BROWSER_SMOKE_TEST
+bool checkViewportSizing(const web::Document& doc){
+    if(!web::graphics.init())return false;
+    auto measure=[&](float width,float height){
+        web::Layout layout;
+        layout.build(doc,width,height,1,nullptr);
+        for(auto& box:layout.boxes)
+            if(box.style->width.unit==web::SizeUnit::ViewWidth)
+                return std::pair{box.width,box.height};
+        return std::pair{0.f,0.f};
+    };
+    return measure(800,600)==std::pair{300.f,180.f}&&
+           measure(400,200)==std::pair{220.f,100.f};
+}
 bool checkIncrementalLayout(){
     if(!web::graphics.init())return false;
     auto build=[](std::wstring_view first,const web::Document* previous){
@@ -227,7 +279,7 @@ bool checkIncrementalLayout(){
             doc.items.insert(doc.items.end(),{open,run,close});
         }
         doc.layout=std::make_shared<web::Layout>();
-        doc.layout->build(doc,240,1,previous);
+        doc.layout->build(doc,240,680,1,previous);
         return doc;
     };
     auto initial=build(L"Before",nullptr);
@@ -245,16 +297,18 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     auto& tab=tabs[active];
     float scale=dpi/96.f*tab.zoom/100.f;
     float available=width/scale;
-    auto& layout=doc.layout;
-    if(!layout||layout->width!=available||layout->scale!=scale||layout->generation!=gfx.generation){
-        layout=std::make_shared<web::Layout>();
-        auto previous=std::move(doc.previousLayout);
-        if(previous&&previous->layout->generation!=gfx.generation)previous.reset();
-        layout->build(doc,available,scale,previous.get());
-    }
     RECT client;GetClientRect(window,&client);
     int top=header?px(bookmarksBar?128:96):0;
     int start=full?0:top;
+    float viewportHeight=std::max(0L,client.bottom-start)/scale;
+    auto& layout=doc.layout;
+    if(!layout||layout->width!=available||layout->viewportHeight!=viewportHeight||
+       layout->scale!=scale||layout->generation!=gfx.generation){
+        layout=std::make_shared<web::Layout>();
+        auto previous=std::move(doc.previousLayout);
+        if(previous&&previous->layout->generation!=gfx.generation)previous.reset();
+        layout->build(doc,available,viewportHeight,scale,previous.get());
+    }
     auto& view=tab.viewport;
     view.limit=std::max(0,int(std::ceil(layout->height*scale))+start-int(client.bottom));
     // On wake, preserve the saved position while a short prefix is visible.
@@ -287,8 +341,8 @@ std::wstring documentLink(int x,int y){
     auto& view=*doc->layout;
     float position=(y-(full?0:top)+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
     for(auto& line:view.lines){
-        if(line.y>position)break;
-        if(line.y+line.height<=position)continue;
+        if(view.orderedLines&&line.y>position)break;
+        if(line.y>position||line.y+line.height<=position)continue;
         BOOL trailing=FALSE,inside=FALSE;
         DWRITE_HIT_TEST_METRICS hit{};
         if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)return {};

@@ -4,6 +4,7 @@
 #include <psapi.h>
 #include <userenv.h>
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -127,8 +128,10 @@ struct Process final : Worker {
         for(auto& c:doc.title)if(c<32||(c>=0x202a&&c<=0x202e))c=L' ';
         for(auto& item:doc.items){
             item.size=std::clamp(item.size,6,128);
-            item.width=std::clamp(item.width,0,8192);
-            item.height=std::clamp(item.height,0,8192);
+            for(auto* size:{&item.width,&item.height,&item.minWidth,&item.maxWidth,&item.minHeight,&item.maxHeight}){
+                if(!std::isfinite(size->value)||size->unit>SizeUnit::ViewHeight)*size={};
+                else size->value=std::clamp(size->value,0.f,8192.f);
+            }
             item.border=std::clamp(item.border,0,64);
             for(auto& n:item.margin)n=std::clamp(n,0,512);
             for(auto& n:item.padding)n=std::clamp(n,0,512);
@@ -203,7 +206,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=3;
+    p->data->version=4;
     p->data->network=network;
     p->data->tab=tab;
     if(!network)std::copy(url.begin(),url.end(),p->data->url);
@@ -252,7 +255,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=3||!c->tab||c->url[32767]) return 3;
+    if(c->version!=4||!c->tab||c->url[32767]) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;
         size_t consumed=0;
