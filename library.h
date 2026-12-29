@@ -102,7 +102,7 @@ void arrange(){
     for(auto h:{query,list}) SendMessage(h,WM_SETFONT,(WPARAM)ui,TRUE);
     SendMessage(list,LB_SETITEMHEIGHT,0,px(54));
     DeleteObject(small);
-    small=font(12,L"Segoe UI");
+    small=typeface.create();
 }
 void selectPage(Page p){
     page=p;

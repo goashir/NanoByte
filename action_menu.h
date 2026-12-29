@@ -83,7 +83,7 @@ struct Popup {
                 }
             };
             rounded(0,0,W-1,H-1,8,true);
-            Font face(L"Segoe UI",float(px(12)),FontStyleRegular,UnitPixel);
+            Font face(typeface.menu.lfFaceName,float(typeface.menuPx),FontStyleRegular,UnitPixel);
             StringFormat fmt;
             fmt.SetLineAlignment(StringAlignmentCenter);
             fmt.SetFormatFlags(StringFormatFlagsNoWrap);

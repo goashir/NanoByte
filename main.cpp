@@ -18,9 +18,32 @@ HFONT ui;
 int dpi=96, width, addressEnd, hover=-1;
 
 int px(int n) { return MulDiv(n,dpi,96); }
-HFONT font(int size, LPCWSTR face) {
-    return CreateFontW(-px(size),0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,face);
-}
+// Firefox uses the platform message-box and menu fonts for browser chrome.
+struct Typography {
+    LOGFONTW body{}, menu{};
+    int bodyPx=12, menuPx=12;
+    void update(){
+        NONCLIENTMETRICSW metrics{};
+        metrics.cbSize=sizeof(metrics);
+        if(SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS,sizeof(metrics),&metrics,0,dpi)){
+            body=metrics.lfMessageFont;
+            menu=metrics.lfMenuFont;
+        }else{
+            body.lfHeight=-px(12);
+            body.lfWeight=FW_NORMAL;
+            body.lfCharSet=DEFAULT_CHARSET;
+            lstrcpynW(body.lfFaceName,L"Segoe UI",LF_FACESIZE);
+            menu=body;
+        }
+        bodyPx=std::max(1,int(std::abs(body.lfHeight)));
+        menuPx=std::max(1,int(std::abs(menu.lfHeight)));
+    }
+    HFONT create(int extra=0) const {
+        auto f=body;
+        f.lfHeight=-(bodyPx+px(extra));
+        return CreateFontIndirectW(&f);
+    }
+} typeface;
 int mode=0, shown=0;
 constexpr LPCWSTR modes[]={L"",L"History",L"Tabs",L"Google"};
 constexpr LPCWSTR toolNames[]={L"Downloads",L"Protection",L"History",L"Bookmarks",L"New tab",L"Private tab",L"Fullscreen",L"Settings"};
@@ -53,7 +76,8 @@ void layout(HWND window) {
 void scale(HWND window) {
     dpi=GetDpiForWindow(window);
     HFONT old=ui;
-    ui=font(14,L"Segoe UI");
+    typeface.update();
+    ui=typeface.create(2);
     SendMessage(edit,WM_SETFONT,(WPARAM)ui,FALSE);
     DeleteObject(old);
     layout(window);
@@ -108,7 +132,7 @@ void paintNotice(HDC dc,RECT dirty,HBRUSH background){
         path.AddArc(x+px(240),y,px(44),px(44),270.f,180.f);
         path.CloseFigure();
         g.FillPath(&bg,&path);
-        Gdiplus::Font f(L"Segoe UI",float(px(15)),0,Gdiplus::UnitPixel);
+        Gdiplus::Font f(typeface.body.lfFaceName,float(typeface.bodyPx+px(3)),0,Gdiplus::UnitPixel);
         Gdiplus::StringFormat fmt;
         fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
         fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
@@ -576,7 +600,7 @@ void drawChrome(HDC dc,HWND window){
         line(x-r,y-r,x+r,y+r); line(x+r,y-r,x-r,y+r);
     };
     Strip s;
-    Font title(L"Segoe UI",13.5f,FontStyleRegular,UnitPixel);
+    Font title(typeface.body.lfFaceName,typeface.bodyPx/scale,FontStyleRegular,UnitPixel);
     StringFormat format;
     format.SetLineAlignment(StringAlignmentCenter);
     format.SetFormatFlags(StringFormatFlagsNoWrap);
@@ -737,7 +761,7 @@ void drawChrome(HDC dc,HWND window){
                 if(dir>0) line(x,67,x,75);
             }
         }
-        Font number(L"Segoe UI",12.f,FontStyleBold,UnitPixel);
+        Font number(typeface.body.lfFaceName,typeface.bodyPx/scale,FontStyleBold,UnitPixel);
         SolidBrush fg(0xfff0eaff);
         auto label=std::to_wstring(tabs[active].zoom)+L"%";
         format.SetAlignment(StringAlignmentCenter);
@@ -818,6 +842,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_GETMINMAXINFO:
         ((MINMAXINFO*)lp)->ptMinTrackSize={px(480),px(200)};
         return 0;
+    case WM_SETTINGCHANGE:
+        if(edit&&wp==SPI_SETNONCLIENTMETRICS){
+            scale(w);
+            library::arrange();
+        }
+        break;
     case WM_DPICHANGED:{
         RECT r=*(RECT*)lp;
         scale(w);

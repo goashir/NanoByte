@@ -186,8 +186,8 @@ void drawResults(HWND w,HDC dc){
             if(border){ Pen edge(0xff726497); g.DrawPath(&edge,&path); }
         };
         box(1,1,W-3,height-3,10,0xff2e2557,true);
-        Font title(L"Segoe UI",float(px(14)),FontStyleRegular,UnitPixel);
-        Font small(L"Segoe UI",float(px(12)),FontStyleRegular,UnitPixel);
+        Font title(typeface.body.lfFaceName,float(typeface.bodyPx+px(2)),FontStyleRegular,UnitPixel);
+        Font small(typeface.body.lfFaceName,float(typeface.bodyPx),FontStyleRegular,UnitPixel);
         Font icon(L"Segoe MDL2 Assets",float(px(14)),FontStyleRegular,UnitPixel);
         StringFormat fmt;
         fmt.SetFormatFlags(StringFormatFlagsNoWrap);
