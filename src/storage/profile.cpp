@@ -114,7 +114,7 @@ void transfer(HWND w,bool importing){
         file.close();
         ok=bool(file);
     }
-    if(!ok) MessageBox(w,importing?L"Use a UTF-8 text file with one address per line (up to 1 MB and 1000 tabs).":L"Could not save tab addresses.",L"Browser",MB_ICONWARNING);
+    if(!ok) MessageBox(w,importing?L"Use a UTF-8 text file with one address per line (up to 1 MB and 1000 tabs).":L"Could not save tab addresses.",L"NanoByte",MB_ICONWARNING);
 }
 void preferences(HWND w){
     applyTools(w,!privateWindow);

@@ -301,7 +301,7 @@ void drawResults(HWND w,HDC dc){
         auto& r=results[i];
         int ht=r.height(),head=heading(i);
         if(head){
-            label(section(i)==2?std::wstring(appearance::provider())+L" suggestions":r.source==InternalPage?L"Browser pages":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
+            label(section(i)==2?std::wstring(appearance::provider())+L" suggestions":r.source==InternalPage?L"Browser pages":mode==2?L"Open tabs":mode==1?L"History":L"NanoByte Suggest",
                   fonts.body,appearance::paint(0xffede7ff),px(12),y,head,W-px(24));
             y+=head;
         }

@@ -32,11 +32,11 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
     wc.hbrBackground=CreateSolidBrush(page);
     if(!RegisterClass(&wc)){ DeleteObject(wc.hbrBackground); return 1; }
-    HWND w=CreateWindow(wc.lpszClassName,L"Browser",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
+    HWND w=CreateWindow(wc.lpszClassName,L"NanoByte",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
                         CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,
                         nullptr,nullptr,instance,nullptr);
     if(!w) return 2;
-    std::wstring caption=privateWindow?L"Browser  /  Private":L"Browser";
+    std::wstring caption=privateWindow?L"NanoByte  /  Private":L"NanoByte";
     if(profile!=L"Default") caption+=L"  /  "+profile;
     SetWindowText(w,caption.c_str());
     // Let DWM round restored windows and handle snapping/maximization.
@@ -46,7 +46,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
     DwmSetWindowAttribute(w,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
     DwmSetWindowAttribute(w,DWMWA_CAPTION_COLOR,&page,sizeof(page));
     loadMarks();readTree();
-    if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"Browser",MB_ICONWARNING);
+    if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"NanoByte",MB_ICONWARNING);
     std::error_code dirError;
     std::filesystem::create_directories(markFile().parent_path()/L"favicons",dirError);
     std::ifstream config(markFile().parent_path()/L"toolbar.txt");
@@ -89,7 +89,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
         windows::incoming=nullptr;
     }
     if(restored&&internal()>=3&&internal()<=5) showInternal(w);
-    if(!privateWindow&&!session::enabled) MessageBox(w,L"Session storage unavailable. Changes may not be restored.",L"Browser",MB_ICONWARNING);
+    if(!privateWindow&&!session::enabled) MessageBox(w,L"Session storage unavailable. Changes may not be restored.",L"NanoByte",MB_ICONWARNING);
     session::save(w);
     int result=0;
 #ifdef BROWSER_SMOKE_TEST

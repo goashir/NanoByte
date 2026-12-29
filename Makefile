@@ -7,7 +7,7 @@ ifeq ($(MODE),test)
     OUTPUT := build/test.exe
 else
     LDFLAGS += -mwindows
-    OUTPUT := build/Browser.exe
+    OUTPUT := build/NanoByte.exe
 endif
 
 SOURCES := main.cpp $(wildcard src/*.cpp src/ui/*.cpp src/storage/*.cpp src/engine/*.cpp)

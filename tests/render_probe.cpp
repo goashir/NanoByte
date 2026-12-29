@@ -1,4 +1,4 @@
-// An isolated interop probe, never linked into Browser.exe. Both renderers
+// An isolated interop probe, never linked into NanoByte.exe. Both renderers
 // draw the same ten menu labels to a DIB, including one changing highlight.
 #include <windows.h>
 #include <d2d1.h>

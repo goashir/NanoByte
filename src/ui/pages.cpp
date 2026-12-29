@@ -35,7 +35,7 @@ void launchWindow(HWND w,std::wstring args,std::wstring name){
     PROCESS_INFORMATION pi{};
     if(CreateProcess(exe,cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){
         CloseHandle(pi.hProcess);CloseHandle(pi.hThread);
-    }else MessageBox(w,L"Could not open window.",L"Browser",MB_ICONWARNING);
+    }else MessageBox(w,L"Could not open window.",L"NanoByte",MB_ICONWARNING);
 }
 int internal(){
     return aboutIndex(tabs[active].location);
@@ -387,7 +387,7 @@ void pageClick(HWND w,int id,std::wstring value){
         launchWindow(w,L"--new",p.value);
     }else if(id==26) launchWindow(w,L"--new",value);
     else if(id==27) launchWindow(w,L"--restore");
-    else if(id==28){ if(MessageBox(w,L"Clear recently closed tabs?",L"Browser",MB_YESNO|MB_DEFBUTTON2)==IDYES){closed.clear();session::mark(w);scrollPage=0;} }
+    else if(id==28){ if(MessageBox(w,L"Clear recently closed tabs?",L"NanoByte",MB_YESNO|MB_DEFBUTTON2)==IDYES){closed.clear();session::mark(w);scrollPage=0;} }
     else if(id>=100&&id<108){
         auto& state=status[order[id-100]];
         state=state==2?1:2;

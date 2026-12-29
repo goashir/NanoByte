@@ -190,7 +190,7 @@ void saveScreenshot(HWND w){
         g.ReleaseHDC(dst);
         ReleaseDC(w,src);
     }
-    wchar_t file[MAX_PATH]=L"Browser.png";
+    wchar_t file[MAX_PATH]=L"NanoByte.png";
     OPENFILENAME of{};
     of.lStructSize=sizeof(of);
     of.hwndOwner=w;
@@ -247,7 +247,7 @@ void showMenu(HWND w){
     if(command==8) openPage(w,2);
     if(command==9) openPage(w,9);
     if(command==10) openPage(w,6);
-    if(command==11) MessageBox(w,L"Browser  /  Native Windows preview\nOffline tab and interface testing",L"About",MB_OK);
+    if(command==11) MessageBox(w,L"NanoByte 0.01  /  Native Windows preview\nOffline tab and interface testing",L"About",MB_OK);
     if(command==12) fullscreen(w);
     if(command==4) PostMessage(w,WM_CLOSE,0,0);
 }

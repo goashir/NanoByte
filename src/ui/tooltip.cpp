@@ -37,7 +37,7 @@ std::wstring describe(HWND owner,int id){
     case 1: return full?L"Exit fullscreen   F11":IsZoomed(owner)?L"Restore window":L"Maximize";
     case 2: return L"Minimize";
     case add: return L"New tab   Ctrl+T";
-    case menu: return L"Browser menu";
+    case menu: return L"NanoByte menu";
     case prev: return L"Scroll tabs left";
     case nextTab: return L"Scroll tabs right";
     case star: return icons.saved?L"Remove bookmark   Ctrl+D":L"Bookmark this page   Ctrl+D";
