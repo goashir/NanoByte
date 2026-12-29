@@ -52,6 +52,7 @@ std::wstring describe(HWND owner,int id){
     case zoomLess: return L"Zoom out   Ctrl+-";
     case zoomMore: return L"Zoom in   Ctrl++";
     case zoomBadge: return L"Zoom controls";
+    case 38: return L"Recent HTTP cache activity";
     case 36: return L"More tools";
     default: return {};
     }

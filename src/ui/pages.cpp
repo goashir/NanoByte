@@ -247,6 +247,8 @@ void drawPage(HWND w,HDC h){
             if(group(4,L"System")){
                 link(40,L"Work offline",L"",L"Use cached copies and pause downloads in this window");
                 link(45,L"HTTP transport",L"",net::backend()==net::Backend::Curl?L"libcurl  /  Schannel  /  Default":L"WinHTTP  /  Windows");
+                if(net::backend()==net::Backend::Curl)
+                    link(46,L"DNS for direct connections",L"",net::dnsMode()==net::DnsMode::System?L"System  /  IPv4 + IPv6":net::dnsMode()==net::DnsMode::Https?L"DNS over HTTPS  /  Cloudflare":L"DNS over QUIC  /  AdGuard");
                 link(41,L"Proxy",L"",net::proxy().empty()?L"Windows system settings":net::proxy());
                 auto cache=net::stats(tabs[active].privateMode);
                 link(43,L"Clear HTTP cache",L"",std::to_wstring(cache.entries)+L" items   /   "+
@@ -320,6 +322,7 @@ void drawPage(HWND w,HDC h){
             auto http=net::stats(tabs[active].privateMode);
             link(-1,L"HTTP cache     /     "+std::to_wstring(http.entries)+L" items     /     "+
                      std::to_wstring((http.bytes+1023)/1024)+L" KiB");
+            link(-1,L"Cache hits  "+std::to_wstring(http.hits)+L"     /     Misses  "+std::to_wstring(http.misses));
             link(24,L"Refresh");
             section(L"Tab tasks");
             for(int i=0;i<count();i++){
@@ -393,12 +396,19 @@ void pageClick(HWND w,int id,std::wstring value){
             net::configure(net::offline(),p.value);
         }else if(choice) net::configure(net::offline(),choice==1?L"":L"direct");
     }
+    else if(id==46){
+        POINT pt;GetCursorPos(&pt);
+        auto choice=trackPopup(w,pt,{{1,L"System DNS",L"Default"},{2,L"DNS over HTTPS",L"Cloudflare"},{3,L"DNS over QUIC",L"AdGuard"}},320);
+        if(choice&&net::dnsMode()!=net::DnsMode(choice-1)&&MessageBox(w,
+            L"Changing DNS resets cookies in this window. Encrypted DNS requires a direct connection and a reachable provider.",
+            L"DNS settings",MB_YESNO|MB_ICONQUESTION)==IDYES)net::setDnsMode(net::DnsMode(choice-1));
+    }
     else if(id==45){
         POINT pt;GetCursorPos(&pt);
         int choice=trackPopup(w,pt,{{1,L"libcurl + Schannel",L"Default"},{2,L"WinHTTP",L""}},270);
         auto backend=choice==1?net::Backend::Curl:net::Backend::WinHttp;
         if(choice&&backend!=net::backend()&&MessageBox(w,
-            L"Switching resets cookies and the HTTP cache for all tabs in this window. Active downloads will reconnect. Continue?",
+            L"Switching resets cookies and the in-memory HTTP cache for all tabs in this window. Active downloads will reconnect. Continue?",
             L"HTTP transport",MB_YESNO|MB_ICONQUESTION)==IDYES)net::setBackend(backend);
     }
     else if(id==42) net::clear(tabs[active].privateMode);
@@ -453,7 +463,7 @@ void pageClick(HWND w,int id,std::wstring value){
         std::rotate(closed.begin()+(id-200),closed.begin()+(id-199),closed.end());
         newTab(w,true);
     }
-    if(id==40||id==41||id==45)session::save(w);
+    if(id==40||id==41||id==45||id==46)session::save(w);
     if((id>=21&&id<=23)||(id>=100&&id<108)) preferences(w);
     InvalidateRect(w,nullptr,FALSE);
 }

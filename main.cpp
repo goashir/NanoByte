@@ -53,6 +53,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
     if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"NanoByte",MB_ICONWARNING);
     std::error_code dirError;
     std::filesystem::create_directories(markFile().parent_path()/L"favicons",dirError);
+    if(!privateWindow&&!dirError)net::diskPath((markFile().parent_path()/L"http-cache.sqlite").wstring());
     std::ifstream config(markFile().parent_path()/L"toolbar.txt");
     for(auto& state:status){
         int value;
@@ -122,7 +123,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
     DeleteObject(ui);
     DeleteObject(headingFont);
     DeleteObject(fieldBrush);
-    releaseIcons();
+    releaseChromeFonts();releaseIcons();
     Gdiplus::GdiplusShutdown(token);
     if(SUCCEEDED(ole)) OleUninitialize();
     return result;

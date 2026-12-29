@@ -10,6 +10,7 @@ struct State {
     Identity window=0;
     bool offline=false;
     bool winHttp=false;
+    int dns=0;
     std::wstring proxy;
     RECT rect{};
     int maximized=0, current=0;
@@ -46,7 +47,7 @@ std::wstring encode(const State& s){
     out<<L"ids1 "<<s.window<<' ';
     for(auto list:{&s.open,&s.recent}) for(auto& t:*list) out<<t.uid<<' ';
     out<<L"network1 "<<s.offline<<' '<<std::quoted(s.proxy);
-    out<<L" transport1 "<<s.winHttp;
+    out<<L" transport1 "<<s.winHttp<<' '<<s.dns;
     return out.str();
 }
 bool decode(std::wstring text,State& s){
@@ -74,7 +75,7 @@ bool decode(std::wstring text,State& s){
             if(!(in>>item.uid)||!item.uid||!seen.insert(item.uid).second) item.uid=newIdentity();
     }
     if(in>>extension&&extension==L"network1") in>>s.offline>>std::quoted(s.proxy);
-    if(in>>extension&&extension==L"transport1") in>>s.winHttp;
+    if(in>>extension&&extension==L"transport1") in>>s.winHttp>>s.dns;
     return int(s.open.size())==n&&s.current>=0&&s.current<n;
 }
 unsigned Writer::run(){
@@ -137,6 +138,7 @@ void Writer::save(HWND w,bool done){
     State next;
     next.window=browser().uid;
     next.offline=net::offline();
+    next.dns=int(net::dnsMode());
     next.winHttp=net::backend()==net::Backend::WinHttp;
     next.proxy=net::proxy();
     next.rect=wp.rcNormalPosition;
@@ -209,6 +211,7 @@ int start(HWND w,bool restore,bool explicitRequest){
     if(!found)return 0;
     for(auto& t:state.open) t.sleeping=!t.location.empty()&&!t.location.starts_with(L"about:");
     if(state.window) browser().uid=state.window;
+    if(state.dns>=0&&state.dns<=2)net::setDnsMode(net::DnsMode(state.dns));
     net::setBackend(state.winHttp?net::Backend::WinHttp:net::Backend::Curl);
     net::configure(state.offline,state.proxy);
     tabs=std::move(state.open); closed=std::move(state.recent);

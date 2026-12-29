@@ -24,7 +24,7 @@ std::wstring host(std::wstring url){
     return url.substr(0,url.find(L'/'));
 }
 static auto& iconCache(){
-    static LruCache<std::unique_ptr<Gdiplus::Bitmap>> icons(128,600*1024);
+    static LruCache<std::unique_ptr<Gdiplus::Bitmap>> icons(12288,48u<<20);
     return icons;
 }
 Gdiplus::Bitmap* favicon(std::wstring name){

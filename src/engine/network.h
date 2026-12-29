@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "dns.h"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -9,7 +10,7 @@ namespace net {
 enum class Backend { Curl, WinHttp };
 Backend backend();
 void setBackend(Backend);
-enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Count };
+enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Modified,Expires,Date,Count };
 struct Metadata {
     DWORD status=0;
     bool http2=false,http3=false;
@@ -50,7 +51,9 @@ struct Page {
     bool submitted=false,truncated=false;
 };
 bool external(std::wstring url);
-struct CacheStats { size_t entries,bytes; };
+struct CacheStats { size_t entries,bytes,hits,misses; };
+void adapt(size_t committed);
+void diskPath(std::wstring path);
 CacheStats stats(bool priv);
 void trimCaches();
 void clearCache(bool priv);

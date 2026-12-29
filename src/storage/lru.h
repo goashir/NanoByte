@@ -18,6 +18,10 @@ public:
     LruCache& operator=(const LruCache&)=delete;
     size_t size() const {return entries.size();}
     size_t bytes() const {return used;}
+    void resize(size_t bytes){
+        maxBytes=bytes;
+        while(used>maxBytes)erase(entries.back().key);
+    }
     void clear(){index.clear();entries.clear();used=0;}
     Value* find(const std::wstring& key){
         auto it=index.find(key);

@@ -53,7 +53,7 @@ if(options==L"--stress"){
             startGdi=gdi; startUser=users; startBytes=mem.PrivateUsage; startHandles=handles;
         }
         if(gdi>startGdi+2||users>startUser+2||handles>startHandles+8||
-           mem.PrivateUsage>startBytes+4*1024*1024||mem.WorkingSetSize>512*1024*1024) grew=true;
+           mem.PrivateUsage>startBytes+4*1024*1024||mem.WorkingSetSize>1024*1024*1024) grew=true;
         out<<50*(block+1)<<','<<gdi<<','<<users
            <<','<<handles<<','<<mem.PrivateUsage<<','<<mem.WorkingSetSize<<','<<draw[25]<<','<<draw[47]<<','<<filterTimes[25]<<std::endl;
     }

@@ -8,6 +8,7 @@ int toolTarget(int,int);
 void toolAction(HWND,int);
 void pageClick(HWND,int,std::wstring);
 void drawPage(HWND,HDC);
+void releaseChromeFonts();
 void drawChrome(HDC,HWND);
 void paintHeader(HWND,HDC);
 void paintContent(HWND,HDC,RECT);

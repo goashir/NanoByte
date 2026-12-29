@@ -75,6 +75,15 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                                  else '28b52ffd200c610000756e636f6d70726573736564')
         elif path == '/big':
             data = bytes(range(251)) * 8192
+        elif path in ('/persist', '/private-only'):
+            headers['Cache-Control'] = 'public, max-age=120'
+        elif path == '/modified':
+            headers['Cache-Control'] = 'public, no-cache'
+            headers['Last-Modified'] = 'Wed, 21 Oct 2015 07:28:00 GMT'
+            if self.headers.get('If-Modified-Since') == headers['Last-Modified']:
+                status, data = 304, b''
+            elif hits[path] > 1:
+                data = b'wrong'
         elif path == '/renew':
             headers['ETag'] = '"fresh"'
             if self.headers.get('If-None-Match') == '"fresh"':
@@ -169,6 +178,12 @@ if __name__ == '__main__':
             subprocess.run(['build/test.exe', f'--network={server.server_port}'],
                            env=env, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
                            check=True, timeout=45)
+            env['NANOBYTE_CACHE_RESTART'] = '1'
+            subprocess.run(['build/test.exe', f'--network={server.server_port}'],
+                           env=env, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
+                           check=True, timeout=20)
+            assert hits['/persist'] == hits['/private-only'] == 1
+            assert hits['/modified'] == 2
             assert len(connections) < 3, 'Expected connection reuse'
             assert not hits['/offline'] and hits['/cache'] == 1
             assert hits['/renew'] == 2 and hits['/conflict'] == 2

@@ -1,10 +1,26 @@
 #include "permissions.h"
+#include "../storage/lru.h"
 #include "../engine/network.h"
 #include "about.h"
 #include "controls.h"
 #include "surface.h"
 #include "../drag.h"
 #include "../navigation.h"
+
+namespace {
+auto& fonts(){
+    // GDI+ owns native allocations. Charge a conservative 32 KiB per face/size.
+    static LruCache<std::unique_ptr<Gdiplus::Font>> cache(1024,32u<<20);
+    return cache;
+}
+Gdiplus::Font& fontFor(LPCWSTR face,float size,int style,Gdiplus::Unit unit){
+    auto key=std::wstring(face)+L"/"+std::to_wstring(size)+L"/"+std::to_wstring(style);
+    if(auto found=fonts().find(key))return **found;
+    fonts().put(key,std::make_unique<Gdiplus::Font>(face,size,style,unit),32768);
+    return **fonts().find(key);
+}
+}
+void releaseChromeFonts(){fonts().clear();}
 
 // All geometry below uses device-independent pixels.
 static void drawChromeRegion(HDC dc,HWND window,HDC target){
@@ -35,7 +51,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
         line(x-r,y-r,x+r,y+r); line(x+r,y-r,x-r,y+r);
     };
     Strip s;
-    Font title(typeface.body.lfFaceName,typeface.bodyPx/scale,FontStyleRegular,UnitPixel);
+    auto& title=fontFor(typeface.body.lfFaceName,typeface.bodyPx/scale,FontStyleRegular,UnitPixel);
     StringFormat format;
     format.SetLineAlignment(StringAlignmentCenter);
     format.SetFormatFlags(StringFormatFlagsNoWrap);
@@ -67,7 +83,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
             else {pen.SetColor(appearance::paint(0xff494057)); line(x+w+2,15,x+w+2,31);}
             float inset=32;
             if(tabs[i].sleeping||tabs[i].pinned){
-                Font icon(L"Segoe MDL2 Assets",14.f,FontStyleRegular,UnitPixel);
+                auto& icon=fontFor(L"Segoe MDL2 Assets",14.f,FontStyleRegular,UnitPixel);
                 SolidBrush color(lavender);
                 g.DrawString(tabs[i].sleeping?L"\uE708":L"\uE718",-1,&icon,RectF(x+9,6,24,34),&format,&color);
             }else if(auto& load=tabs[i].load;load){
@@ -78,7 +94,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 float angle=animations?load.fraction*720.f-90.f:-90.f;
                 g.DrawArc(&spin,x+12.f,16.f,14.f,14.f,angle,animations?110.f+100.f*load.fraction:180.f);
             }else if(int pageId=aboutIndex(tabs[i].location);pageId>=0){
-                Font icon(L"Segoe MDL2 Assets",15.f,FontStyleRegular,UnitPixel);
+                auto& icon=fontFor(L"Segoe MDL2 Assets",15.f,FontStyleRegular,UnitPixel);
                 SolidBrush color(lavender);
                 g.DrawString(pageIcons[pageId],-1,&icon,RectF(x+9,6,24,34),&format,&color);
             }else{
@@ -187,7 +203,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
     if(permissions::indicated()){
         bool waiting=permissions::pending();
         pill(44,57,30,28,8,appearance::paint(hover==permissions::button?0xff7350ac:0xff46346e));
-        Font symbol(L"Segoe MDL2 Assets",15.f,FontStyleRegular,UnitPixel);
+        auto& symbol=fontFor(L"Segoe MDL2 Assets",15.f,FontStyleRegular,UnitPixel);
         SolidBrush fg(appearance::paint(0xffeadfff));
         StringFormat centered;
         centered.SetAlignment(StringAlignmentCenter);
@@ -244,7 +260,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 if(dir>0) line(x,67,x,75);
             }
         }
-        Font number(typeface.body.lfFaceName,typeface.bodyPx/scale,FontStyleBold,UnitPixel);
+        auto& number=fontFor(typeface.body.lfFaceName,typeface.bodyPx/scale,FontStyleBold,UnitPixel);
         SolidBrush fg(appearance::paint(0xfff0eaff));
         auto label=std::to_wstring(tabs[active].zoom)+L"%";
         format.SetAlignment(StringAlignmentCenter);
@@ -252,11 +268,11 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
     }
     pen.SetWidth(1.65f);
     if(overflow){
-        if(hover==36) pill(W-92,55,32,32,9,0x22ffffff);
-        for(float x:{W-80,W-74}){line(x-2,66,x+3,71);line(x+3,71,x-2,76);}
+        if(hover==36) pill(W-logWidth()-92,55,32,32,9,0x22ffffff);
+        for(float x:{W-logWidth()-80,W-logWidth()-74}){line(x-2,66,x+3,71);line(x+3,71,x-2,76);}
     }
     if(shown){
-        Font symbols(L"Segoe MDL2 Assets",16.f,FontStyleRegular,UnitPixel);
+        auto& symbols=fontFor(L"Segoe MDL2 Assets",16.f,FontStyleRegular,UnitPixel);
         format.SetAlignment(StringAlignmentCenter);
         for(int i=0;i<shown;i++){
             int index=int(std::find(order.begin(),order.end(),buttons[i])-order.begin());
@@ -272,14 +288,25 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
         if(movingTool>=0&&toolDrag::lifted(movingTool,true)){
             auto it=std::find(buttons.begin(),buttons.end(),order[movingTool]);
             float x=W-toolOffset(int(it-buttons.begin()))+toolDrag::delta(true)/scale;
-            x=std::clamp(x,end+114,W-55);
+            x=std::clamp(x,end+114,W-logWidth()-55);
             float rise=4*toolDrag::lift;
             pill(x-18,54,36,36,10,0x77000000);
             pill(x-18,53-rise,36,36,10,appearance::paint(0xff594483),lavender);
             SolidBrush fg(appearance::paint(0xffffffff));
             g.DrawString(glyphs[order[movingTool]],-1,&symbols,RectF(x-16,55-rise,32,32),&format,&fg);
         }
-        pen.SetColor(appearance::paint(0xff51475f)); line(W-51,62,W-51,80);
+        pen.SetColor(appearance::paint(0xff51475f)); line(W-logWidth()-51,62,W-logWidth()-51,80);
+    }
+    if(logWidth()){
+        if(hover==38)pill(W-157,54,108,34,8,0x22ffffff);
+        auto stats=net::stats(tabs[active].privateMode);
+        auto& small=fontFor(typeface.body.lfFaceName,11.f,FontStyleRegular,UnitPixel);
+        format.SetAlignment(StringAlignmentCenter);
+        for(int i=0;i<2;++i){
+            auto label=(i?L"Cache Miss  ":L"Cache Hit  ")+std::to_wstring(i?stats.misses:stats.hits);
+            SolidBrush color(appearance::paint(i?0xffffbd89:0xff85dec4));
+            g.DrawString(label.c_str(),-1,&small,RectF(W-157,55.f+16*i,108,16),&format,&color);
+        }
     }
     if(hover==menu) pill(W-43,55,32,32,9,0x22ffffff);
     pen.SetColor(ink);

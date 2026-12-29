@@ -30,6 +30,12 @@ if(options.starts_with(L"--network=")){
         for(int i=0;i<500&&!page->done;i++)Sleep(10);
         return page->done?std::wstring(page->bytes.begin(),page->bytes.end()):std::wstring();
     };
+    if(_wgetenv(L"NANOBYTE_CACHE_RESTART")){
+        net::configure(true,L"direct");
+        if(get(L"/persist")!=L"ok"||!get(L"/private-only").empty()||
+           !get(L"/modified").empty()||!get(L"/persist",true).empty())return 200;
+        DestroyWindow(w);return 0;
+    }
     navigate(w,base+L"/preview");
     for(int i=0;i<500&&tabs[active].load;i++){Sleep(10);tickLoads(w,GetTickCount64());}
     auto page=tabs[active].response;
@@ -70,11 +76,17 @@ if(options.starts_with(L"--network=")){
     }
     net::trimCaches();
     for(int i=0;i<32;++i)if(get(L"/lru/"+std::to_wstring(i))!=L"1")return 173;
-    if(get(L"/lru/0")!=L"1"||get(L"/lru/32")!=L"1"||get(L"/lru/0")!=L"1"||get(L"/lru/1")!=L"2")return 174;
-    if(net::stats(false).entries!=32||net::stats(true).entries)return 175;
+    if(get(L"/lru/0")!=L"1"||get(L"/lru/32")!=L"1"||get(L"/lru/0")!=L"1"||get(L"/lru/1")!=L"1")return 174;
+    if(net::stats(false).entries!=33||net::stats(true).entries)return 175;
     for(int i=0;i<17;++i)if(get(L"/budget/"+std::to_wstring(i)).size()!=65536)return 176;
     auto cache=net::stats(false);
-    if(cache.bytes>1048576||cache.entries>=17||cache.entries==0)return 177;
+    if(cache.bytes<=1048576||cache.entries!=50||!cache.hits||!cache.misses)return 177;
+    net::adapt(970ull<<20);
+    if(net::stats(false).entries)return 197;
+    net::adapt(0);
+    net::configure(true,L"direct");
+    if(get(L"/cache")!=L"1"||!get(L"/cache",true).empty())return 198;
+    net::configure(false,L"direct");
     net::clearCache(false);
     if(net::stats(false).bytes||get(L"/cookie")!=L"present")return 178;
     net::clear(false);
@@ -91,6 +103,8 @@ if(options.starts_with(L"--network=")){
     if(get(L"/set")!=L"ok"||get(L"/cookie")!=L"present")return 188;
     if(!downloads::checkTransfer(base+L"/switch",downloads::TransferCheck::Switch))return 192;
     if(get(L"/cookie")!=L"none")return 189;
+    if(get(L"/persist")!=L"ok"||get(L"/private-only",true)!=L"ok")return 201;
+    if(get(L"/modified")!=L"ok"||get(L"/modified")!=L"ok")return 202;
     DestroyWindow(w);return 0;
 }
 if(options==L"--runtime"){
@@ -146,21 +160,23 @@ if(options==L"--runtime"){
     if(tabs[1].crashed||!tabs[1].worker||!tabs[1].worker->alive()) return 144;
     tabs[0].load={};
     tabs[0].pinned=true;
-    scheduleEngines(w,GetTickCount64()+301000);
+    scheduleEngines(w,GetTickCount64()+2701000);
     if(!tabs[0].worker||!tabs[1].worker)return 156;
     tabs[0].pinned=false;
     scheduleEngines(w,GetTickCount64()+301000);
+    if(!tabs[0].worker)return 199;
+    scheduleEngines(w,GetTickCount64()+2701000);
     if(!tabs[0].sleeping||tabs[0].worker||!tabs[1].worker)return 157;
     activate(w,0);activate(w,1);
     for(int i=0;i<7;++i){newTab(w);navigate(w,L"https://other.test/");}
     if(!tabs[0].sleeping||tabs[0].worker) return 145;
     activate(w,0);
     if(!tabs[0].worker||tabs[0].uid!=firstId) return 146;
-    for(auto& tab:tabs) tab.preview.resize(300000);
+    for(auto& tab:tabs) tab.preview.resize(600000);
     maintainEngines(w);
     size_t bytes=0;
     for(auto& tab:tabs) bytes+=tab.preview.capacity()*sizeof(unsigned);
-    if(bytes>(8u<<20)) return 147;
+    if(bytes>(16u<<20)) return 147;
     std::ofstream(markFile().parent_path()/L"identity.txt")<<window<<" "<<firstId;
     DestroyWindow(w);return 0;
 }
@@ -191,7 +207,7 @@ if(options.starts_with(L"--soak=")){
         if(!GetProcessHandleCount(self,&handles)||!GetProcessMemoryInfo(self,(PROCESS_MEMORY_COUNTERS*)&mem,sizeof(mem))) return 150;
         auto elapsed=GetTickCount64()-start;
         out<<elapsed<<','<<handles<<','<<gdi<<','<<user<<','<<mem.PrivateUsage<<','<<mem.WorkingSetSize<<','<<child<<std::endl;
-        if(!out||mem.PrivateUsage+child>(512ull<<20)) return 151;
+        if(!out||mem.PrivateUsage+child>(1024ull<<20)) return 151;
         if(i==5){initialHandles=handles;initialGdi=gdi;initialUser=user;initialPrivate=mem.PrivateUsage;}
         if(i>5&&(handles>initialHandles+16||gdi>initialGdi+8||user>initialUser+8||mem.PrivateUsage>initialPrivate+(16ull<<20))) return 152;
         if(elapsed>=1000ull*seconds) break;

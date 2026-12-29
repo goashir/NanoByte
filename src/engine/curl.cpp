@@ -54,6 +54,7 @@ std::wstring redirect(const std::wstring& from,const std::wstring& to){
 struct Job {
     CURL* easy=curl_easy_init();
     curl_slist* headers=nullptr;
+    curl_slist* addresses=nullptr;
     std::wstring host;
     unsigned long long epoch=0;
     Metadata meta;
@@ -66,6 +67,7 @@ struct Job {
     void cleanup(){
         if(easy)curl_easy_cleanup(easy);
         curl_slist_free_all(headers);
+        curl_slist_free_all(addresses);addresses=nullptr;
         easy=nullptr;headers=nullptr;
     }
     static size_t write(char* data,size_t size,size_t count,void* context){
@@ -106,7 +108,7 @@ struct Job {
         meta.finalUrl=wide(url);
         if(!valid(meta.finalUrl))return false;
         constexpr const char* names[]={"Content-Type","Cache-Control","Age","Set-Cookie","Vary","ETag",
-                                        "Content-Length","Content-Encoding","Content-Range","Location"};
+                                        "Content-Length","Content-Encoding","Content-Range","Location","Last-Modified","Expires","Date"};
         static_assert(std::size(names)==size_t(Header::Count));
         for(size_t i=0;i<std::size(names);++i){
             curl_header* field=nullptr;
@@ -170,6 +172,8 @@ struct CurlStream final : Stream {
 struct CurlSession final : Session {
     std::wstring proxy;
     Handle resolver;
+    Resolver dns;
+    unsigned network=networkId();
     std::unique_ptr<CURLM,decltype(&curl_multi_cleanup)> multi{curl_multi_init(),curl_multi_cleanup};
     using Share=std::unique_ptr<CURLSH,decltype(&curl_share_cleanup)>;
     std::list<std::pair<std::wstring,Share>> jars;
@@ -236,6 +240,10 @@ struct CurlSession final : Session {
     void run(std::stop_token token){
         std::unique_lock lock(guard);
         while(!token.stop_requested()){
+            if(auto current=networkId();current!=network){
+                curl_multi_setopt(multi.get(),CURLMOPT_NETWORK_CHANGED,CURLMNWC_CLEAR_ALL);
+                network=current;
+            }
             for(auto& ptr:jobs){
                 auto& j=*ptr;
                 if(j.canceled||j.epoch!=epoch){finish(j,CURLE_ABORTED_BY_CALLBACK);continue;}
@@ -307,7 +315,16 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
         j.epoch=r.epoch;
         j.host.assign(u.lpszHostName,u.dwHostNameLength);
         for(auto& c:j.host)c=towlower(c);
-        if(!j.prepare(url,route,extra,download)){r.error=L"Cannot prepare HTTP request";return {};}
+        std::string addresses;
+        if(route.empty()&&!dns.resolve(j.host,u.nPort,addresses)){
+            r.error=L"DNS lookup failed";return {};
+        }
+        if(!addresses.empty())j.addresses=curl_slist_append(nullptr,addresses.c_str());
+        if((!addresses.empty()&&!j.addresses)||!j.prepare(url,route,extra,download)||
+           curl_easy_setopt(j.easy,CURLOPT_RESOLVE,j.addresses)||
+           curl_easy_setopt(j.easy,CURLOPT_DNS_CACHE_TIMEOUT,800L)||
+           curl_easy_setopt(j.easy,CURLOPT_IPRESOLVE,long(CURL_IPRESOLVE_WHATEVER))||
+           curl_easy_setopt(j.easy,CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS,200L)){r.error=L"Cannot prepare HTTP request";return {};}
         {
             std::unique_lock lock(guard);
             jobs.push_back(stream->job);

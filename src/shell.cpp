@@ -26,10 +26,10 @@ void layout(HWND window) {
     RECT r;
     GetClientRect(window,&r);
     width=r.right;
-    shown=std::min(int(buttons.size()),std::max(0,(width-px(490))/px(36)));
+    shown=std::min(int(buttons.size()),std::max(0,(width-px(490+logWidth()))/px(36)));
     overflow=shown<int(buttons.size());
     if(overflow&&shown) --shown;
-    addressEnd=width-px(shown||overflow?175+36*(shown+int(overflow)):164);
+    addressEnd=width-px(logWidth()+(shown||overflow?175+36*(shown+int(overflow)):164));
     placeAddress();
     InvalidateRect(window,nullptr,FALSE);
 }
@@ -138,7 +138,8 @@ int hit(int x,int y) {
             if(abs(x-addressEnd-px(22+i*34))<=px(16)) return back+i;
         if(permissions::indicated()&&x>=px(43)&&x<px(77)) return permissions::button;
         if(icons.left>20&&x>=px(10)&&x<px(mode?94:42)) return selector;
-        if(overflow&&abs(x-width+px(76))<=px(16)) return 36;
+        if(logWidth()&&x>=width-px(157)&&x<width-px(49))return 38;
+        if(overflow&&abs(x-width+px(76+logWidth()))<=px(16)) return 36;
         for(int i=0;i<shown;i++) if(abs(x-width+px(toolOffset(i)))<=px(16)) return toolBase+i;
         return abs(x-width+px(27))<=px(16)?menu:-1;
     }

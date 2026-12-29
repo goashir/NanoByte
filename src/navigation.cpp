@@ -25,16 +25,17 @@ void trim(HWND w,bool reserve){
         cache+=t.preview.capacity()*sizeof(unsigned);
         if(i!=active&&(t.worker||t.preview.capacity())) victims.push_back(i);
     }
-    bool pressure=total>=(448ull<<20);
+    net::adapt(total);
+    bool pressure=total>=(960ull<<20);
     if(pressure)browser().events.emit({EventType::Pressure,0});
-    if(!pressure&&live+reserve<=6&&cache<=(8ull<<20)) return;
+    if(!pressure&&live+reserve<=6&&cache<=(16ull<<20)) return;
     auto rank=[](const Tab& t){return std::tuple(t.pinned||t.showSound,bool(t.load),t.used);};
     std::sort(victims.begin(),victims.end(),[&](int a,int b){
         return rank(tabs[a])<rank(tabs[b]);
     });
     for(int i:victims){
         auto& t=tabs[i];
-        if(pressure||cache>(8ull<<20)){
+        if(pressure||cache>(16ull<<20)){
             cache-=t.preview.capacity()*sizeof(unsigned);
             std::vector<unsigned>().swap(t.preview);
         }
@@ -85,7 +86,7 @@ void scheduleEngines(HWND w,web::Time now){
         t.worker->background(inactive||background);
         if(!inactive)t.backgroundSince=0;
         else if(!t.backgroundSince)t.backgroundSince=now;
-        else if(now>=t.backgroundSince+300000&&!t.pinned&&!t.showSound&&!t.load){
+        else if(now>=t.backgroundSince+45ull*60000&&!t.pinned&&!t.showSound&&!t.load){
             sleepTab(w,i);
             continue;
         }

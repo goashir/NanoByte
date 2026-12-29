@@ -1,4 +1,6 @@
 #include "transport.h"
+#include "cachelog.h"
+#include "../storage/http_cache.h"
 #include <algorithm>
 #include <vector>
 #include <deque>
@@ -10,15 +12,23 @@
 #include <cwctype>
 namespace net {
 namespace {
-struct Cached {
-    std::wstring title,etag;
-    std::string bytes;
-    ULONGLONG until;
-};
 struct Context {
     std::shared_ptr<Session> session;
-    LruCache<Cached> cache{32,1u<<20};
-    unsigned long long generation=0;
+    LruCache<Cached> cache{8192,64u<<20};
+    size_t hits=0,misses=0;
+    std::deque<CacheEvent> log;
+    void record(const std::wstring& url,bool hit,bool disk){
+        if(hit)++hits;else ++misses;
+        SYSTEMTIME t{};GetLocalTime(&t);
+        wchar_t stamp[16];
+        swprintf(stamp,16,L"%02d:%02d:%02d",t.wHour,t.wMinute,t.wSecond);
+        URL_COMPONENTS u{};
+        std::wstring label=hit?(disk?L"Hit · Disk   ":L"Hit · RAM   "):L"Miss   ";
+        if(split(url,u))label.append(u.lpszHostName,std::min<DWORD>(48,u.dwHostNameLength));
+        log.push_front({label,stamp});
+        if(log.size()>12)log.pop_back();
+    }
+    std::atomic<unsigned long long> generation=0;
 };
 struct Work {
     std::weak_ptr<Page> page;
@@ -28,7 +38,9 @@ struct Work {
 };
 struct Service {
     std::mutex guard;
+    DiskCache disk;
     Context contexts[2];
+    DnsMode dns=DnsMode::System;
     Backend backend=Backend::Curl;
     bool disconnected=false;
     std::wstring proxy;
@@ -38,8 +50,16 @@ struct Service {
 };
 Service& service(){static Service s;return s;}
 std::wstring lower(std::wstring s){for(auto& c:s)c=towlower(c);return s;}
-// Only accept unambiguous public max-age responses. No heuristic caching.
-std::optional<ULONGLONG> expiry(std::wstring cc,const std::wstring& age){
+// HTTP dates use UTC so persistent entries survive process and system restarts.
+long long date(const std::wstring& text){
+    SYSTEMTIME t{};FILETIME ft{};
+    if(text.empty()||!WinHttpTimeToSystemTime(text.c_str(),&t)||!SystemTimeToFileTime(&t,&ft))return 0;
+    return ((static_cast<long long>(ft.dwHighDateTime)<<32)|ft.dwLowDateTime)/10000000-11644473600LL;
+}
+std::optional<long long> expiry(std::wstring cc,const Metadata& r,bool& strict){
+    const auto& age=r.header(Header::Age);
+    auto now=std::time(nullptr),sent=date(r.header(Header::Date));
+    bool check=false;
     std::optional<DWORD> ttl;
     bool shared=false;
     for(size_t from=0;from<cc.size();){
@@ -53,13 +73,20 @@ std::optional<ULONGLONG> expiry(std::wstring cc,const std::wstring& age){
             auto seconds=directive.substr(8);
             if(ttl||seconds.empty()||seconds.find_first_not_of(L"0123456789")!=seconds.npos)return {};
             ttl=std::min(3600ul,wcstoul(seconds.c_str(),nullptr,10));
-        }else if(directive!=L"immutable")return {};
+        }else if(directive==L"must-revalidate")strict=true;
+        else if(directive==L"no-cache")strict=check=true;
+        else if(directive!=L"immutable")return {};
         if(end==cc.npos)break;
         from=end+1;
     }
+    if(check)ttl=0;
+    if(!ttl){
+        auto exp=date(r.header(Header::Expires));
+        if(exp)ttl=DWORD(std::clamp<long long>(exp-(sent?sent:now),0,3600));
+    }
     if(!ttl||!shared||age.find_first_not_of(L"0123456789")!=age.npos)return {};
     auto elapsed=wcstoul(age.c_str(),nullptr,10);
-    return GetTickCount64()+(*ttl>elapsed?*ttl-elapsed:0)*1000ull;
+    return now+*ttl-std::max<long long>(elapsed,sent?now-sent:0);
 }
 }
 bool split(const std::wstring& url,URL_COMPONENTS& u){
@@ -69,13 +96,27 @@ bool split(const std::wstring& url,URL_COMPONENTS& u){
     return WinHttpCrackUrl(url.c_str(),0,0,&u)&&u.dwHostNameLength&&!u.dwUserNameLength&&!u.dwPasswordLength&&
            (u.nScheme==INTERNET_SCHEME_HTTP||u.nScheme==INTERNET_SCHEME_HTTPS);
 }
+void diskPath(std::wstring path){service().disk.open(path);}
+void adapt(size_t committed){
+    auto mib=committed>>20;
+    size_t limit=mib>=960?0:mib>=896?4:mib>=768?16:mib>=512?32:64;
+    auto& s=service();std::lock_guard lock(s.guard);
+    for(auto& c:s.contexts)c.cache.resize(limit<<20);
+}
 bool valid(const std::wstring& url){URL_COMPONENTS u{};return split(url,u);}
 Backend backend(){auto& s=service();std::lock_guard lock(s.guard);return s.backend;}
 namespace {
 void invalidate(Context& c){
     if(c.session)c.session->interrupt();
-    c.session.reset();c.cache.clear();++c.generation;
+    c.session.reset();c.cache.clear();c.log.clear();c.hits=c.misses=0;++c.generation;
 }
+}
+DnsMode dnsMode(){auto& s=service();std::lock_guard lock(s.guard);return s.dns;}
+void setDnsMode(DnsMode mode){
+    auto& s=service();std::lock_guard lock(s.guard);
+    if(mode==s.dns)return;
+    s.dns=mode;
+    for(auto& c:s.contexts)invalidate(c);
 }
 void setBackend(Backend value){
     auto& s=service();std::lock_guard lock(s.guard);
@@ -88,6 +129,7 @@ std::wstring proxy(){auto& s=service();std::lock_guard lock(s.guard);return s.pr
 void clear(bool priv){
     auto& s=service();std::lock_guard lock(s.guard);
     invalidate(s.contexts[priv]);
+    if(!priv)s.disk.clear();
 }
 void configure(bool off,const std::wstring& address){
     auto& s=service();std::lock_guard lock(s.guard);
@@ -100,15 +142,21 @@ void configure(bool off,const std::wstring& address){
     s.proxy=address;
     for(auto& c:s.contexts)invalidate(c);
 }
+std::vector<CacheEvent> cacheLog(bool priv){
+    auto& s=service();std::lock_guard lock(s.guard);
+    auto& log=s.contexts[priv].log;
+    return {log.begin(),log.end()};
+}
 CacheStats stats(bool priv){
     auto& s=service();std::lock_guard lock(s.guard);
     auto& cache=s.contexts[priv].cache;
-    return {cache.size(),cache.bytes()};
+    return {cache.size(),cache.bytes(),s.contexts[priv].hits,s.contexts[priv].misses};
 }
 void clearCache(bool priv){
     auto& s=service();std::lock_guard lock(s.guard);
     auto& c=s.contexts[priv];
-    c.cache.clear();++c.generation;
+    c.cache.clear();c.log.clear();c.hits=c.misses=0;++c.generation;
+    if(!priv)s.disk.clear();
 }
 void trimCaches(){
     auto& s=service();std::lock_guard lock(s.guard);
@@ -131,7 +179,7 @@ bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool 
         if(!session){
             auto address=s.proxy;
             auto backend=s.backend;
-            auto generation=ctx.generation;
+            auto generation=ctx.generation.load();
             lock.unlock();
             auto candidate=backend==Backend::Curl?curlSession(address):winSession(address);
             lock.lock();
@@ -159,44 +207,60 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     auto& ctx=s.contexts[priv];
     page.url=url;
     Cached old{};
+    std::optional<Cached> saved;
+    {
+        std::lock_guard lock(s.guard);
+        if(auto item=ctx.cache.find(url))saved=*item;
+    }
+    bool disk=!priv&&!saved;
+    if(disk)saved=s.disk.get(url);
     {
         std::lock_guard lock(s.guard);
         if(generation!=ctx.generation){page.title=L"Session changed";return;}
-        if(auto item=ctx.cache.find(url)){
-            if(s.disconnected||item->until>GetTickCount64()){
-                page.title=(s.disconnected?L"Offline copy   /   ":L"Cache   /   ")+item->title;
-                page.bytes=item->bytes;
+        if(saved){
+            if(disk)ctx.cache.put(url,*saved,saved->cost());
+            if(saved->until>std::time(nullptr)||(s.disconnected&&!saved->revalidate)){
+                ctx.record(url,true,disk);
+                page.title=(s.disconnected?L"Offline copy   /   ":L"Cache   /   ")+saved->title;
+                page.bytes=std::move(saved->bytes);
                 return;
             }
-            if(!item->etag.empty())old=*item;
+            old=std::move(*saved);
         }
+        ctx.record(url,false,false);
     }
     Response r(page.cancel.get_token());
     page.percent=8;
-    if(!r.open(url,priv,old.etag.empty()?L"":L"If-None-Match: "+old.etag+L"\r\n",false,&generation)){
+    if(!r.open(url,priv,old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):L"If-None-Match: "+old.etag+L"\r\n",false,&generation)){
         page.title=r.error;return;
     }
     page.url=r.finalUrl;
     auto type=lower(r.header(Header::Type));
     page.title=(r.http3?L"HTTP/3 ":r.http2?L"HTTP/2 ":L"HTTP ")+std::to_wstring(r.status)+L"   /   "+type;
     auto cc=lower(r.header(Header::CacheControl));
-    auto until=expiry(cc,r.header(Header::Age));
+    bool strict=false;
+    auto until=expiry(cc,r,strict);
+    auto modified=r.header(Header::Modified);
+    if(modified.size()>128||modified.find_first_of(L"\r\n")!=modified.npos||!date(modified))modified.clear();
     bool eligible=r.finalUrl==url&&r.header(Header::SetCookie).empty()&&
                   r.header(Header::Vary).empty();
     auto etag=r.header(Header::ETag);
     if(etag.size()>1024||etag.find_first_of(L"\r\n")!=etag.npos)etag.clear();
     auto store=[&](Cached entry){
-        auto cost=entry.bytes.size()+(entry.title.size()+entry.etag.size())*sizeof(wchar_t);
+        auto cost=entry.cost();
+        if(!priv&&!page.cancel.stop_requested())s.disk.put(url,&entry,ctx.generation,generation);
         std::lock_guard lock(s.guard);
-        if(ctx.generation==generation&&ctx.session==r.session&&!page.cancel.stop_requested())
+        if(ctx.generation==generation&&ctx.session==r.session&&!page.cancel.stop_requested()){
             ctx.cache.put(url,std::move(entry),cost);
+        }
     };
-    if(r.status==304&&eligible&&!old.etag.empty()&&(etag.empty()||etag==old.etag)){
+    if(r.status==304&&eligible&&(!old.etag.empty()||!old.modified.empty())&&(etag.empty()||etag==old.etag)){
         page.bytes=old.bytes;page.title=L"Revalidated   /   "+old.title;
-        if(until){old.until=*until;store(std::move(old));return;}
+        if(until){old.revalidate=strict;old.until=*until;store(std::move(old));return;}
         if(cc.empty())return;
     }
     if(r.status==200||r.status==304||r.status==404||r.status==410){
+        if(!priv&&saved&&!page.cancel.stop_requested())s.disk.put(url,nullptr,ctx.generation,generation);
         std::lock_guard lock(s.guard);
         if(ctx.generation!=generation||page.cancel.stop_requested())return;
         ctx.cache.erase(url);
@@ -220,7 +284,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     if(truncated)body.resize(limit);
     page.bytes=std::move(body);
     page.truncated=truncated;
-    if(!truncated&&eligible&&until&&r.status==200)store({page.title,etag,page.bytes,*until});
+    if(!truncated&&eligible&&until&&r.status==200)store({page.title,etag,page.bytes,*until,modified,strict});
 }
 void run(std::stop_token stop){
     auto& s=service();
@@ -267,7 +331,7 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv){
 }
 void shutdown(){
     configure(true,L"");
-    clear(false);clear(true);
+    {auto& s=service();std::lock_guard lock(s.guard);for(auto& c:s.contexts)invalidate(c);}
     for(auto& thread:service().threads)thread.request_stop();
     service().threads.clear();
 }

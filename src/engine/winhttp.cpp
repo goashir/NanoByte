@@ -112,7 +112,7 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
     }
     constexpr DWORD codes[]={WINHTTP_QUERY_CONTENT_TYPE,WINHTTP_QUERY_CACHE_CONTROL,WINHTTP_QUERY_AGE,
         WINHTTP_QUERY_SET_COOKIE,WINHTTP_QUERY_VARY,WINHTTP_QUERY_ETAG,WINHTTP_QUERY_CONTENT_LENGTH,
-        WINHTTP_QUERY_CONTENT_ENCODING,WINHTTP_QUERY_CONTENT_RANGE,WINHTTP_QUERY_LOCATION};
+        WINHTTP_QUERY_CONTENT_ENCODING,WINHTTP_QUERY_CONTENT_RANGE,WINHTTP_QUERY_LOCATION,WINHTTP_QUERY_LAST_MODIFIED,WINHTTP_QUERY_EXPIRES,WINHTTP_QUERY_DATE};
     static_assert(std::size(codes)==size_t(Header::Count));
     for(size_t i=0;i<std::size(codes);++i)r.fields[i]=stream->query(codes[i]);
     return stream;

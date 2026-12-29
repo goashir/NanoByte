@@ -109,7 +109,8 @@ extern int scrollPage;
 extern ULONGLONG noticeStart;
 constexpr UINT noticeTimer=1, hideTimer=3;
 extern bool hidePending;
-inline int toolOffset(int i){return 76+36*(shown-1-i+int(overflow));}
+inline int logWidth(){return width>=px(640)?110:0;}
+inline int toolOffset(int i){return logWidth()+76+36*(shown-1-i+int(overflow));}
 void placeAddress();
 void layout(HWND window);
 std::filesystem::path markFile();

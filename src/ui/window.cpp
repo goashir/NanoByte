@@ -1,6 +1,7 @@
 #include "permissions.h"
 #include "../storage/download.h"
 #include "../engine/network.h"
+#include "../engine/cachelog.h"
 #include "controls.h"
 #include "surface.h"
 #include "../navigation.h"
@@ -102,7 +103,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         SetTimer(w,81,1000,nullptr);
         auto& events=browser().events;
         events.subscribe(EventType::Pressure,[](BrowserEvent){
-            releaseIcons();net::trimCaches();releaseHistoryCache();
+            releaseChromeFonts();releaseIcons();net::trimCaches();releaseHistoryCache();
         });
         events.subscribe(EventType::Download,library::downloaded);
         for(auto type:{EventType::Started,EventType::Activated})
@@ -438,7 +439,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
                 toolAction(w,buttons[id-toolBase]);return 0;
             }
             switch(id){
-            case 36:{ POINT p{width-px(76),px(92)};ClientToScreen(w,&p);overflowMenu(w,p);break; }
+            case 38:{
+                POINT p{width-px(49),px(92)};ClientToScreen(w,&p);
+                std::vector<MenuRow> items;
+                for(auto& row:net::cacheLog(tabs[active].privateMode))items.push_back({1,row.name,row.time});
+                if(items.empty())items.push_back({1,L"No HTTP requests yet",L""});
+                trackPopup(w,p,std::move(items),370,true);break;
+            }
+            case 36:{ POINT p{width-px(76+logWidth()),px(92)};ClientToScreen(w,&p);overflowMenu(w,p);break; }
             case back: travel(w,true); break;
             case forward: travel(w,false); break;
             case reload: reloadPage(w);break;
