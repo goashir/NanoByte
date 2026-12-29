@@ -134,9 +134,14 @@ void newTab(HWND w,bool reopen,bool priv){
     if(reopen){
         tabs.back()=std::move(closed.back());
         closed.pop_back();
+        tabs.back().sleeping=false;
     }
     animate(w);
     activate(w,count()-1);
+    if(reopen){
+        if(tabs[active].location.empty()&&!tabs[active].address.empty())accept(w);
+        else reloadPage(w);
+    }
 }
 void closeTab(HWND w,int index){
     permissions::dismiss();
