@@ -2,8 +2,10 @@
 struct MenuRow { int command; std::wstring name, shortcut; };
 const MenuRow actions[]={
     {1,L"New Tab",L"Ctrl+T"},
-    {5,L"New Private Tab",L"Ctrl+Shift+P"},
+    {5,L"New Private Window",L"Ctrl+Shift+P"},
     {2,L"Reopen Closed Tab",L"Ctrl+Shift+T"},
+    {17,L"Recently Closed",L"\u203A"},
+    {18,L"Search Tabs",L"Ctrl+Shift+K"},
     {3,L"Close Tab",L"Ctrl+W"},
     {0,L"",L""},
     {13,L"History",L"Ctrl+H"},
@@ -16,6 +18,8 @@ const MenuRow actions[]={
     {7,L"Export Data...",L""},
     {12,L"Fullscreen",L"F11"},
     {0,L"",L""},
+    {20,L"Home",L""},
+    {19,L"Customize Toolbar",L""},
     {8,L"Settings",L""},
     {9,L"Advanced",L"\u203A"},
     {11,L"About",L""},

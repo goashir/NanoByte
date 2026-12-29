@@ -1,0 +1,152 @@
+#pragma once
+#include <sstream>
+#include <iomanip>
+#include <process.h>
+namespace session {
+struct State {
+    RECT rect{};
+    int maximized=0, current=0;
+    std::vector<Tab> open,recent;
+};
+HANDLE wake,thread;
+SRWLOCK lock=SRWLOCK_INIT;
+State queued;
+bool stopping=false, dirty=false, enabled=false;
+long long id=0;
+std::filesystem::path path;
+std::wstring encode(const State& s){
+    std::wostringstream out;
+    auto r=s.rect;
+    out<<r.left<<' '<<r.top<<' '<<r.right<<' '<<r.bottom<<' '<<s.maximized<<' '<<s.current<<' '<<s.open.size()<<' ';
+    for(auto list:{&s.open,&s.recent}) for(auto& t:*list)
+        out<<t.zoom<<' '<<t.muted<<' '<<t.googleSearch<<' '<<t.color<<' '<<std::quoted(t.group)<<' '<<std::quoted(t.address)<<' '<<std::quoted(t.location)<<' ';
+    return out.str();
+}
+bool decode(std::wstring text,State& s){
+    std::wistringstream in(text);
+    auto& r=s.rect;
+    int n=0;
+    if(!(in>>r.left>>r.top>>r.right>>r.bottom>>s.maximized>>s.current>>n)||n<1||n>50000) return false;
+    Tab t;
+    while(in>>t.zoom>>t.muted>>t.googleSearch>>t.color>>std::quoted(t.group)>>std::quoted(t.address)>>std::quoted(t.location)){
+        if(t.color<0||t.color>=6||t.zoom<30||t.zoom>300) return false;
+        (int(s.open.size())<n?s.open:s.recent).push_back(t);
+    }
+    return int(s.open.size())==n&&s.current>=0&&s.current<n;
+}
+unsigned __stdcall writeLoop(void*){
+    sqlite3* conn=nullptr;
+    if(sqlite3_open16(path.c_str(),&conn)) return 1;
+    sqlite3_exec(conn,"PRAGMA busy_timeout=3000",nullptr,nullptr,nullptr);
+    std::wstring last;
+    for(;;){
+        WaitForSingleObject(wake,INFINITE);
+        AcquireSRWLockExclusive(&lock);
+        auto state=std::move(queued);
+        bool done=stopping;
+        ReleaseSRWLockExclusive(&lock);
+        auto data=encode(state);
+        if(data!=last||done){
+            std::string sql="UPDATE windows SET data=?,pid="+std::to_string(done?0:GetCurrentProcessId())+
+                ",stamp=(SELECT coalesce(max(stamp),0)+1 FROM windows) WHERE id="+std::to_string(id);
+            sqlite3_stmt* stmt=nullptr;
+            if(!sqlite3_prepare_v2(conn,sql.c_str(),-1,&stmt,nullptr)){
+                sqlite3_bind_text16(stmt,1,data.c_str(),-1,nullptr);
+                if(sqlite3_step(stmt)==101) last=std::move(data);
+                sqlite3_finalize(stmt);
+            }
+        }
+        if(done) break;
+    }
+    sqlite3_close(conn);
+    return 0;
+}
+void save(HWND w,bool done=false){
+    if(!enabled) return;
+    dirty=false;
+    WINDOWPLACEMENT wp{};
+    wp.length=sizeof(wp);
+    GetWindowPlacement(w,&wp);
+    if(full) wp=previousPlacement;
+    State next;
+    next.rect=wp.rcNormalPosition;
+    next.maximized=wp.showCmd==SW_SHOWMAXIMIZED||(wp.flags&WPF_RESTORETOMAXIMIZED);
+    next.open.reserve(count());
+    for(int i=0;i<count();++i) if(!tabs[i].privateMode){
+        if(i==active) next.current=int(next.open.size());
+        next.open.push_back(tabs[i]);
+    }
+    for(auto& t:closed) if(!t.privateMode) next.recent.push_back(t);
+    if(next.open.empty()) next.open.emplace_back();
+    AcquireSRWLockExclusive(&lock);
+    queued=std::move(next);
+    stopping=done;
+    ReleaseSRWLockExclusive(&lock);
+    SetEvent(wake);
+    if(done){
+        enabled=false;
+        WaitForSingleObject(thread,INFINITE);
+        CloseHandle(thread); CloseHandle(wake);
+    }
+}
+struct Candidate { long long key=0; std::wstring data; };
+int available(void* ptr,int,char** row,char**){
+    auto& c=*(Candidate*)ptr;
+    if(c.key) return 0;
+    DWORD pid=strtoul(row[1],nullptr,10);
+    if(pid){
+        HANDLE proc=OpenProcess(SYNCHRONIZE,FALSE,pid);
+        if(proc){
+            bool live=WaitForSingleObject(proc,0)==WAIT_TIMEOUT;
+            CloseHandle(proc);
+            if(live) return 0;
+        }else if(GetLastError()==ERROR_ACCESS_DENIED) return 0;
+    }
+    c.key=atoll(row[0]); c.data=wide(row[2]);
+    return 0;
+}
+int start(HWND w,bool restore,bool explicitRequest){
+    if(privateWindow) return 0;
+    path=markFile().parent_path()/L"sessions.sqlite";
+    sqlite3* conn=nullptr;
+    if(sqlite3_open16(path.c_str(),&conn)) return 0;
+    auto run=[&](std::string sql){return sqlite3_exec(conn,sql.c_str(),nullptr,nullptr,nullptr)==0;};
+    if(!run("PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS windows(id INTEGER PRIMARY KEY,pid INTEGER,stamp INTEGER,data TEXT); BEGIN IMMEDIATE;")){
+        sqlite3_close(conn);return 0;
+    }
+    Candidate c;
+    if(restore) sqlite3_exec(conn,"SELECT id,pid,data FROM windows WHERE data IS NOT NULL ORDER BY stamp DESC",available,&c,nullptr);
+    State state;
+    bool found=c.key&&decode(c.data,state);
+    if(!found&&explicitRequest){ run("ROLLBACK");sqlite3_close(conn);return -1; }
+    auto pid=std::to_string(GetCurrentProcessId());
+    bool ok;
+    if(found){
+        id=c.key;
+        ok=run("UPDATE windows SET pid="+pid+" WHERE id="+std::to_string(id));
+    }else{
+        ok=run("INSERT INTO windows(pid,stamp) VALUES("+pid+",0)");
+        sqlite3_exec(conn,"SELECT last_insert_rowid()",[](void*,int,char** row,char**){id=atoll(row[0]);return 0;},nullptr,nullptr);
+    }
+    if(ok) ok=run("DELETE FROM windows WHERE pid=0 AND id NOT IN (SELECT id FROM windows WHERE pid=0 ORDER BY stamp DESC LIMIT 20); COMMIT");
+    sqlite3_close(conn);
+    if(!ok) return 0;
+    wake=CreateEvent(nullptr,FALSE,FALSE,nullptr);
+    if(wake) thread=(HANDLE)_beginthreadex(nullptr,0,writeLoop,nullptr,0,nullptr);
+    enabled=thread!=nullptr;
+    if(enabled) SetTimer(w,22,400,nullptr);
+    if(!found) return 0;
+    tabs=std::move(state.open); closed=std::move(state.recent);
+    activate(w,state.current);
+    RECT r=state.rect;
+    if(MonitorFromRect(&r,MONITOR_DEFAULTTONULL)){
+        WINDOWPLACEMENT wp{};
+        wp.length=sizeof(wp);
+        GetWindowPlacement(w,&wp);
+        wp.rcNormalPosition=r;
+        wp.showCmd=SW_HIDE;
+        SetWindowPlacement(w,&wp);
+    }
+    return state.maximized?SW_SHOWMAXIMIZED:SW_SHOWNORMAL;
+}
+}

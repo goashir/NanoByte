@@ -19,7 +19,8 @@ void customize(HWND w,POINT p,int index){
         {0,L"",L""},{24,L"Bookmarks",L"Ctrl+B"},{25,L"History",L"Ctrl+H"},
         {0,L"",L""},{26,L"Customize Toolbar...",L""}
     },240);
-    if(cmd==21||cmd==26) manageTools(w,p);
+    if(cmd==21) manageTools(w,p);
+    if(cmd==26) openPage(w,10);
     if(cmd==24) library::show(w,library::Bookmarks);
     if(cmd==25) library::show(w,library::History);
     if(cmd==22||cmd==23){

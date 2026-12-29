@@ -148,14 +148,12 @@ void action(int id){
         hide();
         bool priv=tabs[active].privateMode;
         newTab(owner,false,priv);
-        syncing=true;
-        SetWindowText(edit,value.c_str());
-        syncing=false;
-        SendMessage(edit,EM_SETSEL,0,-1);
+        navigate(owner,value);
     }else{
         if(page==Bookmarks){
             marks().erase(value);
             saveMarks(owner);
+            InvalidateRect(owner,nullptr,FALSE);
             refresh(owner);
         }else{
             sqlite3_stmt* stmt=nullptr;

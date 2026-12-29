@@ -7,7 +7,8 @@ struct Transfer {
     int zoom;
     POINT point;
     bool priv, sound, muted, googleSearch;
-    wchar_t address[32768];
+    wchar_t address[32768],location[32768],group[48];
+    int color;
     LONG ready;
 };
 struct Pending {
@@ -35,8 +36,11 @@ bool receive(LPWSTR args){
     incoming=(Transfer*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Transfer));
     if(!incoming) return false;
     CloseHandle(h);
-    if(incoming->version!=2||incoming->address[32767]) return false;
-    tabs[0]={incoming->address,incoming->sound,incoming->muted,incoming->priv,incoming->googleSearch,std::clamp(incoming->zoom,30,300)};
+    if(incoming->version!=3||incoming->address[32767]||incoming->location[32767]||incoming->group[47]) return false;
+    auto& t=tabs[0];
+    t.address=incoming->address; t.location=incoming->location;
+    t.group=incoming->group; t.color=std::clamp(incoming->color,0,5); t.showSound=incoming->sound; t.muted=incoming->muted;
+    t.privateMode=incoming->priv; t.googleSearch=incoming->googleSearch; t.zoom=std::clamp(incoming->zoom,30,300);
     return true;
 }
 bool launch(HWND w,const Tab& tab,POINT p){
@@ -46,7 +50,10 @@ bool launch(HWND w,const Tab& tab,POINT p){
     if(!h) return false;
     auto data=(Transfer*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Transfer));
     if(!data){ CloseHandle(h); return false; }
-    data->version=2;
+    data->version=3;
+    data->color=tab.color;
+    lstrcpynW(data->group,tab.group.c_str(),48);
+    lstrcpynW(data->location,tab.location.c_str(),32768);
     data->zoom=tab.zoom;
     data->point=p;
     data->priv=tab.privateMode;
@@ -56,7 +63,7 @@ bool launch(HWND w,const Tab& tab,POINT p){
     std::copy(tab.address.begin(),tab.address.end(),data->address);
     wchar_t exe[32768]{};
     GetModuleFileName(nullptr,exe,std::size(exe));
-    std::wstring cmd=L"\""+std::wstring(exe)+L"\" --detached="+std::to_wstring((UINT_PTR)h);
+    std::wstring cmd=L"\""+std::wstring(exe)+L"\" --detached="+std::to_wstring((UINT_PTR)h)+L" --profile="+profile;
     STARTUPINFOEX si{};
     si.StartupInfo.cb=sizeof(si);
     SIZE_T size=0;

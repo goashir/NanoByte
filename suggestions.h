@@ -56,6 +56,7 @@ int section(int i){
 int heading(int i){
     return section(i)&&(i==topRow||section(i)!=section(i-1))?px(23):0;
 }
+std::set<std::wstring> suppressed;
 void suggest(HWND w){
     auto q=inputText();
     if(!q.empty()&&SendMessage(edit,EM_GETSEL,0,0)==MAKELONG(0,int(q.size()))) q.clear();
@@ -95,6 +96,7 @@ void suggest(HWND w){
             next.insert(next.begin()+pos+i-1,Result{Google,{phrases[i],phrases[i]}});
     }
     // Publish only the completed list, keeping the previous frame visible during filtering.
+    std::erase_if(next,[](auto& r){return suppressed.contains(r.site.url);});
     results.swap(next);
     chosen=-1;
     topRow=0;
@@ -148,16 +150,56 @@ void accept(HWND w){
         return;
     }
     if(mode==2||item.site.url.empty()) return;
+    if(index<0&&mode==0&&item.site.url.starts_with(L"about:")){
+        navigate(w,item.site.url);
+        return;
+    }
     if(index<0){
         for(auto& h:history) if(h.url==q){ item.site=h; break; }
     }
-    tabs[active].googleSearch=item.source==Search||item.source==Google||
-        (index<0&&pageKind()==PageKind::Home&&q!=L"about:home"&&q!=L"about:newtab");
-    syncing=true;
-    SetWindowText(edit,item.site.url.c_str());
-    syncing=false;
-    SendMessage(edit,EM_SETSEL,0,-1);
-    if(!tabs[active].googleSearch&&mode!=2) remember(item.site);
+    auto url=item.site.url;
+    bool search=item.source==Search||item.source==Google||
+        (index<0&&!url.starts_with(L"about:")&&pageKind()==PageKind::Home);
+    if(search) url=searchUrl(url);
+    if(!url.starts_with(L"about:")) remember({search?q:item.site.title,url});
+    navigate(w,url);
+}
+void removeSuggestion(HWND w){
+    if(!dropdown||chosen<0||chosen>=int(results.size())) return;
+    auto item=results[chosen];
+    if(item.source==Visit&&!tabs[active].privateMode&&db){
+        sqlite3_stmt* st=nullptr;
+        if(!sqlite3_prepare_v2(db,"DELETE FROM sites WHERE url=?",-1,&st,nullptr)){
+            sqlite3_bind_text16(st,1,item.site.url.c_str(),-1,nullptr);
+            sqlite3_step(st); sqlite3_finalize(st);
+            reloadHistory();
+        }
+    }else suppressed.insert(item.site.url);
+    results.erase(results.begin()+chosen);
+    dropdown=!results.empty();
+    chosen=std::min(chosen,int(results.size())-1);
+    topRow=std::min(topRow,std::max(0,chosen));
+    invalidateResults(w);
+}
+void completeInput(){
+    if(mode==2||mode==3||syncing) return;
+    auto q=inputText();
+    if(q.empty()||SendMessage(edit,EM_GETSEL,0,0)!=MAKELONG(q.size(),q.size())) return;
+    for(auto& r:results){
+        if(r.source!=Visit&&r.source!=Saved) continue;
+        auto url=r.site.url;
+        for(auto prefix:{L"https://",L"http://",L"www."}){
+            if(url.size()>q.size()&&!_wcsnicmp(url.c_str(),q.c_str(),q.size())) break;
+            if(url.starts_with(prefix)) url.erase(0,wcslen(prefix));
+        }
+        if(url.size()<=q.size()||_wcsnicmp(url.c_str(),q.c_str(),q.size())) continue;
+        syncing=true;
+        auto suffix=url.substr(q.size());
+        SendMessage(edit,EM_REPLACESEL,TRUE,(LPARAM)suffix.c_str());
+        SendMessage(edit,EM_SETSEL,q.size(),-1);
+        syncing=false;
+        return;
+    }
 }
 void drawResults(HWND w,HDC dc){
     using namespace Gdiplus;
@@ -203,7 +245,7 @@ void drawResults(HWND w,HDC dc){
             auto& r=results[i];
             int ht=r.height(),head=heading(i);
             if(head){
-                label(section(i)==2?L"Google suggestions":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
+                label(section(i)==2?std::wstring(engines[engine])+L" suggestions":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
                       small,0xffede7ff,px(12),y,head,W-px(24));
                 y+=head;
             }
@@ -211,8 +253,8 @@ void drawResults(HWND w,HDC dc){
             int x=px(44), room=W-x-px(14);
             if(r.source==Google||r.source==Search){
                 bool primary=r.source==Search;
-                label(primary?L"\uE721":L"G",primary?icon:small,0xffcbc1e6,px(16),y,ht,px(22));
-                label(r.site.title+(primary?L"  —  Search with Google":L""),primary?title:small,
+                label(primary?L"\uE721":std::wstring(1,engines[engine][0]),primary?icon:small,0xffcbc1e6,px(16),y,ht,px(22));
+                label(r.site.title+(primary?std::wstring(L"  —  Search with ")+engines[engine]:L""),primary?title:small,
                       primary?0xfffaf7ff:0xffc7bcdf,x,y,ht,room);
             }else{
                 auto name=host(r.site.url);
