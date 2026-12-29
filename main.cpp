@@ -266,6 +266,8 @@ std::filesystem::path markFile(){
 }
 void loadMarks(){
     std::ifstream file(markFile(),std::ios::binary);
+    if(!file) return;
+    bookmarks.clear();
     std::string line;
     while(std::getline(file,line)){
         int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,line.data(),line.size(),nullptr,0);
@@ -420,6 +422,7 @@ void scrollTabs(HWND w,int amount){
     hover=-1;
     refresh(w);
 }
+#include "tab_drag.h"
 void transfer(HWND w,bool importing){
     wchar_t path[MAX_PATH]{};
     OPENFILENAME of{};
@@ -536,15 +539,25 @@ void drawChrome(HDC dc,HWND window){
     format.SetLineAlignment(StringAlignmentCenter);
     format.SetFormatFlags(StringFormatFlagsNoWrap);
     format.SetTrimming(StringTrimmingEllipsisCharacter);
-    for(int j=0;j<s.visible;++j){
-        int i=s.index(j);
-        if(i<0) continue;
+    bool moving=drag::state.moving&&!drag::state.outside;
+    int floating=moving?drag::state.target-first:-1;
+    for(int pass=0;pass<s.visible+(moving?1:0);++pass){
+        if(pass==floating) continue;
+        bool lifted=pass==s.visible;
+        int j=lifted?floating:pass;
+        if(j<0||j>=s.visible) continue;
+        int i=drag::preview(s.index(j));
+        if(i<0||i>=count()) continue;
         int id=tabBase+3*i;
         auto pos=position(s,j);
         float x=pos.left/scale, w=pos.size/scale-4;
-        bool selected=i==active, hot=hover>=id&&hover<=id+2;
+        if(lifted){
+            pill(x,6,w,34,10,0xff392856);
+            x=std::clamp((drag::state.point.x-drag::state.offset)/scale,s.left/scale,(s.right-s.step)/scale);
+        }
+        bool selected=lifted||(drag::state.moving?drag::state.index==i:i==active), hot=hover>=id&&hover<=id+2;
         if(selected||hot)
-            pill(x,6,w,34,10,selected?0xff493472:0xff312944,selected?0xff8962cd:0);
+            pill(x,6,w,34,10,lifted?0xff654497:selected?0xff493472:0xff312944,selected?0xff8962cd:0);
         else {pen.SetColor(0xff494057); line(x+w+2,15,x+w+2,31);}
         float inset=32;
         {
@@ -561,7 +574,8 @@ void drawChrome(HDC dc,HWND window){
         }
         SolidBrush text(selected?0xffffffff:0xffc5bcd7);
         auto& tab=tabs[i];
-        LPCWSTR label=liveTitles&&!tab.address.empty()?tab.address.c_str():tab.privateMode?L"Private":L"New Tab";
+        bool detaching=drag::state.moving&&drag::state.outside&&drag::state.index==i;
+        LPCWSTR label=detaching?(count()>1?L"New Window":L"Move Window"):liveTitles&&!tab.address.empty()?tab.address.c_str():tab.privateMode?L"Private":L"New Tab";
         float reserved=tab.showSound?55:30;
         if(w-inset-reserved>25) g.DrawString(label,-1,&title,RectF(x+inset,6,w-inset-reserved,34),&format,&text);
         if(tab.showSound){
@@ -750,6 +764,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         SetTextColor((HDC)wp,RGB(240,235,255));
         SetBkColor((HDC)wp,field);
         return (LRESULT)fieldBrush;
+    case WM_ACTIVATE:
+        if(LOWORD(wp)!=WA_INACTIVE&&firstFrameReady){
+            loadMarks();
+            reloadHistory();
+            if(library::visible()) library::filter();
+            refresh(w);
+        }
+        break;
     case WM_NCHITTEST:{
         POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(w,&p);
@@ -765,6 +787,8 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
     }
     case WM_TIMER:
+        if(wp==drag::scrollTimer){ drag::scroll(w); return 0; }
+        if(wp==windows::checkTimer){ windows::check(w); return 0; }
         if(wp==2){
             float remaining=1-std::min(1.f,(GetTickCount64()-started)/145.f);
             progress=1-remaining*remaining*remaining;
@@ -794,6 +818,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL:{
+        if(drag::state.moving) return 0;
         POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(w,&p);
         if(dropdown&&p.y>=px(96)){
@@ -827,6 +852,10 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(!slots.empty()&&!overStrip(w)) releaseSlots(w);
         break;
     case WM_MOUSEMOVE:
+        if(drag::state.index>=0){
+            drag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            return 0;
+        }
         if(dropdown&&GET_Y_LPARAM(lp)>=px(96)){
             int row=rowAt(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             if(row!=chosen){ chosen=row; InvalidateRect(w,nullptr,FALSE); }
@@ -875,15 +904,24 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         return 0;
     }
-    case WM_CAPTURECHANGED: pressed=-1; return 0;
+    case WM_CANCELMODE:
+        if(GetCapture()==w) ReleaseCapture();
+        break;
+    case WM_CAPTURECHANGED:
+        drag::cancel(w);
+        pressed=-1;
+        return 0;
     case WM_MBUTTONDOWN:
     case WM_LBUTTONDOWN:{
         int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
+        if(drag::state.index>=0) return 0;
         if(library::visible()) library::hide();
         int row=rowAt(w,x,y);
         if(row>=0){ chosen=row; accept(w); return 0; }
         dismiss(w);
         pressed=hit(x,y);
+        if(msg==WM_LBUTTONDOWN&&pressed>=tabBase&&(pressed-tabBase)%3==0)
+            drag::begin((pressed-tabBase)/3,x,y);
         if(pressed>=0) SetCapture(w);
         else if(msg==WM_LBUTTONDOWN) SetFocus(header&&y<px(96)&&x>=px(8)&&x<addressEnd?edit:w);
         return 0;
@@ -891,6 +929,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_MBUTTONUP:
     case WM_LBUTTONUP:{
         int id=pressed;
+        if(msg==WM_MBUTTONUP&&drag::state.index>=0) return 0;
+        if(msg==WM_LBUTTONUP&&drag::state.moving){
+            drag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            auto gesture=drag::state;
+            ReleaseCapture();
+            drag::finish(w,gesture);
+            return 0;
+        }
         ReleaseCapture();
         if(id<0||id!=hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))) return 0;
         if(id>=tabBase){
@@ -954,11 +1000,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     return DefWindowProc(w,msg,wp,lp);
 }
 
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token;
     if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok) return 3;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if(!windows::receive(args)) return 4;
     WNDCLASS wc{};
     wc.hInstance=instance;
     wc.lpszClassName=L"BrowserShell";
@@ -987,11 +1034,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(config>>value&&value>=0&&value<=2) state=value;
     }
     applyTools(w,false);
+    if(windows::incoming){
+        auto r=windows::placement(windows::incoming->point);
+        SetWindowPos(w,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);
+        activate(w,0);
+    }
     // Resolve the final window size and paint the edit control and chrome
     // before allowing DWM to present the first frame.
     BOOL cloak=TRUE;
     bool cloaked=SUCCEEDED(DwmSetWindowAttribute(w,DWMWA_CLOAK,&cloak,sizeof(cloak)));
-    ShowWindow(w,show==SW_SHOWNORMAL?SW_MAXIMIZE:show);
+    ShowWindow(w,windows::incoming?SW_SHOWNORMAL:show==SW_SHOWNORMAL?SW_MAXIMIZE:show);
     if(IsWindowVisible(w)&&!IsIconic(w)){
         SetFocus(edit);
         RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
@@ -1001,8 +1053,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         cloak=FALSE;
         DwmSetWindowAttribute(w,DWMWA_CLOAK,&cloak,sizeof(cloak));
     }
+    if(windows::incoming){
+        InterlockedExchange(&windows::incoming->ready,1);
+        UnmapViewOfFile(windows::incoming);
+        windows::incoming=nullptr;
+    }
     MSG m;
     while(GetMessage(&m,nullptr,0,0)>0){
+        if(drag::state.index>=0&&(m.message==WM_KEYDOWN||m.message==WM_SYSKEYDOWN)){
+            ReleaseCapture();
+            if(m.wParam==VK_ESCAPE) continue;
+        }
         if(library::keys(m)) continue;
         if(m.message==WM_KEYDOWN&&!(GetKeyState(VK_MENU)&0x8000)){
             if(GetKeyState(VK_CONTROL)&0x8000){

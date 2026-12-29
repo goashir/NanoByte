@@ -23,6 +23,7 @@ std::wstring wide(const char* text){
     if(n) s.pop_back();
     return s;
 }
+bool reloadHistory();
 bool loadSites(){
     auto dir=markFile().parent_path();
     std::error_code ec;
@@ -38,11 +39,17 @@ bool loadSites(){
         *static_cast<int*>(data)=atoi(row[0]); return 0;
     },&seeded,nullptr)) return false;
     if(!seeded&&sqlite3_exec(db,sql.c_str(),nullptr,nullptr,nullptr)) return false;
-    return !sqlite3_exec(db,"SELECT title,url FROM sites ORDER BY visited DESC,rowid LIMIT 1000",
-        [](void*,int,char** row,char**){
-            history.push_back({wide(row[0]),wide(row[1])});
+    return reloadHistory();
+}
+bool reloadHistory(){
+    std::vector<Site> recent;
+    if(!db||sqlite3_exec(db,"SELECT title,url FROM sites ORDER BY visited DESC,rowid LIMIT 1000",
+        [](void* context,int,char** row,char**){
+            static_cast<std::vector<Site>*>(context)->push_back({wide(row[0]),wide(row[1])});
             return 0;
-        },nullptr,nullptr);
+        },&recent,nullptr)) return false;
+    history.swap(recent);
+    return true;
 }
 void remember(const Site& item){
     if(!db||tabs[active].privateMode||item.url.empty()) return;
