@@ -198,8 +198,11 @@ void drawChrome(HDC dc,HWND window){
         line(x-6,71,x+6,71);
         line(x+dir*6,71,x,65); line(x+dir*6,71,x,77);
     }
-    g.DrawArc(&pen,end+83,64.f,14.f,14.f,-40.f,294.f);
-    line(end+96,62,end+96,67); line(end+91,67,end+96,67);
+    const float reloadX=end+90;
+    pen.SetColor(lavender);
+    g.DrawArc(&pen,reloadX-7,64.f,14.f,14.f,15.f,313.f);
+    line(reloadX+6,62,reloadX+6,67.5f);
+    line(reloadX+6,67.5f,reloadX+0.5f,67.5f);
     bool focus=GetFocus()==edit;
     if(focus) pill(6,51,end-4,40,14,0x338f61ff);
     pill(8,53,end-8,36,12,0xff191625,focus?0xffb58aff:0xff524663);
