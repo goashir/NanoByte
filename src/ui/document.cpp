@@ -1,0 +1,254 @@
+#include "controls.h"
+#include "../navigation.h"
+#include "../engine/network.h"
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+#include <unordered_map>
+
+namespace web {
+using Microsoft::WRL::ComPtr;
+namespace {
+struct Graphics {
+    ComPtr<IDWriteFactory> write;
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<ID2D1DCRenderTarget> target;
+    unsigned generation=0;
+    bool init(){
+        if(target)return true;
+        if(!write&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
+                                             reinterpret_cast<IUnknown**>(write.GetAddressOf()))))return false;
+        // A cancelled resource job can release the last page reference off the UI thread.
+        if(!factory&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED,factory.GetAddressOf())))return false;
+        auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96,96);
+        ++generation;
+        return SUCCEEDED(factory->CreateDCRenderTarget(&props,&target));
+    }
+};
+Graphics graphics;
+struct Run {DWRITE_TEXT_RANGE range;const Item* item;};
+struct Line {
+    float x,y,height;
+    ComPtr<IDWriteTextLayout> layout;
+    std::vector<Run> runs;
+};
+struct Box {
+    float x,y,width,height;
+    const Item* style;
+};
+struct Frame {float x,width;size_t box;const Item* style;};
+bool firstStrongRtl(std::wstring_view text,bool inherited){
+    WORD types[128];
+    while(!text.empty()){
+        int n=int(std::min<size_t>(text.size(),std::size(types)));
+        if(!GetStringTypeW(CT_CTYPE2,text.data(),n,types))break;
+        for(int i=0;i<n;++i){
+            if(types[i]==C2_RIGHTTOLEFT)return true;
+            if(types[i]==C2_LEFTTORIGHT)return false;
+        }
+        text.remove_prefix(n);
+    }
+    return inherited;
+}
+D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
+}
+
+struct Layout {
+    float width=0,height=0,scale=1;
+    unsigned generation=0,paper=0xffffffff;
+    std::vector<Box> boxes;
+    std::vector<Line> lines;
+    ComPtr<IDWriteTextFormat> truncated;
+    std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;
+
+    ID2D1SolidColorBrush* brush(unsigned value){
+        auto& b=colors[value];
+        if(!b)graphics.target->CreateSolidColorBrush(rgba(value),b.GetAddressOf());
+        return b.Get();
+    }
+    void build(const Document& doc,float available,float factor){
+        width=available;scale=factor;generation=graphics.generation;
+        ComPtr<IDWriteTextFormat> format;
+        if(FAILED(graphics.write->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,16,L"fa-IR",&format)))return;
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        if(doc.meta.limited)truncated=format;
+        std::vector<Frame> stack{{0,width,0,nullptr}};
+        float y=0;
+        std::wstring text;
+        std::vector<Run> spans;
+        auto flush=[&]{
+            if(text.empty())return;
+            auto& frame=stack.back();
+            Line line{frame.x,y,0,{},{}};
+            if(SUCCEEDED(graphics.write->CreateTextLayout(text.data(),UINT32(text.size()),format.Get(),
+                std::max(1.f,frame.width),1000000.f,&line.layout))){
+                auto layout=line.layout.Get();
+                auto flags=frame.style?frame.style->flags:spans.front().item->flags;
+                bool rtl=flags&Rtl;
+                if(flags&AutoDirection)rtl=firstStrongRtl(text,rtl);
+                layout->SetReadingDirection(rtl?DWRITE_READING_DIRECTION_RIGHT_TO_LEFT:DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+                if(flags&Center)layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                else if((rtl&&(flags&Left))||(!rtl&&(flags&Right)))layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                for(auto& run:spans){
+                    auto& style=*run.item;
+                    auto range=run.range;
+                    if(auto font=doc.read(style.font);!font.empty()&&font.size()<=80)
+                        layout->SetFontFamilyName(std::wstring(font).c_str(),range);
+                    layout->SetFontSize(float(style.size),range);
+                    if(style.flags&Bold)layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,range);
+                    if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
+                    if(style.flags&Underline)layout->SetUnderline(TRUE,range);
+                    if(auto b=brush(style.color))layout->SetDrawingEffect(b,range);
+                }
+                DWRITE_TEXT_METRICS metrics{};
+                layout->GetMetrics(&metrics);
+                line.height=metrics.height;
+                line.runs=std::move(spans);
+                lines.push_back(std::move(line));
+                y+=metrics.height;
+            }
+            text.clear();spans.clear();
+        };
+        auto close=[&]{
+            if(stack.size()==1)return;
+            auto frame=stack.back();stack.pop_back();
+            auto& s=*frame.style;
+            auto& box=boxes[frame.box];
+            float extra=float(s.padding[0]+s.padding[2]+2*s.border);
+            y+=s.padding[2]+s.border;
+            box.height=std::max(y-box.y,s.height+((s.flags&BorderBox)?0.f:extra));
+            y=box.y+box.height+s.margin[2];
+        };
+        size_t used=0;
+        for(auto& s:doc.items){
+            if(s.kind==Kind::Text||s.kind==Kind::Break){
+                // Bound expansion even if a compromised child repeats a span.
+                auto piece=s.kind==Kind::Break?std::wstring_view(L"\n"):doc.read(s.text);
+                if(piece.empty())continue;
+                used+=piece.size();
+                if(used>charLimit)break;
+                spans.push_back({{UINT32(text.size()),UINT32(piece.size())},&s});
+                text+=piece;
+                continue;
+            }
+            flush();
+            if(s.kind==Kind::Close){close();continue;}
+            if(s.kind!=Kind::Open||stack.size()>98)break;
+            auto& parent=stack.back();
+            if(stack.size()<=2&&s.background)paper=s.background;
+            float edges=float(2*s.border+s.padding[1]+s.padding[3]);
+            float outer=parent.width-s.margin[1]-s.margin[3];
+            float boxWidth=s.width?((s.flags&Percent)?parent.width*s.width/100.f:float(s.width)):outer;
+            if(s.width&&!(s.flags&BorderBox))boxWidth+=edges;
+            boxWidth=std::clamp(boxWidth,1.f,std::max(1.f,outer));
+            float x=parent.x+s.margin[3];
+            if(s.flags&AutoLeft)x+=(outer-boxWidth)*((s.flags&AutoRight)?.5f:1.f);
+            y+=s.margin[0];
+            boxes.push_back({x,y,boxWidth,0,&s});
+            y+=s.border+s.padding[0];
+            stack.push_back({x+s.border+s.padding[3],std::max(1.f,boxWidth-edges),boxes.size()-1,&s});
+        }
+        flush();
+        while(stack.size()>1)close();
+        height=y+(doc.meta.limited?42.f:0.f);
+    }
+    void paint(float first,float last){
+        auto target=graphics.target.Get();
+        target->Clear(rgba(paper));
+        for(auto& box:boxes){
+            if(box.y+box.height<first||box.y>last)continue;
+            auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
+            auto& s=*box.style;
+            if(s.background)if(auto b=brush(s.background))target->FillRectangle(rect,b);
+            if(s.border)if(auto b=brush(s.borderColor)){
+                float half=s.border*.5f;
+                rect.left+=half;rect.right-=half;rect.top+=half;rect.bottom-=half;
+                target->DrawRectangle(rect,b,float(s.border));
+            }
+        }
+        auto ink=brush(0xff202124);
+        if(!ink)return;
+        for(auto& line:lines){
+            if(line.y>last)break;
+            if(line.y+line.height<first)continue;
+            target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
+        }
+        if(last>=height-42&&truncated){
+            auto area=D2D1::RectF(0,height-42,width,height);
+            if(auto fill=brush(0xff302449))target->FillRectangle(area,fill);
+            if(auto label=brush(0xffebe6fa)){
+                constexpr wchar_t message[]=L"Preview limit reached. Only part of this page is shown.";
+                area.left+=12;area.top+=8;
+                target->DrawText(message,UINT32(std::size(message)-1),truncated.Get(),area,label);
+            }
+        }
+    }
+};
+}
+
+void releaseDocumentGraphics(){web::graphics={};}
+
+bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
+    auto& gfx=web::graphics;
+    if(!gfx.init())return false;
+    auto& tab=tabs[active];
+    float scale=dpi/96.f*tab.zoom/100.f;
+    float available=width/scale;
+    auto& layout=doc.layout;
+    if(!layout||layout->width!=available||layout->scale!=scale||layout->generation!=gfx.generation){
+        layout=std::make_shared<web::Layout>();
+        layout->build(doc,available,scale);
+    }
+    RECT client;GetClientRect(window,&client);
+    int top=header?px(bookmarksBar?128:96):0;
+    int start=full?0:top;
+    auto& view=tab.viewport;
+    view.limit=std::max(0,int(std::ceil(layout->height*scale))+start-int(client.bottom));
+    // On wake, preserve the saved position while a short prefix is visible.
+    int offset=std::min(view.limit,view.offset);
+    if(doc.meta.complete)view.offset=offset;
+    dirty.top=std::max<LONG>(dirty.top,top);
+    if(IsRectEmpty(&dirty))return true;
+    POINT origin{};
+    SetViewportOrgEx(dc,0,0,&origin);
+    RECT area=dirty;
+    OffsetRect(&area,origin.x,origin.y);
+    auto target=gfx.target.Get();
+    auto result=target->BindDC(dc,&area);
+    if(SUCCEEDED(result)){
+        target->BeginDraw();
+        target->SetTransform(D2D1::Matrix3x2F(scale,0,0,scale,-float(dirty.left),float(start-offset-dirty.top)));
+        layout->paint((dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale);
+        result=target->EndDraw();
+    }
+    SetViewportOrgEx(dc,origin.x,origin.y,nullptr);
+    if(result==HRESULT(D2DERR_RECREATE_TARGET))gfx.target.Reset();
+    return SUCCEEDED(result);
+}
+std::wstring documentLink(int x,int y){
+    auto& tab=tabs[active];
+    int top=header?px(bookmarksBar?128:96):0;
+    if(!tab.response||y<top||dropdown)return {};
+    auto doc=tab.response->document;
+    if(!doc||!doc->layout)return {};
+    auto& view=*doc->layout;
+    float position=(y-(full?0:top)+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
+    for(auto& line:view.lines){
+        if(line.y>position)break;
+        if(line.y+line.height<=position)continue;
+        BOOL trailing=FALSE,inside=FALSE;
+        DWRITE_HIT_TEST_METRICS hit{};
+        if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)return {};
+        for(auto& run:line.runs)if(hit.textPosition>=run.range.startPosition&&
+            hit.textPosition-run.range.startPosition<run.range.length){
+            auto link=doc->read(run.item->link);
+            if(link.empty()||link.size()>4096)return {};
+            std::wstring url(link);
+            if((url.starts_with(L"https://")||url.starts_with(L"http://"))&&net::valid(url))return url;
+            return {};
+        }
+    }
+    return {};
+}

@@ -2,6 +2,7 @@
 #include "../navigation.h"
 #include "controls.h"
 #include "surface.h"
+#include "../engine/network.h"
 
 namespace tooltip {
 namespace {
@@ -25,6 +26,8 @@ std::wstring describe(HWND owner,int id){
         if((id-tabBase)%3==1) return L"Close tab   Ctrl+W";
         if((id-tabBase)%3==2) return tab.muted?L"Unmute tab":L"Mute tab";
         auto title=tab.address.empty()?std::wstring(tab.privateMode?L"Private Tab":L"New Tab"):tab.address;
+        if(tab.response&&tab.response->document&&!tab.response->document->title.empty())
+            title=tab.response->document->title+L"\n"+title;
         if(!tab.group.empty()) title=tab.group+L"\n"+title;
         if(!tab.location.empty()&&std::any_of(tabs.begin(),tabs.end(),[&](auto& other){
             return &tab!=&other&&other.location==tab.location&&other.privateMode==tab.privateMode;

@@ -15,6 +15,7 @@ int runChecks(HWND w,const std::wstring& options,int restored){
     if(options==L"--graphics") return graphicsChecks(w);
     if(options==L"--scroll") return scrollChecks(w);
 #include "tests/runtime.inc"
+#include "tests/markup.inc"
 #include "tests/stress.inc"
 #include "tests/smoke.inc"
 }
@@ -125,7 +126,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
     DeleteObject(ui);
     DeleteObject(headingFont);
     DeleteObject(fieldBrush);
-    releaseChromeFonts();releaseIcons();
+    releaseChromeFonts();releaseIcons();releaseDocumentGraphics();
     Gdiplus::GdiplusShutdown(token);
     if(SUCCEEDED(ole)) OleUninitialize();
     return result;

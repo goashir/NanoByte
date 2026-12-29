@@ -9,9 +9,12 @@ void toolAction(HWND,int);
 void pageClick(HWND,int,std::wstring);
 void drawPage(HWND,HDC);
 void releaseChromeFonts();
+void releaseDocumentGraphics();
 void drawChrome(HDC,HWND);
 void paintHeader(HWND,HDC);
 void paintContent(HWND,HDC,RECT);
+bool paintDocument(HWND,HDC,RECT,web::Document&);
+std::wstring documentLink(int,int);
 void drawNotice(HDC,int,int);
 
 struct MenuRow { int command; std::wstring name, shortcut; };

@@ -1,0 +1,325 @@
+#include "markup.h"
+#include <lexbor/html/encoding.h>
+#include <lexbor/encoding/encoding.h>
+#include <lexbor/url/url.h>
+#include <windows.h>
+#include <algorithm>
+#include <stdexcept>
+
+namespace web {
+namespace markup {
+std::wstring wide(Name value){
+    auto n=MultiByteToWideChar(CP_UTF8,0,value.data(),int(value.size()),nullptr,0);
+    std::wstring result(n,0);
+    if(n)MultiByteToWideChar(CP_UTF8,0,value.data(),int(value.size()),result.data(),n);
+    return result;
+}
+std::string utf8(std::wstring_view value){
+    auto n=WideCharToMultiByte(CP_UTF8,0,value.data(),int(value.size()),nullptr,0,nullptr,nullptr);
+    std::string result(n,0);
+    if(n)WideCharToMultiByte(CP_UTF8,0,value.data(),int(value.size()),result.data(),n,nullptr,nullptr);
+    return result;
+}
+std::string lower(Name s){
+    std::string out(s);
+    for(char& c:out)if(c>='A'&&c<='Z')c+='a'-'A';
+    return out;
+}
+Span Writer::put(std::wstring_view s){
+    if(s.empty())return {};
+    auto& m=out.meta;
+    unsigned n=unsigned(std::min<size_t>(s.size(),charLimit-m.used));
+    if(n<s.size()){
+        m.limited=1;
+        if(n&&s[n-1]>=0xd800&&s[n-1]<=0xdbff)--n;
+    }
+    std::copy_n(s.data(),n,out.text+m.used);
+    m.used+=n;
+    return {m.used-n,n};
+}
+Span Writer::putUrl(std::wstring_view url){
+    // A clipped URL may point to a different resource.
+    if(url.size()>charLimit-out.meta.used){out.meta.limited=1;return {};}
+    return put(url);
+}
+bool Writer::emit(Item item){
+    if(out.meta.count>=itemLimit){out.meta.limited=1;return false;}
+    out.items[out.meta.count++]=item;
+    return true;
+}
+namespace {
+struct Urls {
+    lxb_url_parser_t parser{};
+    lxb_url_t *base=nullptr,*origin=nullptr;
+    explicit Urls(Name url){
+        if(lxb_url_parser_init(&parser,nullptr)!=LXB_STATUS_OK)throw std::bad_alloc();
+        origin=base=lxb_url_parse(&parser,nullptr,bytes(url),url.size());
+    }
+    ~Urls(){lxb_url_parser_memory_destroy(&parser);lxb_url_parser_destroy(&parser,false);}
+    lxb_url_t* resolve(Name ref,lxb_url_t* from){
+        if(!from||ref.empty()||ref.size()>4096)return nullptr;
+        lxb_url_parser_clean(&parser);
+        return lxb_url_parse(&parser,from,bytes(ref),ref.size());
+    }
+    std::wstring target(Name ref,bool root=false){
+        auto url=resolve(ref,root?origin:base);
+        if(!url)return {};
+        std::string result;
+        auto append=[](const lxb_char_t* p,size_t n,void* context)->lxb_status_t{
+            static_cast<std::string*>(context)->append(str(p,n));
+            return LXB_STATUS_OK;
+        };
+        lxb_url_serialize(url,append,&result,false);
+        if(result.size()>4096||(!result.starts_with("https://")&&!result.starts_with("http://")))return {};
+        return wide(result);
+    }
+};
+Name tag(Element* element){
+    size_t n=0;
+    auto value=lxb_dom_element_local_name(element,&n);
+    return str(value,n);
+}
+bool relContains(Element* e,Name name){
+    auto rel=lower(attr(e,"rel"));
+    Name remaining=rel;
+    while(!remaining.empty()){
+        auto pos=remaining.find_first_of(" \r\n\t\f");
+        if(remaining.substr(0,pos)==name)return true;
+        if(pos==remaining.npos)break;
+        remaining.remove_prefix(pos+1);
+    }
+    return false;
+}
+struct Tree {
+    Writer writer;
+    Urls urls;
+    bool space=false,atStart=true,baseFound=false;
+    Name icon;
+    unsigned nodes=0;
+    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth){
+        auto& m=writer.out.meta;
+        if(!node||m.limited)return;
+        if(depth>96||++nodes>20000){m.limited=1;return;}
+        if(node->type==LXB_DOM_NODE_TYPE_TEXT){
+            auto& data=lxb_dom_interface_character_data(node)->data;
+            auto value=str(data.data,data.length);
+            std::string text;
+            if(parent.flags&Pre)text=value;
+            else for(char c:value){
+                if(c==' '||c=='\n'||c=='\r'||c=='\t'||c=='\f'){space=!atStart;continue;}
+                if(space)text+=' ';
+                space=atStart=false;
+                text+=c;
+            }
+            if(!text.empty()){
+                Item item=parent;item.kind=Kind::Text;
+                item.text=writer.put(wide(text));writer.emit(item);
+            }
+            return;
+        }
+        if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)return;
+        auto e=lxb_dom_interface_element(node);
+        auto name=tag(e);
+        if(name=="base"&&!baseFound){
+            if(auto url=urls.resolve(attr(e,"href"),urls.origin)){urls.base=url;baseFound=true;}
+        }
+        if(name=="link"&&icon.empty()&&relContains(e,"icon"))icon=attr(e,"href");
+        if(name=="head"){
+            for(auto child=node->first_child;child;child=child->next){
+                if(child->local_name==LXB_TAG_BASE||child->local_name==LXB_TAG_LINK)
+                    walk(child,parent,depth+1);
+            }
+            return;
+        }
+        if(name=="script"||name=="style"||name=="template"||name=="noscript"||name=="title"||
+           name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
+        auto style=compute(writer,e,name,parent);
+        if(style.hidden)return;
+        auto& item=style.item;
+        if(name=="a")item.link=writer.putUrl(urls.target(attr(e,"href")));
+        if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
+        if(style.block){
+            item.kind=Kind::Open;
+            if(!writer.emit(item))return;
+            atStart=true;space=false;
+        }
+        if(name=="img"){
+            auto alt=attr(e,"alt");
+            if(!alt.empty()){
+                item.kind=Kind::Text;item.text=writer.put(wide(alt));writer.emit(item);
+            }
+        }
+        for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1);
+        if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=true;space=false;}
+    }
+};
+}
+void display(Packet& packet,lxb_html_document_t* doc,Name url){
+    Tree tree{{packet},Urls(url),false,true,false,{},0};
+    tree.writer.indexSheets(doc);
+    size_t length=0;
+    auto title=lxb_html_document_title(doc,&length);
+    packet.meta.title=tree.writer.put(wide(str(title,std::min<size_t>(length,2048))));
+    auto root=lxb_dom_document_element(&doc->dom_document);
+    if(root)tree.walk(lxb_dom_interface_node(root),Item{},0);
+    auto icon=tree.urls.target(tree.icon);
+    if(icon.empty())icon=tree.urls.target("/favicon.ico",true);
+    packet.meta.icon=tree.writer.putUrl(icon);
+}
+}
+using namespace markup;
+struct Parser::State {
+    std::string url,mime,preamble;
+    std::wstring plain;
+    bool html=false,complete=false;
+    lxb_html_document_t* doc=nullptr;
+    struct SheetLink {size_t index;std::wstring href;};
+    std::vector<SheetLink> links;
+    const lxb_encoding_data_t* encoding=nullptr;
+    lxb_encoding_decode_t decoder{};
+    lxb_codepoint_t buffer[4096]{},replacement=0xfffd;
+    State(std::wstring_view address,std::wstring_view type):url(utf8(address)),mime(lower(utf8(type))){
+        html=mime.substr(0,mime.find_first_of("; \t"))=="text/html";
+    }
+    ~State(){
+        if(doc){lxb_style_destroy(doc);lxb_html_document_destroy(doc);}
+    }
+    void discover(){
+        if(!doc->head)return;
+        Urls urls(url);
+        auto head=lxb_dom_interface_node(doc->head);
+        for(auto node=head->first_child;node;node=node->next){
+            if(node->local_name!=LXB_TAG_BASE)continue;
+            auto href=attr(lxb_dom_interface_element(node),"href");
+            if(auto base=urls.resolve(href,urls.origin)){urls.base=base;break;}
+        }
+        size_t index=0;
+        for(auto node=head->first_child;node&&links.size()<sheetLimit;node=node->next){
+            if(node->local_name==LXB_TAG_STYLE&&node->ns==LXB_NS_HTML&&lxb_html_interface_style(node)->stylesheet)++index;
+            if(node->local_name!=LXB_TAG_LINK)continue;
+            auto e=lxb_dom_interface_element(node);
+            auto media=lower(attr(e,"media"));
+            if(!relContains(e,"stylesheet")||relContains(e,"alternate")||
+               lxb_dom_element_has_attribute(e,bytes("disabled"),8)||
+               (!media.empty()&&media!="all"&&media!="screen"))continue;
+            auto href=urls.target(attr(e,"href"));
+            if(!href.empty())links.push_back({index,std::move(href)});
+        }
+    }
+    void cascade(const Sheets& sheets){
+        // Insert into the document's own arena in source order. Run Lexbor's
+        // end-of-document selector pass once, regardless of network timing.
+        auto css=doc->dom_document.css;
+        size_t inserted=0;
+        for(size_t i=0;i<links.size();++i){
+            Name data=sheets[i];
+            if(data.starts_with("\xef\xbb\xbf"))data.remove_prefix(3);
+            if(data.empty())continue;
+            auto sheet=lxb_css_stylesheet_create(css->memory);
+            if(!sheet)throw std::bad_alloc();
+            if(lxb_css_stylesheet_parse(sheet,css->parser,bytes(data),data.size()))continue;
+            auto position=std::min(links[i].index+inserted,lexbor_array_length(css->stylesheets));
+            if(lexbor_array_insert(css->stylesheets,position,sheet))throw std::bad_alloc();
+            ++inserted;
+        }
+        links.clear();
+        if(lxb_html_document_done_cb(doc))throw std::runtime_error("CSS cascade failed");
+        complete=true;
+    }
+    size_t detect(){
+        auto name=[&](Name s){return lxb_encoding_data_by_pre_name(bytes(s),s.size());};
+        if(preamble.starts_with("\xef\xbb\xbf")){encoding=name("utf-8");return 3;}
+        if(preamble.starts_with("\xff\xfe")){encoding=name("utf-16le");return 2;}
+        if(preamble.starts_with("\xfe\xff")){encoding=name("utf-16be");return 2;}
+        auto at=mime.find("charset=");
+        if(at!=mime.npos){
+            at=mime.find_first_not_of(" \t\"'",at+8);
+            if(at!=mime.npos)encoding=name(Name(mime).substr(at,mime.find_first_of(" \t;\"'",at)-at));
+        }
+        if(!encoding&&html){
+            lxb_html_encoding_t scan{};
+            if(lxb_html_encoding_init(&scan)==LXB_STATUS_OK){
+                auto data=bytes(preamble);
+                if(lxb_html_encoding_determine(&scan,data,data+std::min<size_t>(1024,preamble.size()))==LXB_STATUS_OK){
+                    if(auto entry=lxb_html_encoding_meta_entry(&scan,0))
+                        encoding=name(str(entry->name,entry->end-entry->name));
+                }
+                lxb_html_encoding_destroy(&scan,false);
+            }
+            if(encoding&&(encoding->encoding==LXB_ENCODING_UTF_16LE||encoding->encoding==LXB_ENCODING_UTF_16BE))
+                encoding=nullptr;
+        }
+        if(!encoding)encoding=name("utf-8");
+        return 0;
+    }
+    void flush(){
+        std::wstring text;
+        for(size_t i=0;i<lxb_encoding_decode_buf_used(&decoder);i++){
+            auto c=buffer[i];
+            if(!c||c>0x10ffff||(c>=0xd800&&c<=0xdfff))c=0xfffd;
+            if(c<=0xffff)text+=wchar_t(c);
+            else {c-=0x10000;text+=wchar_t(0xd800+(c>>10));text+=wchar_t(0xdc00+(c&1023));}
+        }
+        lxb_encoding_decode_buf_used_set(&decoder,0);
+        if(!html)plain+=text;
+        else if(!text.empty()){
+            auto chunk=utf8(text);
+            if(lxb_html_document_parse_chunk(doc,bytes(chunk),chunk.size())!=LXB_STATUS_OK)
+                throw std::runtime_error("HTML parse failed");
+        }
+    }
+    bool feed(Name chunk,bool last){
+        if(!encoding){
+            preamble+=chunk;
+            if(!last&&preamble.size()<(html&&mime.find("charset=")==mime.npos?1024u:3u))return false;
+            auto skip=detect();
+            chunk=Name(preamble).substr(skip);
+            if(!encoding||lxb_encoding_decode_init(&decoder,encoding,buffer,std::size(buffer))||
+               lxb_encoding_decode_replace_set(&decoder,&replacement,1))throw std::runtime_error("Encoding setup failed");
+            if(html){
+                // Lexbor's document owns the node and string arenas for this navigation.
+                doc=lxb_html_document_create();
+                if(!doc||lxb_style_init(doc)||lxb_html_document_parse_chunk_begin(doc))
+                    throw std::runtime_error("DOM setup failed");
+                lxb_html_document_done_set(doc,nullptr);
+            }
+        }
+        auto p=bytes(chunk),end=p+chunk.size();
+        while(p<end){
+            auto before=p;
+            auto status=encoding->decode(&decoder,&p,end);
+            flush();
+            if(p==before||status==LXB_STATUS_ERROR)throw std::runtime_error("Invalid stream");
+        }
+        preamble.clear();
+        if(last){
+            lxb_encoding_decode_finish(&decoder);flush();
+            if(doc&&lxb_html_document_parse_chunk_end(doc))throw std::runtime_error("HTML completion failed");
+            if(doc){
+                discover();
+                if(links.empty())cascade({});
+            }else complete=true;
+        }
+        return last||(doc&&doc->body);
+    }
+};
+Parser::Parser(std::wstring_view url,std::wstring_view mime):state(std::make_unique<State>(url,mime)){}
+Parser::~Parser()=default;
+bool Parser::feed(std::string_view chunk,bool last){return state->feed(chunk,last);}
+void Parser::apply(const Sheets& sheets){if(!state->links.empty())state->cascade(sheets);}
+void Parser::snapshot(Packet& output){
+    output.meta={};
+    output.meta.html=state->html;
+    output.meta.complete=state->complete;
+    Writer writer{output};
+    output.meta.encoding=writer.put(wide(reinterpret_cast<const char*>(state->encoding->name)));
+    output.meta.pendingStyles=unsigned(state->links.size());
+    for(size_t i=0;i<state->links.size();++i)output.meta.sheets[i]=writer.putUrl(state->links[i].href);
+    if(state->html)display(output,state->doc,state->url);
+    else {
+        Item text;
+        text.text=writer.put(state->plain);
+        writer.emit(text);
+    }
+}
+}

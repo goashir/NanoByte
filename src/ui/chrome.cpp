@@ -93,6 +93,9 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 g.DrawEllipse(&track,x+12.f,16.f,14.f,14.f);
                 float angle=animations?load.fraction*720.f-90.f:-90.f;
                 g.DrawArc(&spin,x+12.f,16.f,14.f,14.f,angle,animations?110.f+100.f*load.fraction:180.f);
+            }else if(auto& p=tabs[i].response;p&&p->icon.size()==web::iconSide*web::iconSide){
+                Bitmap icon(web::iconSide,web::iconSide,web::iconSide*4,PixelFormat32bppPARGB,(BYTE*)p->icon.data());
+                g.DrawImage(&icon,x+11.f,15.f,16.f,16.f);
             }else if(int pageId=aboutIndex(tabs[i].location);pageId>=0){
                 auto& icon=fontFor(L"Segoe MDL2 Assets",15.f,FontStyleRegular,UnitPixel);
                 SolidBrush color(lavender);
@@ -113,6 +116,8 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
             auto& tab=tabs[i];
             bool detaching=drag::state.moving&&drag::state.outside&&drag::state.index==i;
             LPCWSTR label=detaching?(count()>1?L"New Window":L"Move Window"):liveTitles&&!tab.address.empty()?tab.address.c_str():tab.privateMode?L"Private":L"New Tab";
+            if(!detaching&&tab.response&&tab.response->document&&!tab.response->document->title.empty()&&
+               (!liveTitles||tab.address==tab.location))label=tab.response->document->title.c_str();
             std::wstring grouped;
             if(!tab.group.empty()){
                 grouped=tab.collapsed?L"\u25B8 "+tab.group+L" ("+std::to_wstring(std::count_if(tabs.begin(),tabs.end(),[&](auto& t){return t.sameGroup(tab); }))+L")":tab.group+L"  /  "+label;
@@ -415,7 +420,8 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
         return;
     }
     auto& response=tabs[active].response;
-    const bool preview=response&&response->done&&response->bytes.empty();
+    const bool html=response&&response->document&&response->document->meta.html;
+    const bool preview=html||(response&&response->done&&response->bytes.empty());
     if(!preview&&internal()<0){
         RECT widgets=overlay?notice:RECT{0,px(96),width,px(128)};
         if(!overlay&&(!header||!bookmarksBar)){
@@ -437,7 +443,13 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
     if(dest) SetViewportOrgEx(h,-dirty.left,-dirty.top,nullptr);
     FillRect(h,&dirty,bg);
     drawPage(w,h);
-    if(preview)drawPreview(w,h,*response);
+    if(html){
+        if(!paintDocument(w,h,dirty,*response->document)){
+            RECT area{px(20),px(132),width,px(190)};
+            SetTextColor(h,RGB(180,160,230));
+            DrawText(h,L"Document drawing unavailable",-1,&area,DT_SINGLELINE);
+        }
+    }else if(preview)drawPreview(w,h,*response);
     RestoreDC(h,state);
     if(dest&&W==width&&H>=px(170)&&!overlay&&internal()>=0){
         static Surface thumbnail;

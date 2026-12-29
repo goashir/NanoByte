@@ -6,6 +6,9 @@
 #include <memory>
 #include <stop_token>
 #include <string>
+#include <vector>
+#include <cstdint>
+namespace web {class Worker;struct Document;}
 namespace net {
 enum class Backend { Curl, WinHttp };
 Backend backend();
@@ -30,6 +33,7 @@ struct Session {
     virtual std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool)=0;
 };
 struct Response : Metadata {
+    bool noRedirect=false;
     std::shared_ptr<Session> session;
     std::unique_ptr<Stream> stream;
     std::wstring error;
@@ -46,9 +50,16 @@ struct Page {
     std::atomic<bool> done=false;
     std::stop_source cancel;
     std::atomic<unsigned> percent=0;
-    std::wstring title,body,url;
+    std::wstring title,body,url,mime;
     std::string bytes;
-    bool submitted=false,truncated=false;
+    bool truncated=false;
+    std::weak_ptr<web::Worker> worker;
+    // Only the UI thread reads or replaces display snapshots.
+    std::shared_ptr<web::Document> document;
+    std::vector<std::uint32_t> icon;
+    bool waitingIcon=false;
+    std::stop_source stylesCancel;
+    unsigned long long stylesDeadline=0,generation=0;
 };
 bool external(std::wstring url);
 struct CacheStats { size_t entries,bytes,hits,misses; };
@@ -63,5 +74,7 @@ std::wstring proxy();
 void configure(bool,const std::wstring&);
 void clear(bool priv);
 void shutdown();
-std::shared_ptr<Page> fetch(std::wstring,bool);
+std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={});
+bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
+void requestStyles(const std::shared_ptr<Page>&,bool);
 }

@@ -1,4 +1,5 @@
 #include "transport.h"
+#include "worker.h"
 #include "cachelog.h"
 #include "../storage/http_cache.h"
 #include <algorithm>
@@ -38,6 +39,8 @@ struct Work {
     std::wstring url;
     bool priv;
     unsigned long long generation;
+    bool icon=false;
+    std::vector<std::wstring> styles{};
 };
 struct Service {
     std::mutex guard;
@@ -209,7 +212,7 @@ bool Response::read(char* buffer,DWORD capacity,DWORD& bytes){
     return ok;
 }
 namespace {
-void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation){
+void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation,bool css=false){
     auto& s=service();
     auto& ctx=s.contexts[priv];
     page.url=url;
@@ -234,6 +237,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
                 ctx.record(url,CacheResult::Hit,disk);
                 page.title=(s.disconnected?L"Offline copy   /   ":L"Cache   /   ")+saved->title;
                 page.bytes=std::move(saved->bytes);
+                page.mime=saved->mime;
                 return;
             }
             old=std::move(*saved);
@@ -246,12 +250,14 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
             ctx.record(url,result,disk);
     };
     Response r(page.cancel.get_token());
+    r.noRedirect=css;
     page.percent=8;
     if(!r.open(url,priv,old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):L"If-None-Match: "+old.etag+L"\r\n",false,&generation)){
         record(CacheResult::Miss);page.title=r.error;return;
     }
     page.url=r.finalUrl;
     auto type=lower(r.header(Header::Type));
+    page.mime=type.substr(0,511);
     page.title=(r.http3?L"HTTP/3 ":r.http2?L"HTTP/2 ":L"HTTP ")+std::to_wstring(r.status)+L"   /   "+type;
     auto cc=lower(r.header(Header::CacheControl));
     bool strict=false;
@@ -277,7 +283,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
                    (old.etag.empty()||etag.empty()||etag==old.etag);
     record(validated?CacheResult::Revalidated:CacheResult::Miss);
     if(validated){
-        page.bytes=old.bytes;page.title=L"Revalidated   /   "+old.title;
+        page.bytes=old.bytes;page.mime=old.mime;page.title=L"Revalidated   /   "+old.title;
         // A Last-Modified validation may supply the first ETag. Keep the
         // existing expiry and strictness if Cache-Control wasn't replaced.
         if(until||cc.empty()){
@@ -298,26 +304,64 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
         ctx.cache.erase(url);
         if(r.status==304)return;
     }
+    if(css&&(r.status!=200||type.substr(0,type.find_first_of(L"; \t"))!=L"text/css"))return;
     if(!type.starts_with(L"text/")&&type.find(L"json")==type.npos&&type.find(L"xml")==type.npos){
         page.body=L"Binary response. Use Ctrl+J and Download URL to save this file.";return;
     }
     std::string body;
     char data[16384];DWORD n=0;
-    constexpr size_t limit=64*1024;
+    const auto media=type.substr(0,type.find_first_of(L"; \t"));
+    const bool html=media==L"text/html";
+    const size_t limit=html?web::htmlLimit:web::textLimit;
     for(;;){
         if(page.cancel.stop_requested())return;
         if(!r.read(data,sizeof(data),n)){page.title=r.error;return;}
         if(!n)break;
         body.append(data,n);
-        page.percent=std::min<unsigned>(95,15+body.size()/900);
+        page.percent=std::min<unsigned>(95,15+body.size()*80/limit);
         if(body.size()>limit)break;
+        if(html)if(auto worker=page.worker.lock())worker->submit(body,page.url,page.mime,false);
     }
     bool truncated=body.size()>limit;
     if(truncated)body.resize(limit);
     page.bytes=std::move(body);
     page.truncated=truncated;
     if(!truncated&&eligible&&until&&r.status==200)
-        store({page.title,etag,page.bytes,*until,modified,strict,vary.empty()?L"":encoding});
+        store({page.title,etag,page.bytes,*until,modified,strict,vary.empty()?L"":encoding,page.mime});
+}
+bool sameOrigin(const std::wstring& document,const std::wstring& url){
+    URL_COMPONENTS a{},b{};
+    return split(document,a)&&split(url,b)&&a.nScheme==b.nScheme&&a.nPort==b.nPort&&
+           a.dwHostNameLength==b.dwHostNameLength&&!_wcsnicmp(a.lpszHostName,b.lpszHostName,a.dwHostNameLength);
+}
+void receiveStyles(Page& page,const Work& work){
+    web::Sheets sheets;
+    std::stop_callback stop(page.cancel.get_token(),[&]{page.stylesCancel.request_stop();});
+    for(size_t i=0;i<work.styles.size()&&!page.stylesCancel.stop_requested();++i){
+        if(!sameOrigin(page.url,work.styles[i]))continue;
+        try{
+            Page resource;
+            resource.cancel=page.stylesCancel;
+            receive(resource,work.styles[i],work.priv,work.generation,true);
+            if(!resource.truncated&&resource.mime.substr(0,resource.mime.find_first_of(L"; \t"))==L"text/css")
+                sheets[i]=std::move(resource.bytes);
+        }catch(...){ /* A missing stylesheet must not discard the HTML. */ }
+    }
+    if(auto worker=page.worker.lock())worker->submitStyles(sheets);
+}
+void receiveIcon(Page& page,const Work& work){
+    Response r(page.cancel.get_token());
+    r.noRedirect=true;
+    std::string data;
+    if(r.open(work.url,work.priv,L"",false,&work.generation)&&r.status==200){
+        char buffer[8192];DWORD n=0;
+        for(;;){
+            if(!r.read(buffer,sizeof(buffer),n)||data.size()+n>web::htmlLimit){data.clear();break;}
+            if(!n)break;
+            data.append(buffer,n);
+        }
+    }
+    if(auto worker=page.worker.lock())worker->submitIcon(data);
 }
 void run(std::stop_token stop){
     auto& s=service();
@@ -327,7 +371,21 @@ void run(std::stop_token stop){
         auto work=std::move(s.queue.front());s.queue.pop_front();
         lock.unlock();
         if(auto page=work.page.lock();page&&!page->cancel.stop_requested()){
-            try{receive(*page,work.url,work.priv,work.generation);}catch(...){page->title=L"Network request failed";}
+            if(!work.styles.empty()){
+                receiveStyles(*page,work);
+                continue;
+            }
+            if(work.icon){
+                try{receiveIcon(*page,work);}catch(...){if(auto worker=page->worker.lock())worker->submitIcon({});}
+                continue;
+            }
+            try{
+                receive(*page,work.url,work.priv,work.generation);
+                if(auto worker=page->worker.lock();worker&&!page->bytes.empty()&&
+                   !worker->submit(page->bytes,page->url,page->mime,true)){
+                    page->title=L"Unable to deliver document";page->bytes.clear();
+                }
+            }catch(...){page->title=L"Network request failed";page->bytes.clear();}
             page->done=true;
         }
     }
@@ -347,7 +405,7 @@ bool external(std::wstring url){
 #endif
     return true;
 }
-std::shared_ptr<Page> fetch(std::wstring url,bool priv){
+std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker> worker){
     if(!external(url))return {};
     if(url.find(L"://")==url.npos)url=L"https://"+url;
     if(auto pos=url.find(L'#');pos!=url.npos)url.resize(pos);
@@ -357,14 +415,37 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv){
     else if(url[path]==L'?')url.insert(path,1,L'/');
     auto& s=service();
     auto page=std::make_shared<Page>();
+    page->worker=std::move(worker);
     std::lock_guard lock(s.guard);
     try{
         if(s.threads.empty())for(int i=0;i<3;i++)s.threads.emplace_back(run);
     }catch(...){page->title=L"Network service unavailable";page->done=true;return page;}
     std::erase_if(s.queue,[](auto& w){return w.page.expired();});
-    s.queue.push_back({page,std::move(url),priv,s.contexts[priv].generation});
+    page->generation=s.contexts[priv].generation;
+    s.queue.push_back({page,std::move(url),priv,page->generation});
     s.signal.notify_one();
     return page;
+}
+void requestStyles(const std::shared_ptr<Page>& page,bool priv){
+    Work work{page,{},priv,page->generation};
+    auto& doc=*page->document;
+    for(unsigned i=0;i<std::min(doc.meta.pendingStyles,web::sheetLimit);++i){
+        auto url=doc.read(doc.meta.sheets[i]);
+        work.styles.emplace_back(url.size()<=4096?url:std::wstring_view{});
+    }
+    auto& s=service();
+    std::lock_guard lock(s.guard);
+    s.queue.push_back(std::move(work));
+    s.signal.notify_one();
+}
+bool requestIcon(const std::shared_ptr<Page>& page,std::wstring url,bool priv){
+    if(!sameOrigin(page->url,url))return false;
+    auto& s=service();
+    std::lock_guard lock(s.guard);
+    if(s.disconnected)return false;
+    s.queue.push_back({page,std::move(url),priv,page->generation,true});
+    s.signal.notify_one();
+    return true;
 }
 void shutdown(){
     configure(true,L"");

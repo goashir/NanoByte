@@ -248,7 +248,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         break;
     case WM_MOUSEWHEEL:
-        if(GetKeyState(VK_CONTROL)&0x8000){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
+        if(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
         if(!dropdown&&(internal()>=0||tabs[active].response)&&tabs[active].viewport.limit>0){
             auto& view=tabs[active].viewport;
             // Precision wheels and touchpads send fractions of a detent.
@@ -318,6 +318,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(row!=chosen){ chosen=row; invalidateResults(w); }
             if(row>=0) return 0;
         }
+        if(!documentLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)).empty())SetCursor(LoadCursor(nullptr,IDC_HAND));
         if(full&&!dropdown&&!permissions::visible()&&pressed<0){
             int y=GET_Y_LPARAM(lp);
             RECT area=noticeBounds();
@@ -395,7 +396,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(library::visible()) library::hide();
         int row=rowAt(w,x,y);
         if(row>=0){ chosen=row; accept(w); return 0; }
+        auto url=documentLink(x,y);
         dismiss(w);
+        if(!url.empty()){
+            if(msg==WM_MBUTTONDOWN)newTab(w,false,tabs[active].privateMode);
+            navigate(w,std::move(url));
+            return 0;
+        }
         if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
             for(auto& a:links) if(PtInRect(&a.r,{x,y})){
                 if(internal()==10&&a.id>=100&&a.id<108){

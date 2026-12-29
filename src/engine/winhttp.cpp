@@ -19,9 +19,18 @@ std::wstring reason(DWORD code){
 struct WinStream final : Stream {
     Handle connection,request;
     DWORD chunk=4096;
+    bool incremental=false;
     bool read(Response& r,char* buffer,DWORD capacity,DWORD& bytes) override {
-        // Direct reads avoid an extra query per chunk. Ramp up on fast links
-        // and keep progress updates frequent when a server trickles data.
+        // A synchronous read may wait for a full buffer. Publish HTML as
+        // soon as bytes are available, keeping direct reads for downloads.
+        if(incremental){
+            DWORD available=0;
+            if(!WinHttpQueryDataAvailable(request.h,&available)){
+                r.error=reason(GetLastError());return false;
+            }
+            if(!available){bytes=0;return true;}
+            capacity=std::min(capacity,available);
+        }
         auto start=GetTickCount64();
         if(!WinHttpReadData(request.h,buffer,std::min(chunk,capacity),&bytes)){
             r.error=reason(GetLastError());return false;
@@ -89,7 +98,7 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
         u.nScheme==INTERNET_SCHEME_HTTPS?WINHTTP_FLAG_SECURE:0);
     if(!request.h)return fail();
     DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,redirects=8;
-    DWORD disabled=WINHTTP_DISABLE_AUTHENTICATION;
+    DWORD disabled=WINHTTP_DISABLE_AUTHENTICATION|(r.noRedirect?WINHTTP_DISABLE_REDIRECTS:0);
     if(!WinHttpSetOption(request.h,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy))||
        !WinHttpSetOption(request.h,WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,&redirects,sizeof(redirects))||
        !WinHttpSetOption(request.h,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)))return fail();
@@ -116,6 +125,7 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
         WINHTTP_QUERY_CONTENT_ENCODING,WINHTTP_QUERY_CONTENT_RANGE,WINHTTP_QUERY_LOCATION,WINHTTP_QUERY_LAST_MODIFIED,WINHTTP_QUERY_EXPIRES,WINHTTP_QUERY_DATE};
     static_assert(std::size(codes)==size_t(Header::Count));
     for(size_t i=0;i<std::size(codes);++i)r.fields[i]=stream->query(codes[i]);
+    stream->incremental=!download&&!_wcsnicmp(r.header(Header::Type).c_str(),L"text/html",9);
     return stream;
 }
 }

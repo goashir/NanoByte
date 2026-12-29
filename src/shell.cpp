@@ -103,6 +103,7 @@ void changeZoom(HWND w,int delta){
     if(zoomExpanded) SetTimer(w,zoomTimer,350,nullptr);
     reveal(w,true);
     refresh(w);
+    if(tabs[active].response)InvalidateRect(w,nullptr,FALSE);
 }
 std::wstring inputText(){
     std::wstring s;

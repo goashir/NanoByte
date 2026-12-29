@@ -1,0 +1,285 @@
+#include "markup.h"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <tuple>
+
+namespace web::markup {
+namespace {
+Name trim(Name s){
+    auto first=s.find_first_not_of(" \t\r\n\f");
+    if(first==s.npos)return {};
+    return s.substr(first,s.find_last_not_of(" \t\r\n\f")-first+1);
+}
+int length(Name raw,int em,int fallback=0){
+    std::string s(trim(raw));
+    char* end=nullptr;
+    auto n=std::strtod(s.c_str(),&end);
+    if(end==s.c_str()||!std::isfinite(n))return fallback;
+    Name unit=trim(end);
+    if(unit=="em")n*=em;
+    else if(unit=="rem")n*=16;
+    else if(unit=="pt")n*=4./3;
+    else if(unit=="%")n*=em/100.;
+    else if(unit!="px"&&!unit.empty())return fallback;
+    return int(std::round(std::clamp(n,0.,8192.)));
+}
+unsigned color(Name raw,unsigned fallback){
+    auto s=trim(raw);
+    if(s.starts_with('#')){
+        s.remove_prefix(1);
+        unsigned value=0;
+        auto [end,error]=std::from_chars(s.data(),s.data()+s.size(),value,16);
+        if(error!=std::errc{}||end!=s.data()+s.size())return fallback;
+        if(s.size()==3||s.size()==4){
+            unsigned expand=0;
+            for(size_t i=0;i<s.size();i++)expand=expand*256+17*((value>>((s.size()-1-i)*4))&15);
+            value=expand;
+        }
+        if(s.size()==3||s.size()==6)return 0xff000000|value;
+        if(s.size()==4||s.size()==8)return (value>>8)|(value<<24);
+    }
+    if(s.starts_with("rgb(")||s.starts_with("rgba(")){
+        std::string input(s.substr(s.find('(')+1));
+        char* p=input.data();
+        unsigned result=0;
+        for(int i=0;i<4;i++){
+            p+=std::strspn(p," ,\t/");
+            if(i==3&&*p==')')return 0xff000000|result;
+            char* next=nullptr;
+            double n=std::strtod(p,&next);
+            if(p==next||!std::isfinite(n))return fallback;
+            p=next;
+            if(*p=='%'){++p;n=n/100*255;}
+            else if(i==3)n*=255;
+            auto component=unsigned(std::round(std::clamp(n,0.,255.)));
+            if(i==3)return result|(component<<24);
+            result=(result<<8)|component;
+        }
+    }
+    static constexpr std::pair<Name,unsigned> named[]={
+        {"black",0},{"white",0xffffff},{"gray",0x808080},{"grey",0x808080},{"silver",0xc0c0c0},
+        {"blue",255},{"red",0xff0000},{"green",0x008000},{"lime",0x00ff00},{"yellow",0xffff00},
+        {"navy",0x000080},{"orange",0xffa500},{"purple",0x800080},{"teal",0x008080},
+        {"maroon",0x800000},{"pink",0xffc0cb},{"rebeccapurple",0x663399},{"cyan",65535}
+    };
+    for(auto [name,value]:named)if(s==name)return 0xff000000|value;
+    return s=="transparent"?0:fallback;
+}
+struct Rule {
+    std::string name,value;
+    lxb_css_selector_specificity_t priority;
+    const lxb_css_rule_t* group;
+    size_t position;
+    size_t order=0;
+};
+lxb_status_t append(const lxb_char_t* data,size_t n,void* context){
+    auto& result=*static_cast<std::string*>(context);
+    if(result.size()+n>1024)return LXB_STATUS_ERROR;
+    result+=str(data,n);
+    return LXB_STATUS_OK;
+}
+lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void* context,
+                     lxb_css_selector_specificity_t specificity,bool weak){
+    // Unparsed var() values share a single UNDEF slot across properties.
+    // Only that slot needs the shadowed declarations for our cascade.
+    if(weak&&declaration->type!=LXB_CSS_PROPERTY__UNDEF)return LXB_STATUS_OK;
+    auto& rules=*static_cast<std::vector<Rule>*>(context);
+    if(rules.size()>=96)return LXB_STATUS_OK;
+    Rule rule{{},{},specificity,declaration->rule.parent,declaration->offset.name_begin};
+    if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&rule.name)||
+       lxb_css_property_serialize(declaration->u.user,declaration->type,append,&rule.value))return LXB_STATUS_OK;
+    if(rule.name.starts_with("--"))return LXB_STATUS_OK;
+    if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&!trim(rule.value).starts_with("var("))return LXB_STATUS_OK;
+    rules.push_back(std::move(rule));
+    return LXB_STATUS_OK;
+}
+// Whole-value var() references, including inherited custom properties and
+// fallbacks. A short chain limit prevents cycles from expanding indefinitely.
+std::string variable(Element* element,Name expr,unsigned depth=0){
+    expr=trim(expr);
+    if(!expr.starts_with("var("))return std::string(expr);
+    if(depth>=8||!expr.ends_with(')'))return {};
+    expr=expr.substr(4,expr.size()-5);
+    auto comma=expr.find(',');
+    auto key=trim(expr.substr(0,comma));
+    if(!key.starts_with("--")||key.size()>128)return {};
+    for(auto node=lxb_dom_interface_node(element);node;node=node->parent){
+        if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
+        auto e=lxb_dom_interface_element(node);
+        auto decl=lxb_dom_element_style_by_name(e,bytes(key),key.size());
+        if(!decl||decl->type!=LXB_CSS_PROPERTY__CUSTOM)continue;
+        auto& value=decl->u.custom->value;
+        if(value.length>1024)return {};
+        auto resolved=variable(e,str(value.data,value.length),depth+1);
+        if(!resolved.empty())return resolved;
+        break;
+    }
+    return comma==expr.npos?std::string{}:variable(element,expr.substr(comma+1),depth+1);
+}
+void expandFont(const Rule& rule,std::vector<Rule>& out){
+    Name rest=trim(rule.value),weight="normal",style="normal";
+    auto word=[&]{
+        auto end=rest.find_first_of(" \t\r\n/");
+        auto part=rest.substr(0,end);
+        rest=end==rest.npos?Name{}:trim(rest.substr(end));
+        return part;
+    };
+    while(!rest.empty()){
+        auto token=word();
+        if(token=="normal")continue;
+        if(token=="italic"||token=="oblique"){style=token;continue;}
+        if(token=="bold"||token=="bolder"||(token.size()==3&&token.ends_with("00"))){weight=token;continue;}
+        if(!token.ends_with("px")&&!token.ends_with("em")&&!token.ends_with("pt")&&!token.ends_with('%'))return;
+        if(rest.starts_with('/')){rest=trim(rest.substr(1));word();}
+        if(rest.empty())return;
+        auto add=[&](const char* key,Name value){
+            out.push_back({key,std::string(value),rule.priority,rule.group,rule.position});
+        };
+        add("font-weight",weight);add("font-style",style);add("font-size",token);add("font-family",rest);
+        return;
+    }
+}
+void flag(Item& item,unsigned bit,bool active){
+    if(active)item.flags|=bit;else item.flags&=~bit;
+}
+void sides(Item& item,Name property,Name value,bool margin){
+    int* result=margin?item.margin:item.padding;
+    auto put=[&](int side,Name part){
+        result[side]=length(part,item.size);
+        if(margin&&(side==1||side==3))flag(item,side==1?AutoRight:AutoLeft,part=="auto");
+    };
+    if(auto p=property.find('-');p!=property.npos){
+        Name names[]={"top","right","bottom","left"};
+        for(int i=0;i<4;i++)if(property.substr(p+1)==names[i])put(i,value);
+        return;
+    }
+    Name values[4]{};
+    int n=0;
+    while(!value.empty()&&n<4){
+        auto space=value.find_first_of(" \t");
+        values[n++]=value.substr(0,space);
+        if(space==value.npos)break;
+        value=trim(value.substr(space));
+    }
+    if(!n)return;
+    put(0,values[0]);put(1,values[n>1?1:0]);
+    put(2,values[n>2?2:0]);put(3,values[n>3?3:n>1?1:0]);
+}
+}
+void Writer::indexSheets(lxb_html_document_t* doc){
+    auto sheets=doc->dom_document.css->stylesheets;
+    size_t next=0;
+    for(size_t i=0;i<lexbor_array_length(sheets);++i){
+        auto sheet=static_cast<lxb_css_stylesheet_t*>(lexbor_array_get(sheets,i));
+        if(!sheet||!sheet->root||sheet->root->type!=LXB_CSS_RULE_LIST)continue;
+        for(auto rule=lxb_css_rule_list(sheet->root)->first;rule;rule=rule->next){
+            if(rule->type!=LXB_CSS_RULE_STYLE)continue;
+            auto declarations=lxb_css_rule_style(rule)->declarations;
+            if(declarations)order.emplace(&declarations->rule,++next);
+        }
+    }
+}
+Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
+    Style result;
+    auto& item=result.item;
+    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection);
+    item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;
+    auto dir=lower(attr(e,"dir"));
+    if(dir=="rtl"||dir=="ltr"){
+        item.flags&=~AutoDirection;
+        flag(item,Rtl,dir=="rtl");
+    }else if(dir=="auto")item.flags|=AutoDirection;
+    if(lxb_dom_element_has_attribute(e,bytes("hidden"),6))result.hidden=true;
+    static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
+        "div","p","pre","ul","ol","li","blockquote","form","hr","table","tr","figure","figcaption","details","summary","address"};
+    result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
+    if(tag=="body")std::fill_n(item.margin,4,8);
+    if(tag=="p"||tag=="pre"||tag=="blockquote")item.margin[0]=item.margin[2]=8;
+    if(tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6'){
+        constexpr int sizes[]={32,24,20,16,14,12};
+        result.block=true;item.size=sizes[tag[1]-'1'];item.flags|=Bold;
+        item.margin[0]=14;item.margin[2]=8;
+    }
+    if(tag=="strong"||tag=="b")item.flags|=Bold;
+    if(tag=="em"||tag=="i")item.flags|=Italic;
+    if(tag=="pre")item.flags|=Pre;
+    if(tag=="code"||tag=="pre")item.font=writer.put(L"Consolas");
+    if(tag=="u")item.flags|=Underline;
+    if(tag=="a"&&!attr(e,"href").empty()){item.color=0xff255ec4;item.flags|=Underline;}
+    if(tag=="hr"){item.border=1;item.borderColor=0xffbbbbbb;}
+    // Lexbor matches selectors and resolves competing declarations including
+    // inline rules and !important. Resolve inherited and relative values here.
+    std::vector<Rule> found,rules;
+    lxb_dom_element_style_walk(e,matched,&found,true);
+    for(auto& rule:found){
+        if(trim(rule.value).starts_with("var("))rule.value=variable(e,rule.value);
+        if(rule.value.empty())continue;
+        if(rule.name=="font")expandFont(rule,rules);
+        else rules.push_back(std::move(rule));
+    }
+    // Shorthands and deferred var() values can have a different property ID
+    // from a competing longhand. Break ties in document and declaration order.
+    for(auto& rule:rules)
+        if(auto it=writer.order.find(rule.group);it!=writer.order.end())rule.order=it->second;
+    std::stable_sort(rules.begin(),rules.end(),[](auto& a,auto& b){
+        return std::tie(a.priority,a.order,a.position)<std::tie(b.priority,b.order,b.position);
+    });
+    for(auto& rule:rules)if(rule.name=="font-size")
+        item.size=std::clamp(length(lower(rule.value),parent.size,item.size),6,128);
+    for(auto& rule:rules){
+        Name key=rule.name;
+        auto normalized=lower(trim(rule.value));
+        Name value=normalized;
+        if(key=="display"){
+            if(value=="none")result.hidden=true;
+            else if(value=="inline"||value=="inline-block")result.block=false;
+            else if(value!="contents")result.block=true;
+        }else if(key=="color")item.color=color(value,parent.color);
+        else if(key=="background-color"||key=="background")item.background=color(value,item.background);
+        else if(key=="font-weight")flag(item,Bold,value=="bold"||value=="bolder"||length(value,16)>=600);
+        else if(key=="font-style")flag(item,Italic,value=="italic"||value=="oblique");
+        else if(key=="font-family"){
+            auto name=trim(Name(rule.value).substr(0,rule.value.find(',')));
+            if(name.size()>=2&&(name.front()=='"'||name.front()=='\'')){name.remove_prefix(1);name.remove_suffix(1);}
+            if(name=="sans-serif")name="Segoe UI";
+            if(name=="serif")name="Times New Roman";
+            if(name=="monospace")name="Consolas";
+            item.font=writer.put(wide(name.substr(0,80)));
+        }else if(key=="text-decoration"||key=="text-decoration-line")flag(item,Underline,value.find("underline")!=value.npos);
+        else if(key=="direction"&&(value=="rtl"||value=="ltr")){
+            item.flags&=~AutoDirection;
+            flag(item,Rtl,value=="rtl");
+        }
+        else if(key=="text-align"){
+            item.flags&=~(Left|Right|Center);
+            if(value=="right")item.flags|=Right;
+            if(value=="left")item.flags|=Left;
+            if(value=="center")item.flags|=Center;
+        }else if(key=="white-space")flag(item,Pre,value.starts_with("pre"));
+        else if(key=="box-sizing")flag(item,BorderBox,value=="border-box");
+        else if(key=="width"){
+            flag(item,Percent,value.ends_with('%'));
+            item.width=length(value,item.flags&Percent?100:item.size);
+        }else if(key=="height")item.height=length(value,item.size);
+        else if(key=="margin"||key.starts_with("margin-"))sides(item,key,value,true);
+        else if(key=="padding"||key.starts_with("padding-"))sides(item,key,value,false);
+        else if(key=="border-color")item.borderColor=color(value,item.color);
+        else if(key=="border-width")item.border=length(value,item.size);
+        else if(key=="border"){
+            if(value=="none")item.border=0;
+            else while(!value.empty()){
+                auto pos=value.find(' ');
+                auto part=value.substr(0,pos);
+                item.border=length(part,item.size,item.border);
+                item.borderColor=color(part,item.borderColor);
+                if(pos==value.npos)break;
+                value=trim(value.substr(pos));
+            }
+        }
+    }
+    return result;
+}
+}

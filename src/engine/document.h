@@ -1,0 +1,61 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace web {
+constexpr unsigned htmlLimit=256*1024, textLimit=64*1024;
+constexpr unsigned sheetLimit=4;
+using Sheets=std::array<std::string,sheetLimit>;
+constexpr unsigned itemLimit=4096, charLimit=192*1024, iconSide=32;
+struct Span { unsigned start=0,length=0; };
+enum class Kind : unsigned { Open,Close,Text,Break };
+enum Flags : unsigned {
+    Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
+    AutoLeft=512,AutoRight=1024,Percent=2048,AutoDirection=4096
+};
+// No pointers, handles, native font objects or process-local IDs cross IPC.
+struct Item {
+    Kind kind=Kind::Text;
+    unsigned flags=0,color=0xff202124,background=0,borderColor=0xff202124;
+    int size=16,width=0,height=0,border=0;
+    int margin[4]{},padding[4]{};
+    Span font{},link{},text{};
+};
+struct Meta {
+    unsigned html=0,complete=0,limited=0,count=0,used=0;
+    Span title{},icon{},encoding{};
+    unsigned pendingStyles=0;
+    Span sheets[sheetLimit]{};
+};
+struct Packet {
+    Meta meta;
+    Item items[itemLimit];
+    wchar_t text[charLimit];
+};
+struct Layout;
+struct Document {
+    Meta meta;
+    std::wstring text,title,icon;
+    std::vector<Item> items;
+    std::shared_ptr<Layout> layout;
+    std::wstring_view read(Span span) const {
+        if(span.start>text.size()||span.length>text.size()-span.start)return {};
+        return std::wstring_view(text).substr(span.start,span.length);
+    }
+};
+class Parser {
+    struct State;
+    std::unique_ptr<State> state;
+public:
+    Parser(std::wstring_view url,std::wstring_view mime);
+    ~Parser();
+    bool feed(std::string_view chunk,bool last);
+    void apply(const Sheets&);
+    void snapshot(Packet& output);
+};
+bool decodeIcon(const char*,unsigned,std::uint32_t*);
+}

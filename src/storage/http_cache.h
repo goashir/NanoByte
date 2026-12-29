@@ -13,8 +13,8 @@ struct Cached {
     long long until=0;
     std::wstring modified;
     bool revalidate=false;
-    std::wstring acceptEncoding;
-    size_t cost() const {return bytes.size()+(title.size()+etag.size()+modified.size()+acceptEncoding.size())*sizeof(wchar_t);}
+    std::wstring acceptEncoding,mime;
+    size_t cost() const {return bytes.size()+(title.size()+etag.size()+modified.size()+acceptEncoding.size()+mime.size())*sizeof(wchar_t);}
 };
 class DiskCache {
     sqlite3* db=nullptr;
@@ -39,11 +39,13 @@ public:
         exec("PRAGMA page_size=4096;PRAGMA max_page_count=262144;PRAGMA busy_timeout=100;"
              "PRAGMA cache_size=-3072;PRAGMA secure_delete=ON;"
              "CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY,title TEXT,etag TEXT,body BLOB,"
-             "expires INTEGER,modified TEXT,strict INTEGER,touched INTEGER,encoding TEXT);"
+             "expires INTEGER,modified TEXT,strict INTEGER,touched INTEGER,encoding TEXT,mime TEXT);"
              "CREATE INDEX IF NOT EXISTS recency ON pages(touched)");
         // Earlier versions stored only responses with no Vary field.
         if(sqlite3_exec(db,"SELECT encoding FROM pages LIMIT 0",nullptr,nullptr,nullptr)==1)
             exec("ALTER TABLE pages ADD COLUMN encoding TEXT");
+        if(sqlite3_exec(db,"SELECT mime FROM pages LIMIT 0",nullptr,nullptr,nullptr)==1)
+            exec("ALTER TABLE pages ADD COLUMN mime TEXT");
     }
     void clear(){std::lock_guard lock(guard);if(db)exec("DELETE FROM pages");}
     std::optional<Cached> get(const std::wstring& key,const std::wstring& encoding){
@@ -51,15 +53,16 @@ public:
         if(!db)return {};
         Cached v;
         {
-            Query s(db,"SELECT title,etag,body,expires,modified,strict,encoding FROM pages WHERE url=?",key);
+            // Legacy rows lack the media type needed to select the parser.
+            Query s(db,"SELECT title,etag,body,expires,modified,strict,encoding,mime FROM pages WHERE url=? AND mime IS NOT NULL",key);
             if(!s.q||sqlite3_step(s.q)!=100)return {};
-            v.acceptEncoding=s.text(6);
+            v.acceptEncoding=s.text(6);v.mime=s.text(7);
             if(!v.acceptEncoding.empty()&&v.acceptEncoding!=encoding)return {};
             v.title=s.text(0);v.etag=s.text(1);v.modified=s.text(4);
             if(v.etag.size()>1024||v.modified.size()>128||v.etag.find_first_of(L"\r\n")!=v.etag.npos||
                v.modified.find_first_of(L"\r\n")!=v.modified.npos)return {};
             auto n=sqlite3_column_bytes(s.q,2);
-            if(n>65536)return {};
+            if(n>256*1024||v.mime.size()>511)return {};
             if(n)v.bytes.assign(static_cast<const char*>(sqlite3_column_blob(s.q,2)),n);
             v.until=sqlite3_column_int64(s.q,3);v.revalidate=sqlite3_column_int64(s.q,5)!=0;
         }
@@ -77,8 +80,8 @@ public:
             return;
         }
         for(int attempt=0;attempt<2;++attempt){
-            Query s(db,"INSERT OR REPLACE INTO pages(url,title,etag,body,expires,modified,strict,touched,encoding) "
-                       "VALUES(?,?,?,?,?,?,?,strftime('%s','now'),?)",key);
+            Query s(db,"INSERT OR REPLACE INTO pages(url,title,etag,body,expires,modified,strict,touched,encoding,mime) "
+                       "VALUES(?,?,?,?,?,?,?,strftime('%s','now'),?,?)",key);
             if(!s.q)return;
             sqlite3_bind_text16(s.q,2,v->title.c_str(),-1,nullptr);
             sqlite3_bind_text16(s.q,3,v->etag.c_str(),-1,nullptr);
@@ -87,6 +90,7 @@ public:
             sqlite3_bind_text16(s.q,6,v->modified.c_str(),-1,nullptr);
             sqlite3_bind_int64(s.q,7,v->revalidate);
             sqlite3_bind_text16(s.q,8,v->acceptEncoding.c_str(),-1,nullptr);
+            sqlite3_bind_text16(s.q,9,v->mime.c_str(),-1,nullptr);
             if(sqlite3_step(s.q)!=13)return; // SQLITE_FULL
             exec("DELETE FROM pages WHERE rowid IN (SELECT rowid FROM pages ORDER BY touched LIMIT 256)");
         }

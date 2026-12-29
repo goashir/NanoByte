@@ -4,6 +4,7 @@
 #include <psapi.h>
 #include <userenv.h>
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -19,9 +20,13 @@ struct Channel {
     LONG progress;
     bool network;
     // The renderer receives bytes, never a network or storage handle.
-    LONG inputSize,outputSize;
-    char input[65536];
-    wchar_t output[65536];
+    wchar_t mime[512];
+    LONG inputSize,ready,iconSize,iconReady;
+    LONG stylesReady;
+    unsigned sheetSizes[sheetLimit];
+    char input[htmlLimit];
+    Packet output;
+    std::uint32_t pixels[iconSide*iconSide];
     alignas(8) LONG64 requests,allowed,denied,granted;
 };
 // An ephemeral profile unique to this renderer. No network or device capabilities.
@@ -88,18 +93,71 @@ struct Process final : Worker {
            !(rate.ControlFlags&JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP))return 0;
         return rate.CpuRate<10000?rate.CpuRate/100:0;
     }
-    bool submit(std::string_view bytes) override {
-        if(bytes.empty()||bytes.size()>sizeof(data->input))return false;
-        memcpy(data->input,bytes.data(),bytes.size());
-        InterlockedExchange(&data->inputSize,LONG(bytes.size()));
+    size_t sent=0;
+    bool submit(std::string_view bytes,std::wstring_view url,std::wstring_view mime,bool final) override {
+        if(bytes.size()<sent||bytes.size()>sizeof(data->input)||url.size()>=std::size(data->url))return false;
+        if(!sent){
+            std::copy(url.begin(),url.end(),data->url);
+            std::copy_n(mime.data(),std::min(mime.size(),std::size(data->mime)-1),data->mime);
+        }
+        if(bytes.size()>sent)memcpy(data->input+sent,bytes.data()+sent,bytes.size()-sent);
+        sent=bytes.size();
+        InterlockedExchange(&data->inputSize,final?-LONG(sent+1):LONG(sent));
         return SetEvent(changed);
     }
-    bool collect(std::wstring& text) override {
-        // Use one bounded snapshot. Never trust a length reread from the child.
-        auto count=InterlockedCompareExchange(&data->outputSize,0,0);
-        if(count==0)return false;
-        if(count<0||size_t(count)>std::size(data->output))text=L"Invalid response from tab";
-        else text.assign(data->output,size_t(count));
+    bool collect(Document& doc) override {
+        if(!InterlockedCompareExchange(&data->ready,0,0))return false;
+        auto& packet=data->output;
+        Meta meta=packet.meta;
+        if(meta.count>itemLimit||meta.used>charLimit||meta.pendingStyles>sheetLimit){
+            TerminateProcess(process,6);
+            return false;
+        }
+        doc.meta=meta;
+        doc.text.assign(packet.text,meta.used);
+        doc.items.assign(packet.items,packet.items+meta.count);
+        InterlockedExchange(&data->ready,0);
+        SetEvent(changed);
+        doc.title=doc.read(meta.title).substr(0,512);
+        if(meta.icon.length<=4096)doc.icon=doc.read(meta.icon);
+        for(auto& c:doc.title)if(c<32||(c>=0x202a&&c<=0x202e))c=L' ';
+        for(auto& item:doc.items){
+            item.size=std::clamp(item.size,6,128);
+            item.width=std::clamp(item.width,0,8192);
+            item.height=std::clamp(item.height,0,8192);
+            item.border=std::clamp(item.border,0,64);
+            for(auto& n:item.margin)n=std::clamp(n,0,512);
+            for(auto& n:item.padding)n=std::clamp(n,0,512);
+        }
+        return true;
+    }
+    // Reuse the input buffer after EOF. The stylesheet deadline and the
+    // network producer can race, but only one may publish.
+    std::atomic<bool> stylesSent=false;
+    void submitStyles(const Sheets& sheets) override {
+        static_assert(sheetLimit*textLimit<=htmlLimit);
+        if(stylesSent.exchange(true))return;
+        for(unsigned i=0;i<sheetLimit;++i){
+            auto size=sheets[i].size()<=textLimit?unsigned(sheets[i].size()):0;
+            data->sheetSizes[i]=size;
+            if(size)memcpy(data->input+i*textLimit,sheets[i].data(),size);
+        }
+        InterlockedExchange(&data->stylesReady,1);
+        SetEvent(changed);
+    }
+    bool submitIcon(std::string_view bytes) override {
+        if(bytes.empty()||bytes.size()>sizeof(data->input)){
+            InterlockedExchange(&data->iconReady,-1);
+            return false;
+        }
+        memcpy(data->input,bytes.data(),bytes.size());
+        InterlockedExchange(&data->iconSize,LONG(bytes.size()));
+        return SetEvent(changed);
+    }
+    bool collectIcon(std::vector<std::uint32_t>& pixels) override {
+        auto status=InterlockedCompareExchange(&data->iconReady,0,0);
+        if(!status)return false;
+        if(status>0)pixels.assign(std::begin(data->pixels),std::end(data->pixels));
         return true;
     }
     bool alive() const override {
@@ -131,6 +189,12 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_PROCESS_MEMORY|JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit=1;
+    if(network){
+        // One job per navigation. Bound CPU spent parsing, including malformed
+        // markup that does a lot of work before it can return a DOM snapshot.
+        limits.BasicLimitInformation.LimitFlags|=JOB_OBJECT_LIMIT_PROCESS_TIME;
+        limits.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart=5LL*10000000;
+    }
     limits.ProcessMemoryLimit=64ull<<20;
     if(!p->job||!SetInformationJobObject(p->job,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) return {};
     SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
@@ -142,7 +206,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=2;
+    p->data->version=3;
     p->data->network=network;
     p->data->tab=tab;
     if(!network)std::copy(url.begin(),url.end(),p->data->url);
@@ -191,18 +255,50 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=2||!c->tab||c->url[32767]) return 3;
-    if(c->network){
+    if(c->version!=3||!c->tab||c->url[32767]) return 3;
+    if(c->network)try{
+        std::unique_ptr<Parser> parser;
+        size_t consumed=0;
+        bool complete=false,pending=false;
+        ULONGLONG published=0;
         for(;;){
-            if(WaitForSingleObject(c->changed,INFINITE)!=WAIT_OBJECT_0)return 5;
-            auto size=InterlockedExchange(&c->inputSize,0);
-            if(!size)continue;
-            if(size<0||size_t(size)>sizeof(c->input))return 6;
-            int n=MultiByteToWideChar(CP_UTF8,0,c->input,size,c->output,int(std::size(c->output)));
-            for(int i=0;i<n;++i)if(!c->output[i])c->output[i]=0xfffd;
-            InterlockedExchange(&c->outputSize,n?n:-1);
+            bool deferred=pending&&!InterlockedCompareExchange(&c->ready,0,0);
+            auto wait=WaitForSingleObject(c->changed,deferred?100:INFINITE);
+            if(wait!=WAIT_OBJECT_0&&wait!=WAIT_TIMEOUT)return 5;
+            auto size=InterlockedCompareExchange(&c->inputSize,0,0);
+            if(size&&!complete){
+                bool final=size<0;
+                auto length=final?size_t(-1LL-size):size_t(size);
+                if(length>sizeof(c->input)||length<consumed)return 6;
+                if(!parser)parser=std::make_unique<Parser>(c->url,c->mime);
+                if(final||length>consumed){
+                    pending=parser->feed({c->input+consumed,length-consumed},final);
+                    complete=final;
+                    consumed=length;
+                }
+            }
+            if(complete&&InterlockedExchange(&c->stylesReady,0)){
+                Sheets sheets;
+                for(unsigned i=0;i<sheetLimit;++i){
+                    auto n=c->sheetSizes[i];
+                    if(n>textLimit)return 6;
+                    sheets[i].assign(c->input+i*textLimit,n);
+                }
+                parser->apply(sheets);
+                pending=true;
+            }
+            if(pending&&!InterlockedCompareExchange(&c->ready,0,0)&&
+               (complete||!published||GetTickCount64()-published>=100)){
+                parser->snapshot(c->output);
+                pending=false;
+                published=GetTickCount64();
+                InterlockedExchange(&c->ready,1);
+            }
+            auto icon=InterlockedExchange(&c->iconSize,0);
+            if(complete&&icon>0&&size_t(icon)<=sizeof(c->input))
+                InterlockedExchange(&c->iconReady,decodeIcon(c->input,icon,c->pixels)?1:-1);
         }
-    }
+    }catch(...){return 7;}
     std::wstring_view url(c->url);
     auto pos=url.find(L"://");
     auto host=url.substr(pos==url.npos?0:pos+3);

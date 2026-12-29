@@ -1,0 +1,118 @@
+if(options.starts_with(L"--markup=")){
+    const auto base=L"http://127.0.0.1:"+options.substr(9);
+    if(_wgetenv(L"NANOBYTE_TEST_WINHTTP"))net::setBackend(net::Backend::WinHttp);
+    net::configure(false,L"direct");
+    SetWindowPos(w,nullptr,0,0,px(960),px(680),SWP_NOACTIVATE);
+    auto wait=[&](bool final=true)->std::shared_ptr<web::Document>{
+        for(int i=0;i<800;i++){
+            tickLoads(w,GetTickCount64());
+            auto& t=tabs[active];
+            if(t.crashed||!t.response||!t.worker||!t.worker->alive())break;
+            auto doc=t.response->document;
+            if(doc&&bool(doc->meta.complete)==final&&(!final||!t.load))return doc;
+            Sleep(10);
+        }
+        return {};
+    };
+    auto text=[](const web::Document& doc){
+        std::wstring result;
+        for(auto& item:doc.items)if(item.kind==web::Kind::Text)result+=doc.read(item.text);
+        return result;
+    };
+    navigate(w,base+L"/start");
+    auto partial=wait(false);
+    if(!partial||partial->title!=L"آزمایش & NanoByte"||text(*partial).find(L"سلام")==std::wstring::npos)return 101;
+    net::Response resume;
+    if(!resume.open(base+L"/continue",false))return 102;
+    auto doc=wait();
+    if(!doc||!doc->meta.html||doc->meta.limited||doc->icon!=base+L"/mark.png")return 103;
+    auto body=text(*doc);
+    if(body.find(L"سایت \U0001F680 © 2026")==body.npos||body.find(L"hidden_text")!=body.npos||
+       body.find(L"bad_script")!=body.npos||body.find(L"سلام & درود")==body.npos)return 104;
+    bool inherited=false,box=false,heading=false,linkColor=false;
+    for(auto& s:doc->items){
+        if(doc->read(s.text)==L"مرورگر نانوبایت")heading=s.size==28&&s.color==0xff4c309e;
+        if(!doc->read(s.link).empty()&&s.kind==web::Kind::Text)linkColor=s.color==0xff147967;
+        if(doc->read(s.text).ends_with(L"قلم ضخیم"))
+            inherited=s.size==18&&s.color==0xff185346&&(s.flags&web::Bold)&&(s.flags&web::Rtl);
+        if(s.kind==web::Kind::Open&&s.width==80&&s.padding[0]==28&&s.border==2&&
+           s.background==0xffffffff&&(s.flags&web::BorderBox))box=true;
+        if(doc->read(s.link).starts_with(L"javascript:"))return 105;
+    }
+    if(!inherited)return 106;
+    if(!box)return 114;
+    if(!heading||!linkColor)return 115;
+    for(int i=0;i<200&&tabs[active].response->waitingIcon;i++){Sleep(10);maintainEngines(w);}
+    auto& pixels=tabs[active].response->icon;
+    if(pixels.size()!=web::iconSide*web::iconSide||pixels[0]!=0xff43b590)return 107;
+    HDC screen=GetDC(w);
+    Surface image;
+    HDC dc=image.acquire(screen,width,px(680));
+    ReleaseDC(w,screen);
+    if(!dc)return 108;
+    paintHeader(w,dc);
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!preview(dc,L"build/markup.png",px(680)))return 109;
+    POINT link{};
+    for(int y=px(96);y<px(680)&&!link.y;y+=4)for(int x=20;x<width;x+=6)
+        if(documentLink(x,y)==base+L"/docs/article?q=1&lang=fa"){link={x,y};break;}
+    if(!link.y)return 110;
+    SendMessage(w,WM_LBUTTONDOWN,0,MAKELPARAM(link.x,link.y));
+    auto next=wait();
+    if(!next||next->title!=L"خبر"||text(*next)!=L"متنسلام")return 111;
+    navigate(w,base+L"/bom");
+    auto bom=wait();
+    if(!bom||text(*bom)!=L"فارسی\ufffd")return 112;
+    net::trimCaches();
+    net::configure(true,L"direct");
+    navigate(w,base+L"/start");
+    auto cached=wait();
+    if(!cached||cached->title!=doc->title||text(*cached)!=body||!net::stats(false).hits)return 113;
+    if(!std::any_of(cached->items.begin(),cached->items.end(),[](auto& item){
+        return item.link.length&&item.color==0xff147967;
+    }))return 127;
+    net::configure(false,L"direct");
+    navigate(w,base+L"/large");
+    auto large=wait();
+    if(!large||!large->meta.limited||large->title!=L"Long"||large->items.size()>web::itemLimit)return 116;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    auto layout=large->layout;
+    if(!layout||tabs[active].viewport.limit<px(680))return 117;
+    SendMessage(w,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+    paintContent(w,dc,{0,px(600),width,px(680)});
+    if(tabs[active].viewport.offset<=0||layout!=large->layout)return 118;
+    auto index=active,offset=tabs[active].viewport.offset,zoom=tabs[active].zoom;
+    newTab(w);
+    auto other=active;
+    activate(w,index);
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(tabs[active].viewport.offset!=offset||tabs[active].load||large->layout!=layout)return 125;
+    closeTab(w,other);
+    SendMessage(w,WM_MOUSEWHEEL,MAKEWPARAM(MK_CONTROL,WHEEL_DELTA),0);
+    if(tabs[active].zoom!=zoom+10||tabs[active].viewport.offset!=offset)return 126;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(layout==large->layout)return 119;
+    navigate(w,base+L"/css");
+    auto css=wait();
+    if(!css)return 120;
+    bool shorthand=false,recovery=false;
+    for(auto& item:css->items)if(item.kind==web::Kind::Text){
+        if(css->read(item.text)==L"rules")
+            shorthand=item.width==123&&item.color==0xff145879&&item.background==0xff008000&&
+                      item.margin[0]==5&&item.size==19&&(item.flags&web::Italic)&&(item.flags&web::Bold)&&
+                      css->read(item.font)==L"Tahoma";
+        if(css->read(item.text)==L"second")recovery=item.color==0xff0000ff&&item.padding[0]==8;
+    }
+    if(!shorthand)return 121;
+    if(!recovery)return 122;
+    navigate(w,base+L"/unicode");
+    auto unicode=wait();
+    if(!unicode||text(*unicode)!=L"متن"||
+       !std::any_of(unicode->items.begin(),unicode->items.end(),[](auto& item){
+           return item.kind==web::Kind::Text&&item.color==0xff287636;
+       }))return 123;
+    navigate(w,base+L"/bad-utf8");
+    auto invalid=wait();
+    if(!invalid||text(*invalid)!=L"A\ufffd\ufffdB\ufffd\ufffd\ufffdC\ufffd")return 124;
+    return 0;
+}

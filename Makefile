@@ -1,9 +1,10 @@
 CXX := g++.exe
 DEPS := build/deps/install
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00
-CXXFLAGS += -isystem build/deps/quic -DCURL_STATICLIB -I$(DEPS)/include
+CXXFLAGS += -isystem build/deps/quic -DCURL_STATICLIB -DLEXBOR_STATIC -isystem $(DEPS)/include
 LDLIBS := -luserenv -ladvapi32 -lcrypt32 -lwinhttp -lpsapi -lshell32 -lole32 -luuid -lcomdlg32 -ldwmapi -lgdiplus -lgdi32 -lcomctl32
 LDLIBS += -lnormaliz -lbcrypt -lsecur32 -lws2_32 -liphlpapi -lshlwapi
+LDLIBS += -ldwrite -ld2d1 -lwindowscodecs
 LDFLAGS := -static -s -municode
 ifeq ($(MODE),test)
     CXXFLAGS += -DBROWSER_SMOKE_TEST
@@ -17,8 +18,10 @@ SOURCES := main.cpp $(wildcard src/*.cpp src/ui/*.cpp src/storage/*.cpp src/engi
 OBJECTS := $(patsubst %.cpp,build/$(MODE)/%.o,$(SOURCES))
 $(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a $(DEPS)/lib/libcurl.a $(DEPS)/lib/libzs.a $(DEPS)/lib/libnghttp2.a $(DEPS)/lib/libbrotlidec.a $(DEPS)/lib/libbrotlicommon.a $(DEPS)/lib/libzstd.a \
     $(DEPS)/lib/libngtcp2_crypto_ossl.a $(DEPS)/lib/libngtcp2.a $(DEPS)/lib/libnghttp3.a \
-    build/deps/openssl-3.5.10/libssl.a build/deps/openssl-3.5.10/libcrypto.a
+    build/deps/openssl-3.5.10/libssl.a build/deps/openssl-3.5.10/libcrypto.a $(DEPS)/lib/liblexbor_static.a
 	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS)
+
+build/$(MODE)/src/engine/document.o build/$(MODE)/src/engine/style.o: $(DEPS)/lib/liblexbor_static.a
 
 build/$(MODE)/%.o: %.cpp Makefile
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@

@@ -3,7 +3,7 @@
 **Every byte matters.**
 
 NanoByte is a lightweight native Windows browser prototype written in C++20.
-This development build fetches HTTP and HTTPS documents. It shows a UTF-8 text or source preview of up to 64 KiB. HTML layout, JavaScript and device access are not implemented. Opening or restoring a web address can contact that site.
+This development build fetches HTTP and HTTPS documents and renders a subset of HTML and CSS. Opening or restoring a web address can contact the site and request its same-origin stylesheets and favicon. JavaScript and device access remain unavailable.
 
 ## See NanoByte in action
 
@@ -14,7 +14,18 @@ This development build fetches HTTP and HTTPS documents. It shows a UTF-8 text o
 
 ## Local development build
 
-Each window owns its event subscriptions, history index, bookmark sets, session writer and download queue. HTTP, TLS, caching, downloads and GDI drawing run in the broker (the window process). Each external tab gets a dedicated [Windows AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) with no requested capabilities. The broker verifies the sandbox SID before resuming the process and refuses to launch an unrestricted worker. The worker converts up to 64 KiB of UTF-8 response data to text through a bounded shared-memory channel. The broker still processes untrusted headers, compressed data and display text. This preview is not a full sandboxed HTML browser.
+Each window owns its event subscriptions, history index, bookmark sets, session writer and download queue. HTTP, TLS, caching, downloads and native drawing run in the broker (the window process). Each external tab gets a dedicated [Windows AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) with no requested capabilities. The broker verifies the sandbox SID before resuming the process and refuses to launch an unrestricted worker. The worker decodes the response, parses HTML incrementally, builds an arena-backed DOM, matches CSS selectors and decodes the favicon. The broker handles untrusted headers, compressed data, text layout and drawing. Only bounded display records and a 32 × 32 icon cross back through shared memory.
+
+### Document rendering
+
+[Lexbor at 3a79abc](https://github.com/lexbor/lexbor/commit/3a79abc17bacc2a4cec2cfa86caae8327b9d0865) supplies the tokenizer, tree builder, encoding, URL, CSS and selector modules. This is a pinned development snapshot after 3.0.0. The build verifies its SHA-256. NanoByte computes inherited styles and block boxes, uses DirectWrite for bidirectional text and draws with Direct2D. Scrolling reuses the layout until the document, width, scale or drawing target changes.
+
+- HTML input is capped at 256 KiB. Plain text, JSON and XML previews use 64 KiB. Encoding detection checks BOM, HTTP charset, HTML metadata and then UTF-8.
+- Each tab worker has a 64 MiB private commit limit. A network worker gets five seconds of cumulative user CPU time per navigation. Network waits do not consume that budget. The display snapshot has room for 4,096 records and 192 Ki UTF-16 code units.
+- The prototype handles style blocks, style attributes and up to four same-origin UTF-8 stylesheets in the head, each up to 64 KiB. It waits up to four seconds for them. The favicon can be PNG, ICO, JPEG or GIF. Subresource redirects are disabled.
+- CSS support includes basic font shorthand, inheritance, whole-value custom property references with fallback, margins, padding, borders and simple widths. Flexbox, grid, embedded page images, web fonts and script execution remain outside the preview.
+
+Run `python tests/markup.py` after a test build for a loopback check with both network backends. It saves a Persian rendering sample in `build/markup.png`. See the [Lexbor review](patches/README.md) for the local CSS recovery patch and outstanding limitations.
 
 Use `about:performance` to see worker PIDs, private memory, applied CPU limits and HTTP cache usage. F5 restarts a failed tab. A background worker gets lower priority and a 2% CPU cap when supported by Windows job controls. Ordinary inactive tabs sleep after 45 minutes. Pinned, loading and sound-indicated tabs are exempt from the idle timeout. Window memory pressure and the six-worker limit can still evict them.
 
@@ -32,7 +43,7 @@ Open Settings → System to switch between system, direct and custom proxy modes
 
 Each window targets 1024 MiB including tab workers. At 512, 768, 896 and 960 MiB of private committed memory, each mode's HTTP cache drops from 64 MiB to 32, 16, 4 and 0 MiB respectively. The LRU permits 8192 entries per mode. Preview images have a 16 MiB target. Favicon bitmaps have a 48 MiB limit and toolbar fonts a 32 MiB estimated budget. SQLite page caches target 16 MiB in total. These budgets allocate on demand.
 
-Regular windows share a persistent SQLite HTTP cache per profile, capped at 1 GiB for the database file. It stores URLs and complete public text previews up to 64 KiB in plaintext. Private tabs bypass it. Cache-Control, Age, Date and Expires govern freshness with a one-hour cap. Validation uses ETag or Last-Modified. Responses with Set-Cookie or unsupported Vary fields are excluded. For Vary: Accept-Encoding, the stored encoding list must match the request. The browser ignores shared-cache lifetimes such as s-maxage and waits for validation before reusing stale entries online. Offline mode can serve stale records unless no-cache or must-revalidate requires validation. Clear HTTP cache removes entries for the selected mode and keeps cookies.
+Regular windows share a persistent SQLite HTTP cache per profile, capped at 1 GiB for the database file. It stores URLs and complete public HTML previews up to 256 KiB and other text previews up to 64 KiB in plaintext. Private tabs bypass it. Cache-Control, Age, Date and Expires govern freshness with a one-hour cap. Validation uses ETag or Last-Modified. Responses with Set-Cookie or unsupported Vary fields are excluded. For Vary: Accept-Encoding, the stored encoding list must match the request. The browser ignores shared-cache lifetimes such as s-maxage and waits for validation before reusing stale entries online. Offline mode can serve stale records unless no-cache or must-revalidate requires validation. Clear HTTP cache removes entries for the selected mode and keeps cookies.
 
 For direct libcurl connections choose **Settings → System → DNS**. The system resolver is the default. Cloudflare DoH and AdGuard DoQ are opt-in. The provider hostname itself uses system DNS. DoQ requires an installed MsQuic v2 runtime in System32 or the .NET 10 runtime folder and UDP port 853. The build downloads pinned Microsoft MsQuic headers. An unavailable encrypted resolver fails the request. WinHTTP, WebSocket and proxied requests use their own resolution paths. The two libcurl resolver caches have 2 MiB each, retain successful lookups for 800 seconds and invalidate on route or address changes, including VPN changes.
 
@@ -52,11 +63,11 @@ For an optional live HTTPS check, run the test executable with `--live-https` an
 | Private committed memory | 5.6 MiB |
 | NanoByte.exe on disk | 1.44 MiB |
 
-These figures come from one snapshot of the running offline preview using PowerShell Get-Process and the size of the release executable. The two memory counters overlap. Usage varies with window size, tabs and system conditions. The preview has no web rendering engine, so these numbers do not predict memory use when browsing live sites.
+These figures come from one snapshot of the running offline preview using PowerShell Get-Process and the size of the release executable. The two memory counters overlap. Usage varies with window size, tabs and system conditions. These historical measurements predate the current networking and rendering code.
 
 ## Build on Windows
 
-Install Git for Windows (including Perl and sh), w64devkit, CMake and Ninja and add their bin directories to PATH. The first build uses Windows curl.exe and tar.exe to fetch and verify pinned source archives for libcurl 8.24.0, OpenSSL 3.5.10, ngtcp2 1.27.1, nghttp3 1.20.0, zlib 1.4, nghttp2 1.68.0, Brotli 1.2.0 and Zstandard 1.5.7. The build caches the static libraries in `build/deps`. No separate libcurl, OpenSSL, ngtcp2, nghttp3 or zlib DLL is required at runtime. [Third-party notices](THIRD_PARTY.txt) are embedded in the executable.
+Install Git for Windows (including Perl and sh), w64devkit, CMake and Ninja and add their bin directories to PATH. The first build uses Windows curl.exe and tar.exe to fetch and verify pinned source archives for libcurl 8.24.0, OpenSSL 3.5.10, ngtcp2 1.27.1, nghttp3 1.20.0, zlib 1.4, nghttp2 1.68.0, Brotli 1.2.0, Zstandard 1.5.7 and the pinned Lexbor snapshot. The build caches the static libraries in `build/deps`. No separate libcurl, OpenSSL, ngtcp2, nghttp3 or zlib DLL is required at runtime. [Third-party notices](THIRD_PARTY.txt) are embedded in the executable.
 
 From PowerShell in the project directory, run the following commands.
 

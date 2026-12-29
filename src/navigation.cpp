@@ -66,7 +66,7 @@ void startLoading(HWND w){
             InvalidateRect(w,nullptr,FALSE);
             return;
         }
-        if(network)t.response=net::fetch(t.location,t.privateMode);
+        if(network)t.response=net::fetch(t.location,t.privateMode,t.worker);
         t.load.request=t.worker;
         t.load.fraction=.04f;
         if(!ticking){
@@ -108,6 +108,10 @@ void scheduleEngines(HWND w,web::Time now){
     }
 }
 void maintainEngines(HWND w){
+    for(auto& t:tabs)if(t.worker&&t.response&&t.response->waitingIcon&&t.worker->collectIcon(t.response->icon)){
+        t.response->waitingIcon=false;
+        refresh(w);
+    }
     for(auto& t:tabs) if(t.worker&&!t.worker->alive()){
         release(t);
         t.crashed=true;
@@ -132,23 +136,44 @@ void tickLoads(HWND w,web::Time now){
         load.fraction=t.worker?std::max(.04f,t.worker->progress()/1000.f):1.f;
         if(t.response){
             auto& p=*t.response;
-            load.fraction=p.done?1.f:std::max(.04f,p.percent/100.f);
-            if(p.done&&!p.bytes.empty()){
-                if(!p.submitted){
-                    p.submitted=t.worker->submit(p.bytes);
-                    if(p.submitted)load.started=now;
+            bool done=p.done.load();
+            load.fraction=done?1.f:std::max(.04f,p.percent/100.f);
+            web::Document update;
+            if(t.worker->collect(update)){
+                p.document=std::make_shared<web::Document>(std::move(update));
+                if(i==active)InvalidateRect(w,nullptr,FALSE);
+            }
+            if(done&&!p.bytes.empty()){
+                if(p.document&&p.document->meta.pendingStyles){
+                    if(!p.stylesDeadline){
+                        p.stylesDeadline=now+4000;
+                        net::requestStyles(t.response,t.privateMode);
+                    }else if(now>=p.stylesDeadline){
+                        p.stylesCancel.request_stop();
+                        t.worker->submitStyles({});
+                    }
                 }
-                if(t.worker->collect(p.body)){
+                if(p.document&&p.document->meta.complete){
+                    auto& doc=*p.document;
+                    if(doc.meta.html){
+                        doc.meta.limited|=p.truncated;
+                        if(!doc.icon.empty())p.waitingIcon=net::requestIcon(t.response,doc.icon,t.privateMode);
+                    }else if(!doc.items.empty()){
+                        p.body=doc.read(doc.items.front().text);
+                        if(p.truncated)p.body+=L"\n\n[Preview limited to 64 KiB]";
+                        p.document.reset();
+                    }
                     std::string().swap(p.bytes);
-                    if(p.truncated)p.body+=L"\n\n[Preview limited to 64 KiB]";
-                }else if(!p.submitted||now-load.started>5000){
+                    refresh(w);
+                }else if(now-load.started>60000||!t.worker->alive()){
                     release(t);t.crashed=true;
                     browser().events.emit({EventType::Crashed,t.uid});
                     InvalidateRect(w,nullptr,FALSE);
                     continue;
                 }else load.fraction=.98f;
             }
-            if(!p.done&&now-load.started>60000){
+            if(done&&p.bytes.empty()&&p.document&&!p.document->meta.complete)p.document.reset();
+            if(!done&&now-load.started>60000){
                 p.cancel.request_stop();
                 t.response=std::make_shared<net::Page>();
                 t.response->title=L"Network timeout";

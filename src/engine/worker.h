@@ -3,6 +3,7 @@
 #include <memory>
 #include <string_view>
 #include <string>
+#include "document.h"
 
 namespace web {
 class Worker {
@@ -14,9 +15,12 @@ public:
     virtual void answer(int kind,bool allow)=0;
     virtual bool granted(int kind) const=0;
     virtual void background(bool enabled)=0;
-    // A worker processes one bounded UTF-8 response per navigation.
-    virtual bool submit(std::string_view)=0;
-    virtual bool collect(std::wstring&)=0;
+    // The network producer publishes a growing prefix. Only the UI collects.
+    virtual bool submit(std::string_view,std::wstring_view url,std::wstring_view mime,bool final)=0;
+    virtual bool collect(Document&)=0;
+    virtual void submitStyles(const Sheets&)=0;
+    virtual bool submitIcon(std::string_view)=0;
+    virtual bool collectIcon(std::vector<std::uint32_t>&)=0;
     virtual unsigned cpuLimit() const=0;
     virtual unsigned pid() const=0;
     virtual size_t committed() const=0;

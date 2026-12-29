@@ -361,7 +361,7 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
             static_cast<Metadata&>(r)=std::move(j.meta);
         }
         auto& location=r.header(Header::Location);
-        if(location.empty()||(r.status!=301&&r.status!=302&&r.status!=303&&r.status!=307&&r.status!=308))
+        if(r.noRedirect||location.empty()||(r.status!=301&&r.status!=302&&r.status!=303&&r.status!=307&&r.status!=308))
             return stream;
         url=redirect(r.finalUrl,location);
         // Never forward validators or range headers to another origin.

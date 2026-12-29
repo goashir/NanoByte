@@ -1,0 +1,136 @@
+"""Run after ./build.ps1 -TestBuild. No Internet connection or browser profile needed."""
+from collections import Counter
+import http.server
+import os
+from pathlib import Path
+import struct
+import subprocess
+import threading
+import uuid
+import zlib
+
+resume = threading.Event()
+hits = Counter()
+
+
+def png_chunk(tag, body):
+    return struct.pack('>I', len(body)) + tag + body + struct.pack('>I', zlib.crc32(tag + body))
+
+
+icon = (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 2, 8, 2, 0, 0, 0))
+        + png_chunk(b'IDAT', zlib.compress((b'\x00' + b'\x43\xb5\x90' * 2) * 2)) + png_chunk(b'IEND', b''))
+first = """<!doctype html><html dir=rtl lang=fa><head>
+<title>آزمایش &amp; NanoByte</title><base href="/docs/a/">
+<link rel="shortcut icon" href="../../mark.png">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { background-color: #f0eef8; font-family: Tahoma; color:#27345a; margin:32px }
+article { background: white; margin: 24px auto; width:80%; padding:28px; border:2px solid #6c4bc1; box-sizing:border-box }
+article h1 { font-size:28px; color:#4c309e }
+article > p {color:#53497c} .message {color:green} #lead {color:#185346 !important; font-size:18px}
+a {color:#6630b0; font-weight:bold}
+</style><link rel=stylesheet href="/last.css">
+<link rel=stylesheet href="/redirect.css">
+<link rel=stylesheet href="http://localhost:PORT/foreign.css"></head>
+<body><article><h1>مرورگر نانوبایت</h1>
+<p class=message id=lead style="color:blue">سلام &amp; درود، نوشته‌های فارسی با <b>قلم ضخیم</b> و متن انگلیسی.</p>
+<script>bad_script()</script><div style="display:none">hidden_text</div>
+<p>""".encode() + b'\xd8'
+second = b'\xb3' + """ایت &#x1f680; &copy; 2026<br>بخش دوم صفحه
+<p><a href="../article?q=1&amp;lang=fa">رفتن به صفحه بعد</a>
+<p><a href="javascript:bad()">بدون پیوند</a>
+</article>""".encode()
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        hits[self.path] += 1
+        mime = 'text/html; charset=UTF-8'
+        if self.path == '/start':
+            prefix = first.replace(b'PORT', str(self.server.server_port).encode())
+            body = prefix + second
+        elif self.path == '/docs/base.css':
+            mime, body = 'text/css; charset=utf-8', b'article h1 {color:red} :root {--accent:#147967}'
+        elif self.path == '/last.css':
+            mime, body = 'text/css', b'a {color:var(--accent)} h1 {font-family:Tahoma}'
+        elif self.path == '/redirect.css':
+            self.send_response(302)
+            self.send_header('Location', '/unexpected.css')
+            self.end_headers()
+            return
+        elif self.path == '/large':
+            body = b'<title>Long</title><p dir=auto>' + 'سلام'.encode() + b'<p>line' * 40000
+        elif self.path == '/css':
+            body = b"""<style>
+            :root { --ink:#145879; --box:123px }
+            p { color:var(--ink); width:var(--box); background:var(--missing, green);
+                font:italic 700 19px/1.5 Tahoma,serif; 23oops:red; margin:5px }
+            div { 2wrong:red; padding: 8px; color: red; color: blue }
+            </style><p>rules</p><div>second</div>"""
+        elif self.path == '/favicon.ico':
+            self.send_response(204)
+            self.end_headers()
+            return
+        elif self.path == '/continue':
+            resume.set()
+            body = b'ok'
+        elif self.path == '/mark.png':
+            mime, body = 'image/png', icon
+        elif self.path == '/docs/article?q=1&lang=fa':
+            mime = 'text/html'
+            body = '<meta charset=windows-1256><title>خبر</title><p>متن<p>سلام'.encode('cp1256')
+        elif self.path == '/bom':
+            mime = 'text/html; charset=windows-1256'
+            body = b'\xef\xbb\xbf<title>UTF-8</title><p>' + 'فارسی'.encode() + b'\xff'
+        elif self.path == '/unicode':
+            body = ('<style>.فارسی {color:#287636} :where(#lead) {color:red}</style>'
+                    '<p class=فارسی id=lead>متن</p>').encode('utf-16')
+        elif self.path == '/bad-utf8':
+            # Invalid leading bytes, a surrogate, an incomplete character at EOF.
+            body = b'<p>A\xc0\xafB\xed\xa0\x80C\xe2\x82'
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', mime)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'public, max-age=120')
+        self.end_headers()
+        if self.path == '/start':
+            self.wfile.write(prefix)
+            self.wfile.flush()
+            if not resume.wait(12):
+                return
+            body = second
+        try:
+            self.wfile.write(body)
+        except ConnectionError:
+            if self.path != '/large':
+                raise
+
+
+if __name__ == '__main__':
+    os.chdir(Path(__file__).resolve().parents[1])
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        try:
+            for backend in ('libcurl', 'WinHTTP'):
+                resume.clear()
+                hits.clear()
+                env = dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()))
+                env.pop('NANOBYTE_TEST_WINHTTP', None)
+                if backend == 'WinHTTP':
+                    env['NANOBYTE_TEST_WINHTTP'] = '1'
+                subprocess.run(['build/test.exe', f'--markup={server.server_port}'], timeout=40, check=True,
+                               env=env, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW)
+                assert hits['/start'] == hits['/continue'] == hits['/docs/article?q=1&lang=fa'] == 1
+                assert hits['/mark.png'] >= 1
+                assert hits['/docs/base.css'] == hits['/last.css'] == hits['/large'] == 1
+                assert not hits['/unexpected.css'] and not hits['/foreign.css']
+                print(backend, 'sandboxed HTML, CSS, streaming, favicon, RTL, links and cache checks passed')
+        finally:
+            resume.set()
+            server.shutdown()
