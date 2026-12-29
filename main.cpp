@@ -476,7 +476,7 @@ void transfer(HWND w,bool importing){
 #include "action_menu.h"
 #include "library.h"
 void showMenu(HWND w){
-    POINT p{width-px(5),px(91)};
+    POINT p{width-px(4),px(92)};
     ClientToScreen(w,&p);
     int command=trackActions(w,p);
     if(command==13) library::show(w,library::History);
@@ -698,19 +698,6 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
 bool firstFrameReady=false;
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg){
-    case WM_MEASUREITEM:{
-        auto& m=*reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
-        if(m.CtlType!=ODT_MENU||!m.itemData||m.itemData>std::size(actions)) break;
-        m.itemWidth=px(296);
-        m.itemHeight=px(actions[m.itemData-1].command?28:9);
-        return TRUE;
-    }
-    case WM_DRAWITEM:{
-        auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
-        if(d.CtlType!=ODT_MENU||!d.itemData||d.itemData>std::size(actions)) break;
-        drawMenuRow(d);
-        return TRUE;
-    }
     case library::ready:{
         std::unique_ptr<library::Files> data((library::Files*)lp);
         library::files=std::move(*data);
