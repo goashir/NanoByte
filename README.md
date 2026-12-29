@@ -21,13 +21,13 @@ Each window owns its event subscriptions, history index, bookmark sets, session 
 [Lexbor at 3a79abc](https://github.com/lexbor/lexbor/commit/3a79abc17bacc2a4cec2cfa86caae8327b9d0865) supplies the tokenizer, tree builder, encoding, URL, CSS and selector modules. This is a pinned development snapshot after 3.0.0. The build verifies its SHA-256. NanoByte computes inherited styles and block boxes, uses DirectWrite for bidirectional text and draws with Direct2D. Scrolling reuses the layout until the document, width, scale or drawing target changes.
 
 - HTML input is capped at 256 KiB. Plain text, JSON and XML previews use 64 KiB. Encoding detection checks BOM, HTTP charset, HTML metadata and then UTF-8.
-- Each tab worker has a 64 MiB private commit limit. A network worker gets five seconds of cumulative user CPU time per navigation. Network waits do not consume that budget. The display snapshot has room for 4,096 records and 192 Ki UTF-16 code units.
+- Each tab worker has a 64 MiB private commit limit. Document parsers have no CPU time or rate cap. The 60-second load timeout still applies. The display snapshot has room for 4,096 records and 192 Ki UTF-16 code units.
 - The prototype handles style blocks, style attributes and up to four same-origin UTF-8 stylesheets in the head, each up to 64 KiB. It waits up to four seconds for them. The favicon can be PNG, ICO, JPEG or GIF. Subresource redirects are disabled.
 - CSS support includes basic font shorthand, inheritance, whole-value custom property references with fallback, margins, padding, borders and simple widths. Flexbox, grid, embedded page images, web fonts and script execution remain outside the preview.
 
 Run `python tests/markup.py` after a test build for a loopback check with both network backends. It saves a Persian rendering sample in `build/markup.png`. See the [Lexbor review](patches/README.md) for the local CSS recovery patch and outstanding limitations.
 
-Use `about:performance` to see worker PIDs, private memory, applied CPU limits and HTTP cache usage. F5 restarts a failed tab. A background worker gets lower priority and a 2% CPU cap when supported by Windows job controls. Ordinary inactive tabs sleep after 45 minutes. Pinned, loading and sound-indicated tabs are exempt from the idle timeout. Window memory pressure and the six-worker limit can still evict them.
+Use `about:performance` to see worker PIDs, private memory, applied CPU limits and HTTP cache usage. F5 restarts a failed tab. Background workers run at lower priority. Only the offline simulator gets a 2% background CPU cap when supported by Windows job controls. Ordinary inactive tabs sleep after 45 minutes. Pinned, loading and sound-indicated tabs are exempt from the idle timeout. Window memory pressure and the six-worker limit can still evict them.
 
 Run `./tests/resources.ps1` for a one-hour resource check or pass `-Seconds 60` for a short run. The report is written to `build/resources.csv`. The test uses an isolated profile.
 

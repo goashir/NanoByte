@@ -22,10 +22,14 @@ if(options.starts_with(L"--markup=")){
     navigate(w,base+L"/start");
     auto partial=wait(false);
     if(!partial||partial->title!=L"آزمایش & NanoByte"||text(*partial).find(L"سلام")==std::wstring::npos)return 101;
+    tabs[active].worker->background(true);
+    if(tabs[active].worker->cpuLimit())return 128;
     net::Response resume;
     if(!resume.open(base+L"/continue",false))return 102;
     auto doc=wait();
     if(!doc||!doc->meta.html||doc->meta.limited||doc->icon!=base+L"/mark.png")return 103;
+    tabs[active].worker->background(false);
+    if(tabs[active].worker->cpuLimit())return 129;
     auto body=text(*doc);
     if(body.find(L"سایت \U0001F680 © 2026")==body.npos||body.find(L"hidden_text")!=body.npos||
        body.find(L"bad_script")!=body.npos||body.find(L"سلام & درود")==body.npos)return 104;

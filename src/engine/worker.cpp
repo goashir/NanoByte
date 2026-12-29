@@ -59,6 +59,8 @@ struct Sandbox {
     }
 };
 struct Process final : Worker {
+    explicit Process(bool network):parsesDocuments(network){}
+    const bool parsesDocuments;
     Sandbox sandbox;
     HANDLE process=nullptr,job=nullptr,changed=nullptr;
     Channel* data=nullptr;
@@ -71,21 +73,23 @@ struct Process final : Worker {
         }
         if(data) UnmapViewOfFile(data);
     }
-    bool throttled=false;
+    bool inBackground=false;
     void background(bool enabled) override {
-        if(enabled==throttled)return;
+        if(enabled==inBackground)return;
+        inBackground=enabled;
         SetPriorityClass(process,enabled?BELOW_NORMAL_PRIORITY_CLASS:NORMAL_PRIORITY_CLASS);
+        // Document parsing has no CPU quota, including in background tabs.
+        if(parsesDocuments)return;
         JOBOBJECT_CPU_RATE_CONTROL_INFORMATION rate{};
         if(enabled){
             rate.ControlFlags=JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
-            rate.CpuRate=200; // 2% of system CPU per background job
+            rate.CpuRate=200; // 2% per background offline simulator
         }
         if(!SetInformationJobObject(job,JobObjectCpuRateControlInformation,&rate,sizeof(rate))&&!enabled){
             rate.ControlFlags=JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
             rate.CpuRate=10000;
             SetInformationJobObject(job,JobObjectCpuRateControlInformation,&rate,sizeof(rate));
         }
-        throttled=enabled;
     }
     unsigned cpuLimit() const override {
         JOBOBJECT_CPU_RATE_CONTROL_INFORMATION rate{};
@@ -184,17 +188,11 @@ struct Process final : Worker {
 }
 std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool network){
     if(!tab||url.empty()||url.size()>=32768) return {};
-    auto p=std::make_shared<Process>();
+    auto p=std::make_shared<Process>(network);
     p->job=CreateJobObject(nullptr,nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_PROCESS_MEMORY|JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit=1;
-    if(network){
-        // One job per navigation. Bound CPU spent parsing, including malformed
-        // markup that does a lot of work before it can return a DOM snapshot.
-        limits.BasicLimitInformation.LimitFlags|=JOB_OBJECT_LIMIT_PROCESS_TIME;
-        limits.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart=5LL*10000000;
-    }
     limits.ProcessMemoryLimit=64ull<<20;
     if(!p->job||!SetInformationJobObject(p->job,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) return {};
     SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
