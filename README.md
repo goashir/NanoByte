@@ -7,9 +7,10 @@ This offline preview lets you try tabs, bookmarks, session restore, address sugg
 
 ## See NanoByte in action
 
-[![NanoByte tab strip and address bar. Click to watch the demo.](Graphic/intro.jpg)](https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4)
-
-[Watch the 25-second demo](https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4) · [Download intro.mp4](intro.mp4?raw=true)
+<p align="center">
+  <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4"><img src="Graphic/intro.png" width="480" alt="NanoByte Browser in Windows Task Manager"></a><br>
+  <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4">برای مشاهده ویدئو کلیک کنید</a>
+</p>
 
 ## Resource usage
 
