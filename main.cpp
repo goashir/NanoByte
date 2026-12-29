@@ -695,6 +695,7 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
     }
     return result;
 }
+bool firstFrameReady=false;
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg){
     case WM_MEASUREITEM:{
@@ -937,7 +938,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         return 0;
     }
-    case WM_ERASEBKGND: return 1;
+    case WM_ERASEBKGND:{
+        // Before the first paint, the compositor may request a background only.
+        // Later paints already cover their dirty region, including overlays.
+        if(!firstFrameReady) return DefWindowProc(w,msg,wp,lp);
+        return 1;
+    }
     case WM_PAINT:{
         PAINTSTRUCT ps;
         HDC dc=BeginPaint(w,&ps);
@@ -953,6 +959,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(header&&dropdown) drawResults(w,dc);
         EndPaint(w,&ps);
+        if(!IsRectEmpty(&ps.rcPaint)) firstFrameReady=true;
         return 0;
     }
     case WM_DESTROY: PostQuitMessage(0); return 0;
@@ -979,6 +986,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     // Let DWM round restored windows and handle snapping/maximization.
     const DWORD roundCorners=2; // DWMWCP_ROUND on Windows 11
     DwmSetWindowAttribute(w,33,&roundCorners,sizeof(roundCorners));
+    const BOOL dark=TRUE;
+    DwmSetWindowAttribute(w,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+    DwmSetWindowAttribute(w,DWMWA_CAPTION_COLOR,&page,sizeof(page));
     OleInitialize(nullptr);
     loadMarks();
     if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"Browser",MB_ICONWARNING);
@@ -990,8 +1000,20 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(config>>value&&value>=0&&value<=2) state=value;
     }
     applyTools(w,false);
+    // Resolve the final window size and paint the edit control and chrome
+    // before allowing DWM to present the first frame.
+    BOOL cloak=TRUE;
+    bool cloaked=SUCCEEDED(DwmSetWindowAttribute(w,DWMWA_CLOAK,&cloak,sizeof(cloak)));
     ShowWindow(w,show==SW_SHOWNORMAL?SW_MAXIMIZE:show);
-    SetFocus(edit);
+    if(IsWindowVisible(w)&&!IsIconic(w)){
+        SetFocus(edit);
+        RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+        GdiFlush();
+    }
+    if(cloaked){
+        cloak=FALSE;
+        DwmSetWindowAttribute(w,DWMWA_CLOAK,&cloak,sizeof(cloak));
+    }
     MSG m;
     while(GetMessage(&m,nullptr,0,0)>0){
         if(library::keys(m)) continue;
