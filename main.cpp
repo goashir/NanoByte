@@ -21,12 +21,65 @@ int px(int n) { return MulDiv(n,dpi,96); }
 HFONT font(int size, LPCWSTR face) {
     return CreateFontW(-px(size),0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,face);
 }
+int mode=0, shown=0;
+constexpr LPCWSTR modes[]={L"",L"History",L"Tabs",L"Google"};
+constexpr LPCWSTR toolNames[]={L"Downloads",L"Protection",L"History",L"Bookmarks",L"New tab",L"Private tab",L"Fullscreen",L"Settings"};
+constexpr LPCWSTR glyphs[]={L"\uE896",L"\uEA18",L"\uE81C",L"\uE735",L"\uE710",L"\uE72E",L"\uE740",L"\uE713"};
+std::vector<int> buttons={0,1};
+int toolOffset(int i){return 76+36*(shown-1-i);}
+void layout(HWND window);
+std::filesystem::path markFile();
+int status[8]={2,2}; // absent, disabled, enabled
+void applyTools(HWND w,bool save){
+    buttons.clear();
+    for(int i=0;i<8;i++) if(status[i]==2) buttons.push_back(i);
+    if(save){
+        std::ofstream out(markFile().parent_path()/L"toolbar.txt");
+        for(int value:status) out<<value<<' ';
+    }
+    hover=-1;
+    layout(w);
+}
+void manageTools(HWND w,POINT p){
+    HMENU m=CreatePopupMenu();
+    AppendMenu(m,MF_GRAYED,0,L"Extension Manager");
+    AppendMenu(m,MF_SEPARATOR,0,nullptr);
+    for(int i=0;i<8;i++){
+        std::wstring name=toolNames[i];
+        name+=status[i]==2?L"    •    Disable":status[i]?L"    •    Enable":L"    +    Add";
+        AppendMenu(m,status[i]==2?MF_CHECKED:0,1+i,name.c_str());
+    }
+    int cmd=TrackPopupMenu(m,TPM_RETURNCMD,p.x,p.y,0,w,nullptr);
+    DestroyMenu(m);
+    if(cmd){
+        int& state=status[cmd-1];
+        state=state==2?1:2;
+        applyTools(w,true);
+    }
+}
+void customize(HWND w,POINT p,int index){
+    if(index<0){ manageTools(w,p); return; }
+    HMENU m=CreatePopupMenu();
+    AppendMenu(m,0,1,L"Extension Manager");
+    AppendMenu(m,MF_SEPARATOR,0,nullptr);
+    AppendMenu(m,0,2,L"Disable");
+    AppendMenu(m,0,3,L"Delete");
+    int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);
+    DestroyMenu(m);
+    if(cmd==1) manageTools(w,p);
+    if(cmd==2||cmd==3){
+        status[buttons[index]]=cmd==2?1:0;
+        applyTools(w,true);
+    }
+}
 void layout(HWND window) {
     RECT r;
     GetClientRect(window,&r);
     width=r.right;
-    addressEnd=width-px(width>=px(670)?247:164);
-    MoveWindow(edit,px(45),px(61),std::max(1,addressEnd-px(84)),px(21),TRUE);
+    shown=std::min(int(buttons.size()),std::max(0,(width-px(490))/px(36)));
+    addressEnd=width-px(shown?175+36*shown:164);
+    int left=px(mode?98:45);
+    MoveWindow(edit,left,px(61),std::max(1,addressEnd-left-px(39)),px(21),TRUE);
     InvalidateRect(window,nullptr,FALSE);
 }
 void scale(HWND window) {
@@ -188,19 +241,37 @@ void toggleMark(HWND w){
     }
     MessageBox(w,L"Bookmark changes are only available in this session.",L"Bookmarks",MB_ICONWARNING);
 }
-void saveAddress(){
-    auto& s=tabs[active].address;
+std::wstring inputText(){
+    std::wstring s;
     s.resize(GetWindowTextLength(edit)+1);
     int n=GetWindowText(edit,s.data(),int(s.size()));
     s.resize(n);
+    return s;
+}
+void saveAddress(){
+    if(mode!=2) tabs[active].address=inputText();
+}
+void activate(HWND,int);
+#include "sites.h"
+#include "suggestions.h"
+void changeMode(HWND w,int value){
+    mode=value;
+    saveAddress();
+    layout(w);
+    SetFocus(edit);
+    suggest(w);
 }
 void activate(HWND w,int index){
+    dismiss(w);
+    if(mode){ mode=0; layout(w); }
+    syncing=true;
     active=index;
     follow=true;
     reveal(w,true);
     hover=-1;
     auto value=tabs[active].address;
     SetWindowText(edit,value.c_str());
+    syncing=false;
     SetFocus(edit);
     SendMessage(edit,EM_SETSEL,0,-1);
     refresh(w);
@@ -218,6 +289,7 @@ void newTab(HWND w,bool reopen=false,bool priv=false){
     activate(w,count()-1);
 }
 void closeTab(HWND w,int index){
+    dismiss(w);
     if(count()==1){ PostMessage(w,WM_CLOSE,0,0); return; }
     saveAddress();
     bool freeze=overStrip(w);
@@ -251,7 +323,7 @@ void closeTab(HWND w,int index){
         refresh(w);
     }
 }
-constexpr int add=3, menu=4, prev=5, nextTab=6, star=7, back=8, forward=9, reload=10, download=11, shield=12, tabBase=20;
+constexpr int add=3, menu=4, prev=5, nextTab=6, star=7, back=8, forward=9, reload=10, selector=11, toolBase=12, tabBase=20;
 int hit(int x,int y) {
     if(!header||x<0||x>=width||y<0) return -1;
     if(y>=px(46)){
@@ -259,10 +331,8 @@ int hit(int x,int y) {
         if(abs(x-addressEnd+px(20))<=px(14)) return star;
         for(int i=0;i<3;i++)
             if(abs(x-addressEnd-px(22+i*34))<=px(16)) return back+i;
-        if(width>=px(670)){
-            if(abs(x-width+px(112))<=px(16)) return download;
-            if(abs(x-width+px(76))<=px(16)) return shield;
-        }
+        if(x>=px(10)&&x<px(mode?94:42)) return selector;
+        for(int i=0;i<shown;i++) if(abs(x-width+px(toolOffset(i)))<=px(16)) return toolBase+i;
         return abs(x-width+px(27))<=px(16)?menu:-1;
     }
     if(x>=width-px(138)) return (width-1-x)/px(46);
@@ -373,7 +443,7 @@ void showMenu(HWND w){
         refresh(w);
     }
     if(command==9 && MessageBox(w,L"Clear recently closed tabs?",L"Advanced",MB_YESNO|MB_DEFBUTTON2)==IDYES) closed.clear();
-    if(command==10) MessageBox(w,L"Extension support is unavailable in this offline build.",L"Extensions",MB_OK);
+    if(command==10) manageTools(w,p);
     if(command==11) MessageBox(w,L"Browser  /  Native Windows preview\nOffline tab and interface testing",L"About",MB_OK);
     if(command==12) fullscreen(w);
     if(command==4) PostMessage(w,WM_CLOSE,0,0);
@@ -487,7 +557,6 @@ void drawChrome(HDC dc,HWND window){
     pen.SetColor(0xff443956); line(0,95,W,95);
     pen.SetWidth(1.65f);
     if(hover>=back&&hover<=reload) pill(end+6+(hover-back)*34,55,32,32,9,0x22ffffff);
-    if(hover==download||hover==shield) pill(W-(hover==download?128:92),55,32,32,9,0x22ffffff);
     pen.SetColor(muted);
     for(int dir:{-1,1}){
         float x=end+39+dir*17;
@@ -503,8 +572,16 @@ void drawChrome(HDC dc,HWND window){
     if(focus) pill(6,51,end-4,40,14,0x338f61ff);
     pill(8,53,end-8,36,12,0xff191625,focus?0xffb58aff:0xff524663);
     pen.SetColor(lavender);
-    g.DrawEllipse(&pen,21.f,64.f,11.f,11.f);
-    line(31,74,36,79);
+    if(mode){
+        pill(13,57,79,28,8,hover==selector?0xff634797:0xff483472);
+        SolidBrush fg(0xffefe6ff);
+        g.DrawString(modes[mode],-1,&title,RectF(21,57,65,28),&format,&fg);
+        line(77,70,80,73); line(80,73,83,70);
+    }else{
+        if(hover==selector) pill(12,57,29,28,8,0x22ffffff);
+        g.DrawEllipse(&pen,21.f,64.f,11.f,11.f);
+        line(31,74,36,79);
+    }
     if(hover==star) pill(end-34,57,28,28,8,0x22ffffff);
     PointF points[10];
     for(int k=0;k<10;++k){
@@ -519,17 +596,15 @@ void drawChrome(HDC dc,HWND window){
         g.DrawPolygon(&pen,points,10);
         pen.SetWidth(1.65f);
     }
-    if(width>=px(670)){
-        float x=W-112;
-        pen.SetColor(ink);
-        line(x,63,x,74); line(x-5,69,x,74); line(x+5,69,x,74);
-        line(x-7,76,x-7,79); line(x-7,79,x+7,79); line(x+7,79,x+7,76);
-        x+=36;
-        pen.SetColor(0xff85dec4);
-        line(x-7,66,x,63); line(x,63,x+7,66);
-        g.DrawBezier(&pen,x-7,66.f,x-7,74.f,x-6,76.f,x,80.f);
-        g.DrawBezier(&pen,x+7,66.f,x+7,74.f,x+6,76.f,x,80.f);
-        line(x-3,71,x-1,73); line(x-1,73,x+3,69);
+    if(shown){
+        Font symbols(L"Segoe MDL2 Assets",16.f,FontStyleRegular,UnitPixel);
+        format.SetAlignment(StringAlignmentCenter);
+        for(int i=0;i<shown;i++){
+            float x=W-toolOffset(i);
+            if(hover==toolBase+i) pill(x-16,55,32,32,9,0x22ffffff);
+            SolidBrush fg(buttons[i]==1?0xff85dec4:ink);
+            g.DrawString(glyphs[buttons[i]],-1,&symbols,RectF(x-16,55,32,32),&format,&fg);
+        }
         pen.SetColor(0xff51475f); line(W-51,62,W-51,80);
     }
     if(hover==menu) pill(W-43,55,32,32,9,0x22ffffff);
@@ -550,6 +625,7 @@ void paintHeader(HWND window,HDC dc){
 LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
     if(msg==WM_MOUSEWHEEL||msg==WM_MOUSEHWHEEL)
         return SendMessage(GetParent(w),msg,wp,lp);
+    if(msg==WM_LBUTTONUP) suggest(GetParent(w));
     auto result=DefSubclassProc(w,msg,wp,lp);
     if((msg==WM_PAINT||msg==WM_PRINTCLIENT)&&!GetWindowTextLength(w)){
         HDC h=wp?(HDC)wp:GetDC(w);
@@ -597,12 +673,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_COMMAND:
         if(HIWORD(wp)==EN_CHANGE){
             saveAddress();
+            if(!syncing&&GetFocus()==edit) suggest(w);
             refresh(w);
             static bool empty=true;
             bool next=GetWindowTextLength(edit)==0;
             if(next!=empty) InvalidateRect(edit,nullptr,FALSE);
             empty=next;
         }
+        if(HIWORD(wp)==EN_KILLFOCUS) dismiss(w);
         if(HIWORD(wp)==EN_SETFOCUS||HIWORD(wp)==EN_KILLFOCUS) refresh(w);
         return 0;
     case WM_CTLCOLOREDIT:
@@ -644,6 +722,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_MOUSEHWHEEL:{
         POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(w,&p);
+        if(dropdown&&p.y>=px(96)){
+            if(GET_WHEEL_DELTA_WPARAM(wp)>0) topRow=std::max(0,topRow-1);
+            else if(bottomRow(w)<int(results.size())) ++topRow;
+            chosen=-1;
+            InvalidateRect(w,nullptr,FALSE);
+            return 0;
+        }
         if(header&&p.y>=0&&p.y<px(46)){
             static int delta=0;
             delta+=GET_WHEEL_DELTA_WPARAM(wp)*(msg==WM_MOUSEWHEEL?-1:1);
@@ -668,7 +753,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(!slots.empty()&&!overStrip(w)) releaseSlots(w);
         break;
     case WM_MOUSEMOVE:
-        if(full&&pressed<0){
+        if(dropdown&&GET_Y_LPARAM(lp)>=px(96)){
+            int row=rowAt(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            if(row!=chosen){ chosen=row; InvalidateRect(w,nullptr,FALSE); }
+            if(row>=0) return 0;
+        }
+        if(full&&!dropdown&&pressed<0){
             int y=GET_Y_LPARAM(lp);
             if(y<px(8)&&!header){
                 reveal(w,true);
@@ -679,7 +769,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         [[fallthrough]];
     case WM_MOUSELEAVE:{
-        if(full&&msg==WM_MOUSELEAVE&&pressed<0){
+        if(full&&!dropdown&&msg==WM_MOUSELEAVE&&pressed<0){
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(w,&p);
@@ -696,10 +786,24 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         return 0;
     }
+    case WM_RBUTTONUP:{
+        int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);
+        if(header&&y>=px(46)&&y<px(96)&&x>addressEnd+px(106)){
+            dismiss(w);
+            POINT pt{x,y};
+            ClientToScreen(w,&pt);
+            int id=hit(x,y);
+            customize(w,pt,id>=toolBase&&id<tabBase?id-toolBase:-1);
+        }
+        return 0;
+    }
     case WM_CAPTURECHANGED: pressed=-1; return 0;
     case WM_MBUTTONDOWN:
     case WM_LBUTTONDOWN:{
         int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
+        int row=rowAt(w,x,y);
+        if(row>=0){ chosen=row; accept(w); return 0; }
+        dismiss(w);
         pressed=hit(x,y);
         if(pressed>=0) SetCapture(w);
         else if(msg==WM_LBUTTONDOWN) SetFocus(header&&y<px(96)&&x>=px(8)&&x<addressEnd?edit:w);
@@ -717,7 +821,22 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             else if(part==2){ tabs[index].muted=!tabs[index].muted; refresh(w); }
             else if(index!=active){ saveAddress(); activate(w,index); }
         } else if(msg==WM_LBUTTONUP){
+            if(id>=toolBase&&id<tabBase){
+                switch(buttons[id-toolBase]){
+                case 2: changeMode(w,1); break;
+                case 3:
+                    changeMode(w,0);
+                    std::erase_if(results,[](const Result& r){ return r.source!=Saved; });
+                    break;
+                case 4: newTab(w); break;
+                case 5: newTab(w,false,true); break;
+                case 6: fullscreen(w); break;
+                case 7: showMenu(w); break;
+                }
+                return 0;
+            }
             switch(id){
+            case selector: changeMode(w,(mode+1)%4); break;
             case 0: PostMessage(w,WM_CLOSE,0,0); break;
             case prev: case nextTab: scrollTabs(w,id==prev?-1:1); break;
             case 1: if(full){ fullscreen(w); break; } ShowWindow(w,IsZoomed(w)?SW_RESTORE:SW_MAXIMIZE); break;
@@ -757,6 +876,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
             g.DrawString(L"Press F11 to exit full screen",-1,&f,Gdiplus::RectF(x,y,px(284),px(44)),&fmt,&fg);
         }
+        if(header&&dropdown) drawResults(w,dc);
         EndPaint(w,&ps);
         return 0;
     }
@@ -785,10 +905,32 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     const DWORD roundCorners=2; // DWMWCP_ROUND on Windows 11
     DwmSetWindowAttribute(w,33,&roundCorners,sizeof(roundCorners));
     loadMarks();
+    if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"Browser",MB_ICONWARNING);
+    std::ifstream config(markFile().parent_path()/L"toolbar.txt");
+    for(auto& state:status){
+        int value;
+        if(config>>value&&value>=0&&value<=2) state=value;
+    }
+    applyTools(w,false);
     ShowWindow(w,show==SW_SHOWNORMAL?SW_MAXIMIZE:show);
     SetFocus(edit);
     MSG m;
     while(GetMessage(&m,nullptr,0,0)>0){
+        if(m.message==WM_KEYDOWN&&(m.hwnd==edit||((GetKeyState(VK_CONTROL)&0x8000)&&header&&m.wParam==VK_DOWN))){
+            bool ctrl=GetKeyState(VK_CONTROL)&0x8000;
+            if(m.wParam==VK_DOWN||m.wParam==VK_UP){
+                int direction=m.wParam==VK_DOWN?1:-1;
+                if(ctrl) changeMode(w,(mode+direction+4)%4);
+                else moveChoice(w,direction);
+                continue;
+            }
+            if(m.wParam==VK_ESCAPE){
+                if(dropdown) dismiss(w);
+                else if(mode){ activate(w,active); }
+                continue;
+            }
+            if(m.wParam==VK_RETURN){ accept(w); continue; }
+        }
         if(m.message==WM_KEYDOWN && m.wParam==VK_F11){
             if(!(m.lParam&(1L<<30))) fullscreen(w);
             continue;
@@ -805,6 +947,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 reveal(w,true);
                 SetFocus(edit);
                 SendMessage(edit,EM_SETSEL,0,-1);
+                if(m.wParam=='L') suggest(w);
                 continue;
             case VK_TAB: case VK_NEXT: case VK_PRIOR:{
                 bool back=m.wParam==VK_PRIOR||(m.wParam==VK_TAB&&shift);
@@ -823,6 +966,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         TranslateMessage(&m);
         DispatchMessage(&m);
     }
+    if(db) sqlite3_close(db);
     DeleteObject(ui);  DeleteObject(fieldBrush);
     Gdiplus::GdiplusShutdown(token);
     return 0;
