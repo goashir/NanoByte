@@ -1,0 +1,29 @@
+--- a/source/lexbor/css/syntax/parser.c
++++ b/source/lexbor/css/syntax/parser.c
+@@ -1179,2 +1179,10 @@
++        /* NanoByte, lexbor/lexbor#389. A number cannot start a nested
++         * selector. Drop this declaration and resume at its delimiter. */
++        case LXB_CSS_SYNTAX_TOKEN_NUMBER:
++        case LXB_CSS_SYNTAX_TOKEN_PERCENTAGE:
++        case LXB_CSS_SYNTAX_TOKEN_DIMENSION:
++            rule->phase = lxb_css_syntax_parser_block_declarations;
++            break;
++
+         case LXB_CSS_SYNTAX_TOKEN_IDENT:
+             if (lxb_css_syntax_tokenizer_lookup_colon(parser->tkz)) {
+@@ -1240,5 +1248,5 @@
+                                                          block->next, declr_ctx,
+                                                          LXB_CSS_SYNTAX_TOKEN_RC_BRACKET,
+-                                                         false, true);
++                                                         token->type != LXB_CSS_SYNTAX_TOKEN_IDENT, true);
+     if (declr_rule == NULL) {
+         return lxb_css_syntax_parser_failed(parser,
+@@ -1852,4 +1860,7 @@
+         default:
+-            if (rule->nested) {
++            if (rule->nested
++                && token->type != LXB_CSS_SYNTAX_TOKEN_NUMBER
++                && token->type != LXB_CSS_SYNTAX_TOKEN_DIMENSION
++                && token->type != LXB_CSS_SYNTAX_TOKEN_PERCENTAGE) {
+                 rule->phase = lxb_css_syntax_parser_declarations_end;
+             }

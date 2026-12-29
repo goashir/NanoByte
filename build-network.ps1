@@ -5,18 +5,21 @@ $prefix = "$root/install"
 $ssl = "$root/openssl-3.5.10"
 $sslFlags = 'mingw64 no-shared no-tests no-apps no-docs no-legacy no-engine no-dso no-module no-autoload-config no-makedepend -Os'
 $stamp = "$prefix/network.sha256"
-$key = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+$lexborPatch = "$PSScriptRoot/patches/lexbor-css-recovery.patch"
+$key = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash +
+       (Get-FileHash -LiteralPath $lexborPatch -Algorithm SHA256).Hash
 if ((Test-Path $stamp) -and (Get-Content $stamp) -eq $key -and
     (Test-Path "$prefix/lib/libcurl.a") -and (Test-Path "$prefix/lib/libzs.a") -and
     (Test-Path "$ssl/libssl.a") -and (Test-Path "$ssl/libcrypto.a") -and
     (Test-Path "$prefix/lib/libnghttp3.a") -and (Test-Path "$prefix/lib/libngtcp2.a") -and
-    (Test-Path "$prefix/lib/libngtcp2_crypto_ossl.a") -and (Test-Path "$prefix/include/curl/curl.h")) { return }
+    (Test-Path "$prefix/lib/libngtcp2_crypto_ossl.a") -and (Test-Path "$prefix/include/curl/curl.h") -and
+    (Test-Path "$prefix/lib/liblexbor_static.a") -and (Test-Path "$prefix/include/lexbor/html/html.h")) { return }
 
-function Get-NetworkSource($name, $url, $hash) {
+function Get-NetworkSource($name, $url, $hash, $timeout=180) {
     $file = "$root/$name.tar.gz"
     if ($url.EndsWith('.xz')) { $file = "$root/$name.tar.xz" }
     if (!(Test-Path $file) -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $hash) {
-        & curl.exe -fsSL --proto '=https' --retry 3 --max-time 180 -o $file $url
+        & curl.exe -fsSL --proto '=https' --retry 3 --max-time $timeout -o $file $url
         if ($LASTEXITCODE -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $hash) {
             throw "Could not verify $name"
         }
@@ -88,6 +91,12 @@ if (Test-Path "$PSScriptRoot/build/tools/cmake/data/bin/cmake.exe") {
 }
 Get-Command cmake.exe,ninja.exe,gcc.exe -ErrorAction Stop | Out-Null
 New-Item -ItemType Directory -Force $root | Out-Null
+# Pinned post-3.0 snapshot. Never build a moving branch or an unverified archive.
+$lexbor = '3a79abc17bacc2a4cec2cfa86caae8327b9d0865'
+Get-NetworkSource "lexbor-$lexbor" "https://codeload.github.com/lexbor/lexbor/tar.gz/$lexbor" '34fd9125c128a30e23ccf22488d2f4fbf4b6a9372c040a4ac09c22e2b4e0b904' 1200
+& git.exe -C $PSScriptRoot apply --no-index "--directory=build/deps/lexbor-$lexbor" $lexborPatch
+if ($LASTEXITCODE) { throw 'Cannot apply the Lexbor CSS recovery patch' }
+Build-NetworkLibrary "lexbor-$lexbor" @('-DLEXBOR_BUILD_SHARED=OFF','-DLEXBOR_BUILD_STATIC=ON')
 Get-NetworkSource 'zlib-1.4' 'https://zlib.net/zlib-1.4.tar.gz' '02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584'
 Get-NetworkSource 'curl-8.24.0' 'https://curl.se/download/curl-8.24.0.tar.xz' 'fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174'
 Build-NetworkLibrary 'zlib-1.4' @('-DZLIB_BUILD_TESTING=OFF','-DZLIB_BUILD_SHARED=OFF')
