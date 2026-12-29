@@ -151,11 +151,13 @@ void accept(HWND w){
     if(index<0){
         for(auto& h:history) if(h.url==q){ item.site=h; break; }
     }
+    tabs[active].googleSearch=item.source==Search||item.source==Google||
+        (index<0&&pageKind()==PageKind::Home&&q!=L"about:home"&&q!=L"about:newtab");
     syncing=true;
     SetWindowText(edit,item.site.url.c_str());
     syncing=false;
     SendMessage(edit,EM_SETSEL,0,-1);
-    if(item.source!=Google&&item.source!=Search&&mode!=2) remember(item.site);
+    if(!tabs[active].googleSearch&&mode!=2) remember(item.site);
 }
 void drawResults(HWND w,HDC dc){
     using namespace Gdiplus;

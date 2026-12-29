@@ -5,7 +5,7 @@ namespace windows {
 struct Transfer {
     DWORD version;
     POINT point;
-    bool priv, sound, muted;
+    bool priv, sound, muted, googleSearch;
     wchar_t address[32768];
     LONG ready;
 };
@@ -35,7 +35,7 @@ bool receive(LPWSTR args){
     if(!incoming) return false;
     CloseHandle(h);
     if(incoming->version!=1||incoming->address[32767]) return false;
-    tabs[0]={incoming->address,incoming->sound,incoming->muted,incoming->priv};
+    tabs[0]={incoming->address,incoming->sound,incoming->muted,incoming->priv,incoming->googleSearch};
     return true;
 }
 bool launch(HWND w,const Tab& tab,POINT p){
@@ -50,6 +50,7 @@ bool launch(HWND w,const Tab& tab,POINT p){
     data->priv=tab.privateMode;
     data->sound=tab.showSound;
     data->muted=tab.muted;
+    data->googleSearch=tab.googleSearch;
     std::copy(tab.address.begin(),tab.address.end(),data->address);
     wchar_t exe[32768]{};
     GetModuleFileName(nullptr,exe,std::size(exe));

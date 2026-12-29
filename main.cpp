@@ -27,6 +27,7 @@ constexpr LPCWSTR toolNames[]={L"Downloads",L"Protection",L"History",L"Bookmarks
 constexpr LPCWSTR glyphs[]={L"\uE896",L"\uEA18",L"\uE81C",L"\uE735",L"\uE710",L"\uE72E",L"\uE740",L"\uE713"};
 std::vector<int> buttons={0,1};
 int toolOffset(int i){return 76+36*(shown-1-i);}
+void placeAddress();
 void layout(HWND window);
 std::filesystem::path markFile();
 int status[8]={2,2}; // absent, disabled, enabled
@@ -78,8 +79,7 @@ void layout(HWND window) {
     width=r.right;
     shown=std::min(int(buttons.size()),std::max(0,(width-px(490))/px(36)));
     addressEnd=width-px(shown?175+36*shown:164);
-    int left=px(mode?98:45);
-    MoveWindow(edit,left,px(61),std::max(1,addressEnd-left-px(39)),px(21),TRUE);
+    placeAddress();
     InvalidateRect(window,nullptr,FALSE);
 }
 void scale(HWND window) {
@@ -188,7 +188,7 @@ void fullscreen(HWND w){
 }
 struct Tab {
     std::wstring address;
-    bool showSound=false, muted=false, privateMode=false;
+    bool showSound=false, muted=false, privateMode=false, googleSearch=false;
 };
 std::vector<Tab> tabs(1), closed;
 int active=0, first=0, pressed=-1;
@@ -254,11 +254,56 @@ void releaseSlots(HWND w){
     InvalidateRect(w,nullptr,FALSE);
 }
 void refresh(HWND w){
+    placeAddress();
     RECT r{0,0,width,px(96)};
     InvalidateRect(w,&r,FALSE);
 }
 std::set<std::wstring> bookmarks, privateMarks;
 auto& marks(){ return tabs[active].privateMode?privateMarks:bookmarks; }
+// The outermost slot is the page action. A saved star always occupies slot two.
+enum class PageKind { Home, Google, Site };
+constexpr int goAction=30, globeAction=31, installAction=32, star=7;
+struct AddressIcons {
+    PageKind kind=PageKind::Home;
+    bool saved=false;
+    int primary=goAction, secondary=-1;
+    int left=20;
+} icons;
+PageKind pageKind(){
+    if(mode==3||tabs[active].googleSearch) return PageKind::Google;
+    auto& value=tabs[active].address;
+    if(value.empty()||value==L"about:home"||value==L"about:newtab") return PageKind::Home;
+    auto protocol=value.find(L"://");
+    auto start=protocol==value.npos?0:protocol+3;
+    auto domain=value.substr(start,value.find_first_of(L"/:?#",start)-start);
+    for(auto& c:domain) c=wchar_t(towlower(c));
+    if(domain==L"google.com"||domain.ends_with(L".google.com")||domain==L"google")
+        return PageKind::Google;
+    if(protocol!=value.npos||domain==L"localhost"||
+        (domain.find(L'.')!=domain.npos&&domain.find(L' ')==domain.npos)) return PageKind::Site;
+    return PageKind::Home;
+}
+std::wstring markAddress(){
+    auto& value=tabs[active].address;
+    if(!value.empty()) return value;
+    return mode==3?L"https://www.google.com/":L"about:home";
+}
+void placeAddress(){
+    if(!edit||!addressEnd) return;
+    icons.kind=pageKind();
+    icons.saved=marks().contains(markAddress());
+    icons.primary=icons.kind==PageKind::Home?goAction:icons.kind==PageKind::Google?globeAction:
+                  icons.saved?installAction:star;
+    icons.secondary=icons.saved?star:icons.kind==PageKind::Site?installAction:-1;
+    icons.left=mode?98:GetWindowTextLength(edit)?45:20;
+    int left=px(icons.left);
+    int W=std::max(1,addressEnd-left-px(icons.secondary<0?37:61));
+    RECT r{};
+    GetWindowRect(edit,&r);
+    MapWindowPoints(nullptr,GetParent(edit),reinterpret_cast<POINT*>(&r),2);
+    if(r.left!=left||r.top!=px(61)||r.right-r.left!=W||r.bottom-r.top!=px(21))
+        MoveWindow(edit,left,px(61),W,px(21),TRUE);
+}
 std::filesystem::path markFile(){
     auto root=_wgetenv(L"LOCALAPPDATA");
     if(!root) return {};
@@ -279,8 +324,7 @@ void loadMarks(){
 }
 void saveMarks(HWND w);
 void toggleMark(HWND w){
-    const auto& address=tabs[active].address;
-    if(address.empty()){ SetFocus(edit); return; }
+    const auto address=markAddress();
     auto& list=marks();
     if(!list.erase(address)) list.insert(address);
     refresh(w);
@@ -388,15 +432,16 @@ void closeTab(HWND w,int index){
         refresh(w);
     }
 }
-constexpr int add=3, menu=4, prev=5, nextTab=6, star=7, back=8, forward=9, reload=10, selector=11, toolBase=12, tabBase=20;
+constexpr int add=3, menu=4, prev=5, nextTab=6, back=8, forward=9, reload=10, selector=11, toolBase=12, tabBase=40;
 int hit(int x,int y) {
     if(!header||x<0||x>=width||y<0) return -1;
     if(y>=px(46)){
         if(abs(y-px(71))>px(16)) return -1;
-        if(abs(x-addressEnd+px(20))<=px(14)) return star;
+        if(abs(x-addressEnd+px(17))<=px(12)) return icons.primary;
+        if(abs(x-addressEnd+px(41))<=px(12)) return icons.secondary;
         for(int i=0;i<3;i++)
             if(abs(x-addressEnd-px(22+i*34))<=px(16)) return back+i;
-        if(x>=px(10)&&x<px(mode?94:42)) return selector;
+        if(icons.left>20&&x>=px(10)&&x<px(mode?94:42)) return selector;
         for(int i=0;i<shown;i++) if(abs(x-width+px(toolOffset(i)))<=px(16)) return toolBase+i;
         return abs(x-width+px(27))<=px(16)?menu:-1;
     }
@@ -644,25 +689,45 @@ void drawChrome(HDC dc,HWND window){
         SolidBrush fg(0xffefe6ff);
         g.DrawString(modes[mode],-1,&title,RectF(21,57,65,28),&format,&fg);
         line(77,70,80,73); line(80,73,83,70);
-    }else{
+    }else if(icons.left>20){
         if(hover==selector) pill(12,57,29,28,8,0x22ffffff);
         g.DrawEllipse(&pen,21.f,64.f,11.f,11.f);
         line(31,74,36,79);
     }
-    if(hover==star) pill(end-34,57,28,28,8,0x22ffffff);
-    PointF points[10];
-    for(int k=0;k<10;++k){
-        float a=k*0.62831853f, r=k%2?4.6f:9.f;
-        points[k]={end-20+r*std::sin(a),71-r*std::cos(a)};
-    }
-    if(marks().contains(tabs[active].address)){
-        SolidBrush gold(0xffffce66);
-        g.FillPolygon(&gold,points,10);
-    }else{
-        pen.SetWidth(1.35f);
-        g.DrawPolygon(&pen,points,10);
-        pen.SetWidth(1.65f);
-    }
+    auto actionIcon=[&](int id,float x){
+        if(id<0) return;
+        if(hover==id) pill(x-12,58,24,26,7,0x24ffffff);
+        pen.SetWidth(1.4f);
+        pen.SetColor(ink);
+        if(id==goAction){
+            line(x-7,71,x+6,71);
+            line(x+1,66,x+6,71); line(x+1,76,x+6,71);
+        }else if(id==globeAction){
+            pen.SetColor(0xff3df2bd);
+            pen.SetWidth(1.2f);
+            g.DrawEllipse(&pen,x-7,64.f,14.f,14.f);
+            g.DrawEllipse(&pen,x-3.2f,64.f,6.4f,14.f);
+            line(x-7,71,x+7,71);
+        }else if(id==installAction){
+            line(x-4,65,x-7,65); line(x+4,65,x+7,65);
+            line(x-7,65,x-7,77); line(x+7,65,x+7,77);
+            line(x-7,77,x+7,77); line(x-7,74,x+7,74);
+            line(x,63,x,71); line(x-3,68,x,71); line(x+3,68,x,71);
+        }else{
+            PointF points[10];
+            for(int k=0;k<10;++k){
+                float a=k*0.62831853f, r=k%2?4.f:7.7f;
+                points[k]={x+r*std::sin(a),71-r*std::cos(a)};
+            }
+            if(icons.saved){
+                SolidBrush gold(0xffffce66);
+                g.FillPolygon(&gold,points,10);
+            }else g.DrawPolygon(&pen,points,10);
+        }
+    };
+    actionIcon(icons.primary,end-17);
+    actionIcon(icons.secondary,end-41);
+    pen.SetWidth(1.65f);
     if(shown){
         Font symbols(L"Segoe MDL2 Assets",16.f,FontStyleRegular,UnitPixel);
         format.SetAlignment(StringAlignmentCenter);
@@ -749,6 +814,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_COMMAND:
         if(HIWORD(wp)==EN_SETFOCUS&&library::visible()) ShowWindow(library::pane,SW_HIDE);
         if(HIWORD(wp)==EN_CHANGE){
+            if(!syncing) tabs[active].googleSearch=false;
             saveAddress();
             if(!syncing&&GetFocus()==edit) suggest(w);
             refresh(w);
@@ -900,7 +966,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             POINT pt{x,y};
             ClientToScreen(w,&pt);
             int id=hit(x,y);
-            customize(w,pt,id>=toolBase&&id<tabBase?id-toolBase:-1);
+            customize(w,pt,id>=toolBase&&id<toolBase+shown?id-toolBase:-1);
         }
         return 0;
     }
@@ -946,7 +1012,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             else if(part==2){ tabs[index].muted=!tabs[index].muted; refresh(w); }
             else if(index!=active){ saveAddress(); activate(w,index); }
         } else if(msg==WM_LBUTTONUP){
-            if(id>=toolBase&&id<tabBase){
+            if(id>=toolBase&&id<toolBase+shown){
                 switch(buttons[id-toolBase]){
                 case 0: library::show(w,library::Downloads); break;
                 case 2: library::show(w,library::History); break;
@@ -965,6 +1031,11 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             case 1: if(full){ fullscreen(w); break; } ShowWindow(w,IsZoomed(w)?SW_RESTORE:SW_MAXIMIZE); break;
             case 2: ShowWindow(w,SW_MINIMIZE); break;
             case add: newTab(w); break;
+            case goAction: SetFocus(edit); accept(w); break;
+            case globeAction: SetFocus(edit); suggest(w); break;
+            case installAction:
+                MessageBox(w,L"PWA installation is unavailable in this offline build.",L"Install app",MB_OK);
+                break;
             case star: toggleMark(w); break;
             case menu: showMenu(w); break;
             }
