@@ -22,6 +22,12 @@ void runLoop(HWND w){
         }
         if(m.message==WM_KEYDOWN){
             bool ctrl=GetKeyState(VK_CONTROL)&0x8000,shift=GetKeyState(VK_SHIFT)&0x8000;
+            if(internal()==2&&!library::visible()){
+                if(ctrl&&m.wParam=='F'){pageClick(w,65,L"");continue;}
+                if(settingsTyping&&m.hwnd==w&&m.wParam==VK_ESCAPE){
+                    settingsTyping=false;settingsQuery.clear();InvalidateRect(w,nullptr,FALSE);continue;
+                }
+            }
             if(m.wParam==VK_F5||(ctrl&&m.wParam=='R')){
                 if(!(m.lParam&(1L<<30))) reloadPage(w);
                 continue;
@@ -94,7 +100,7 @@ void runLoop(HWND w){
             case VK_OEM_PLUS: case VK_ADD: changeZoom(w,10); continue;
             case VK_OEM_MINUS: case VK_SUBTRACT: changeZoom(w,-10); continue;
             case '0': case VK_NUMPAD0: changeZoom(w,0); continue;
-            case 'D': toggleMark(w); continue;
+            case 'D': bookmarkEditor(w); continue;
             case 'T': newTab(w,shift); continue;
             case 'W': case VK_F4: closeTab(w,active); session::save(w); continue;
             case 'L': case 'A':

@@ -23,6 +23,12 @@ struct Tab {
     std::wstring group,location;
     std::vector<std::wstring> back,forward;
     Loading load;
+    bool pinned=false,sleeping=false,collapsed=false;
+    unsigned long long used=0,cpuTicks=0;
+    std::vector<unsigned> preview;
+    bool sameGroup(const Tab& other) const {
+        return !group.empty()&&group==other.group&&privateMode==other.privateMode;
+    }
 };
 extern std::vector<Tab> tabs, closed;
 extern int active;

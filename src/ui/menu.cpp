@@ -125,7 +125,7 @@ struct Popup {
             g.SetSmoothingMode(SmoothingModeAntiAlias);
             g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
             bool dark=layout.dark;
-            g.Clear(Color(dark?0xff222222:0xff2d2456));
+            g.Clear(Color(dark?appearance::paint(0xff222222):appearance::paint(0xff2d2456)));
             auto rounded=[&](int x,int y,int w,int ht,int radius,bool border){
                 GraphicsPath path;
                 int d=px(2*radius);
@@ -135,10 +135,10 @@ struct Popup {
                 path.AddArc(x,y+ht-d,d,d,90.f,90.f);
                 path.CloseFigure();
                 if(border){
-                    Pen outline(dark?0xff454545:0xff706493);
+                    Pen outline(dark?appearance::paint(0xff454545):appearance::paint(0xff706493));
                     g.DrawPath(&outline,&path);
                 }else{
-                    SolidBrush fill(dark?0xff414141:0xff493d73);
+                    SolidBrush fill(dark?appearance::paint(0xff414141):appearance::paint(0xff493d73));
                     g.FillPath(&fill,&path);
                 }
             };
@@ -171,7 +171,7 @@ struct Popup {
                 auto& item=layout.rows[i];
                 int top=layout.edge[i],bottom=layout.edge[i+1],cy=(top+bottom)/2;
                 if(!item.command){
-                    SolidBrush line(dark?0xff575757:i==4?0xffbe80ef:0xff594e81);
+                    SolidBrush line(dark?appearance::paint(0xff575757):i==4?appearance::paint(0xffbe80ef):appearance::paint(0xff594e81));
                     g.FillRectangle(&line,px(5),cy,W-2*px(5),1);
                     continue;
                 }
@@ -182,18 +182,18 @@ struct Popup {
                     for(int k=0;k<4;k++){
                         int x=px(5)+k*(W-px(10))/4;
                         if(i==hot&&k==3) rounded(x,top,(W-px(10))/4,bottom-top,5,false);
-                        SolidBrush color(k<3?0xff898989:0xfffafafa);
+                        SolidBrush color(k<3?appearance::paint(0xff898989):appearance::paint(0xfffafafa));
                         g.DrawString(icons[k],-1,&glyph,RectF(x,top,(W-px(10))/4,bottom-top),&fmt,&color);
                     }
                     continue;
                 }
                 RectF rect(float(px(13)),float(top),float(W-2*px(13)),float(bottom-top));
-                SolidBrush fg(layout.enabled(i)?0xfffaf8ff:dark?0xff929292:0xffa097ba);
-                SolidBrush hint(layout.enabled(i)?dark?0xffcecece:0xffc2b9ec:0xff999999);
+                SolidBrush fg(layout.enabled(i)?appearance::paint(0xfffaf8ff):dark?appearance::paint(0xff929292):appearance::paint(0xffa097ba));
+                SolidBrush hint(layout.enabled(i)?dark?appearance::paint(0xffcecece):appearance::paint(0xffc2b9ec):appearance::paint(0xff999999));
                 fmt.SetAlignment(StringAlignmentNear);
                 g.DrawString(item.command==12&&full?L"Exit Fullscreen":item.name.c_str(),-1,&face,rect,&fmt,&fg);
                 if(!item.shortcut.empty()&&item.shortcut[0]==L'\u203A'){
-                    Pen arrow(0xffaaa1ca,1.2f);
+                    Pen arrow(appearance::paint(0xffaaa1ca),1.2f);
                     int x=W-px(23);
                     g.DrawLine(&arrow,x,cy-px(5),x+px(5),cy);
                     g.DrawLine(&arrow,x+px(5),cy,x,cy+px(5));

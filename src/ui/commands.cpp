@@ -20,7 +20,8 @@ void selectTabs(HWND w,int i,bool shift){
     refresh(w);
 }
 void tabMenu(HWND w,int i,POINT pt){
-    if(!tabs[i].selected&&i!=active) activate(w,i);
+    int previous=active;
+    if(!tabs[i].selected&&i!=active){ saveAddress(); activate(w,i); }
     auto chosen=[&](int k){return k==active||tabs[k].selected;};
     std::vector<MenuRow> rows={
         {21,L"New Tab",L"Ctrl+T"},{22,L"Duplicate Selected",L""},{23,L"Move to New Window",L""},
@@ -29,7 +30,40 @@ void tabMenu(HWND w,int i,POINT pt){
         {29,L"Copy Clean URL",L""},{30,L"Bookmark Selected",L""},{31,L"Search Tabs",L"Ctrl+Shift+K"},
         {32,L"Recently Closed",L"\u203A"},{0,L"",L""},{33,L"Close Tabs to Left",L""},
         {34,L"Close Tabs to Right",L""},{35,L"Close Other Tabs",L""},{36,L"Close Selected",L""}};
+    rows.insert(rows.begin()+3,{{51,tabs[i].pinned?L"Unpin Tab":L"Pin Tab",L""},
+        {58,L"Tab tools",L"\u203A"},{54,L"Move to Open Window",L"\u203A"}});
+    if(!tabs[i].group.empty()){
+        rows.insert(rows.begin()+6,{{55,tabs[i].collapsed?L"Expand Group":L"Collapse Group",L""},
+            {56,L"Merge Group Into...",L""}});
+    }
     int cmd=trackPopup(w,pt,rows,275);
+    if(cmd==58){
+        std::vector<MenuRow> tools={{52,L"Sleep Other Tabs",L""},{53,L"Close Duplicate Tabs",L""}};
+        if(previous!=i) tools.insert(tools.begin(),{57,L"Sleep This Tab",L""});
+        cmd=trackPopup(w,pt,tools,260);
+    }
+    if(cmd==57){activate(w,previous);sleepTab(w,i);return;}
+    if(cmd==51){tabs[i].pinned=!tabs[i].pinned;activate(w,i);return;}
+    if(cmd==52){for(int k=0;k<count();k++) sleepTab(w,k);return;}
+    if(cmd==53){
+        std::set<std::wstring> urls{tabs[active].location};
+        for(int k=count()-1;k>=0;k--){
+            auto& t=tabs[k];
+            if(k!=active&&!t.pinned&&t.privateMode==tabs[active].privateMode&&!t.location.empty()&&!urls.insert(t.location).second) closeTab(w,k);
+        }
+        return;
+    }
+    if(cmd==54){moveToPeer(w,i,pt);return;}
+    if(cmd==55){
+        bool fold=!tabs[i].collapsed;
+        int representative=i;
+        for(int k=0;k<count();k++) if(tabs[k].sameGroup(tabs[i])){
+            representative=std::min(k,representative);tabs[k].collapsed=fold;
+        }
+        activate(w,representative);return;
+    }
+    bool merge=cmd==56;
+    if(merge) cmd=25;
     if(!cmd) return;
     if(cmd==21) newTab(w);
     if(cmd==22){
@@ -45,8 +79,8 @@ void tabMenu(HWND w,int i,POINT pt){
         int color=0;
         if(cmd==25){
             std::map<std::wstring,int> groups;
-            for(auto& t:tabs) if(!t.group.empty()&&t.privateMode==tabs[i].privateMode) groups[t.group]=t.color;
-            if(groups.empty()){cmd=24;}
+            for(auto& t:tabs) if((!merge||t.group!=old)&&!t.group.empty()&&t.privateMode==tabs[i].privateMode) groups[t.group]=t.color;
+            if(groups.empty()){if(merge){MessageBeep(MB_ICONWARNING);return;}cmd=24;}
             else{
                 std::vector<MenuRow> choices;
                 for(auto& pair:groups) choices.push_back({100+int(choices.size()),pair.first,L""});
@@ -67,11 +101,15 @@ void tabMenu(HWND w,int i,POINT pt){
         for(int k=0;k<count();k++){
             auto& t=tabs[k];
             if(t.privateMode!=tabs[i].privateMode) continue;
-            if((cmd==27&&!old.empty())?t.group==old:chosen(k)){
+            if(((merge||cmd==27)&&!old.empty())?t.group==old:chosen(k)){
                 session::mark(w);
-                t.group=title; t.color=color;
+                t.collapsed=false;t.group=title; t.color=color;
             }
         }
+    }
+    if(cmd>=24&&cmd<=27){
+        for(auto& t:tabs) if(t.group==tabs[i].group) t.collapsed=false;
+        mapTabs();follow=true;
     }
     if(cmd==28) for(auto& t:tabs) t.selected=true;
     if(cmd==29) copyText(w,cleanUrl(tabs[i].address));
@@ -102,7 +140,7 @@ void addressMenu(HWND w,POINT pt){
     }
     if(id==25) copyText(w,cleanUrl(inputText()));
     if(id==26) SendMessage(edit,EM_SETSEL,0,-1);
-    if(id>=27){engine=id-27;preferences(w);changeMode(w,3);}
+    if(id>=27){engine=id-27;appearance::save();preferences(w);changeMode(w,3);}
 }
 
 
@@ -173,12 +211,14 @@ void pageMenu(HWND w,POINT p){
         {-1,L"Move Section to Mini Window",L"Beta"},{0,L"",L""},
         {-1,L"View Page Source",L"Ctrl+U"},{-1,L"Inspect",L"F12"},
         {0,L"",L""},{-1,L"Translate This Page",L""},
+        {44,L"Site information and permissions",L""},
         {42,L"Downloads",L"Ctrl+J"},{43,L"Extensions",L"\u203A"}
     },323);
     if(cmd==40) toggleMark(w);
     if(cmd==41) saveScreenshot(w);
     if(cmd==42) library::show(w,library::Downloads);
     if(cmd==43) manageTools(w,p);
+    if(cmd==44) appearance::site(w);
 }
 
 

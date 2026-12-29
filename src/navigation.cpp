@@ -28,6 +28,7 @@ void tickLoads(HWND w,web::Time now){
             RECT bar{0,px(91),addressEnd,px(96)};
             InvalidateRect(w,&bar,FALSE);
         }
+        if(!stripMap.empty()){refresh(w);continue;}
         if((animations||!load)&&i>=first&&i<first+strip.visible){
             int left=strip.left+(i-first)*strip.step;
             RECT icon{left,px(12),left+px(32),px(35)};
@@ -66,6 +67,11 @@ std::wstring searchUrl(std::wstring q){
     for(int i=0;i<3;i++) if(q.starts_with(i==0?L"!g ":i==1?L"!b ":L"!d ")){
         provider=i; q.erase(0,3); break;
     }
+    if(provider>=3){
+        auto url=appearance::providers[provider-3].second;
+        url.replace(url.find(L"%s"),2,encoded(q));
+        return url;
+    }
     return urls[provider]+encoded(q);
 }
 void navigate(HWND w,std::wstring url,bool record){
@@ -76,6 +82,7 @@ void navigate(HWND w,std::wstring url,bool record){
         if(t.back.size()>100) t.back.erase(t.back.begin());
         t.forward.clear();
     }
+    t.preview.clear();
     t.location=url;
     t.address=url;
     t.googleSearch=false;

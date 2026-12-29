@@ -32,7 +32,7 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
         if(url.empty()){
             RECT label=r;
             label.left+=px(3);
-            SetTextColor(h,RGB(177,168,198));
+            SetTextColor(h,appearance::color(RGB(177,168,198)));
             DrawText(h,L"Search or enter address",-1,&label,DT_SINGLELINE|DT_END_ELLIPSIS|DT_VCENTER);
         }else{
             size_t start=url.starts_with(L"https://")?8:url.starts_with(L"http://")?7:0;
@@ -46,9 +46,9 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
                 x+=size.cx;
             };
             std::wstring_view v(url);
-            draw(v.substr(0,start),RGB(156,147,178));
-            draw(v.substr(start,end-start),RGB(249,245,255));
-            if(end!=url.npos) draw(v.substr(end),RGB(156,147,178));
+            draw(v.substr(0,start),appearance::color(RGB(156,147,178)));
+            draw(v.substr(start,end-start),appearance::color(RGB(249,245,255)));
+            if(end!=url.npos) draw(v.substr(end),appearance::color(RGB(156,147,178)));
         }
         RestoreDC(h,saved);
         if(layer) BitBlt(dest,0,0,r.right,r.bottom,layer,0,0,SRCCOPY);
@@ -62,6 +62,17 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
 bool firstFrameReady=false;
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg){
+    case WM_CHAR:
+        if(settingsTyping&&internal()==2){
+            if(wp==8&&!settingsQuery.empty()) settingsQuery.pop_back();
+            if(wp>=32&&settingsQuery.size()<128) settingsQuery+=wchar_t(wp);
+            scrollPage=0;InvalidateRect(w,nullptr,FALSE);return 0;
+        }
+        break;
+    case WM_COPYDATA: return peerMessage(w,(HWND)wp,(COPYDATASTRUCT*)lp);
+    case WM_CLOSE:
+        if(count()>1&&MessageBox(w,(L"Close all "+std::to_wstring(count())+L" tabs?").c_str(),L"Close window",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return 0;
+        break;
     case library::ready: library::complete(); return 0;
     case WM_NCCALCSIZE:
         if(wp && !full && IsZoomed(w)){
@@ -83,6 +94,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         ((MINMAXINFO*)lp)->ptMinTrackSize={px(480),px(200)};
         return 0;
     case WM_SETTINGCHANGE:
+        if(appearance::theme==2) appearance::apply(w);
         if(edit&&(wp==SPI_SETNONCLIENTMETRICS||wp==SPI_SETCLIENTAREAANIMATION)){
             scale(w);
             library::arrange();
@@ -117,13 +129,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(HIWORD(wp)==EN_SETFOCUS||HIWORD(wp)==EN_KILLFOCUS){InvalidateRect(edit,nullptr,FALSE);refresh(w);}
         return 0;
     case WM_CTLCOLOREDIT:
-        SetTextColor((HDC)wp,RGB(240,235,255));
+        SetTextColor((HDC)wp,appearance::color(RGB(240,235,255)));
         SetBkColor((HDC)wp,field);
         return (LRESULT)fieldBrush;
     case WM_ACTIVATE:
         tooltip::hide(w);
-        if(LOWORD(wp)!=WA_INACTIVE&&firstFrameReady){
-            loadMarks();
+        if(LOWORD(wp)!=WA_INACTIVE&&firstFrameReady&&IsWindowEnabled(w)&&(!lp||GetWindow((HWND)lp,GW_OWNER)!=w)){
+            loadMarks();readTree();
             reloadHistory();
             if(library::visible()) library::filter();
             refresh(w);
@@ -421,6 +433,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 1;
     }
     case WM_PAINT:{
+        auto cpu=cpuTime();
         PAINTSTRUCT ps;
         HDC dc=BeginPaint(w,&ps);
         RECT r=ps.rcPaint;
@@ -430,6 +443,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(r.bottom>r.top) paintContent(w,dc,r);
         EndPaint(w,&ps);
+        tabs[active].cpuTicks+=cpuTime()-cpu;
         if(!IsRectEmpty(&ps.rcPaint)) firstFrameReady=true;
         return 0;
     }

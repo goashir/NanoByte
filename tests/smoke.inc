@@ -1,3 +1,83 @@
+    if(options==L"--peer-host"){
+        navigate(w,L"https://remote.example/");
+        newTab(w,false,true);navigate(w,L"https://secret.example/");
+        activate(w,0);
+        auto until=GetTickCount64()+10000;
+        while(count()<3&&GetTickCount64()<until){
+            MSG msg{};
+            while(PeekMessage(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessage(&msg);
+            MsgWaitForMultipleObjects(0,nullptr,FALSE,15,QS_ALLINPUT);
+        }
+        bool ok=count()==3&&tabs[active].location==L"https://moved.example/"&&tabs[active].zoom==130;
+        DestroyWindow(w);return ok?0:105;
+    }
+    if(options==L"--peer-client"){
+        std::vector<Result> found;
+        for(int i=0;i<80;i++){
+            found.clear();peerTabs(w,found,L".example/");
+            if(!found.empty()) break;
+            Sleep(40);
+        }
+        if(found.size()!=1||found.front().site.url!=L"https://remote.example/") return 106;
+        newTab(w);navigate(w,L"https://moved.example/");tabs[active].zoom=130;
+        extern bool transferCheck(HWND,HWND);
+        if(!transferCheck(w,found[0].peer)||count()!=1||!closed.empty()) return 107;
+        DestroyWindow(w);return 0;
+    }
+    extern bool treeCheck(HWND);
+    if(options==L"--workspace"){
+        if(!treeCheck(w)) return 108;
+        navigate(w,L"https://first.test/");
+        newTab(w);navigate(w,L"https://second.test/");
+        tabs[active].pinned=true;activate(w,active);
+        if(active!=0||!tabs[0].pinned) return 91;
+        newTab(w);activate(w,0);activate(w,2);closeTab(w,2);
+        if(active!=0) return 92;
+        tabs[0].group=tabs[1].group=L"Test";
+        tabs[0].collapsed=tabs[1].collapsed=true;
+        mapTabs();
+        if(displayed()!=1) return 93;
+        activate(w,1);
+        if(displayed()!=2) return 94;
+        sleepTab(w,0);
+        if(!tabs[0].sleeping) return 95;
+        activate(w,0);
+        if(tabs[0].sleeping) return 96;
+        remember({L"Frequent",L"https://frequent.test/"});
+        remember({L"Frequent",L"https://frequent.test/"});
+        auto site=findSite(L"https://frequent.test/");
+        if(!site||site->score<1.9||site->day.empty()) return 97;
+        for(auto q:{L"@tabs first",L"@history frequent"}){
+            SetWindowText(edit,q);SendMessage(edit,EM_SETSEL,0,0);suggest(w);
+            if(results.empty()) return 98;
+        }
+        appearance::providers.push_back({L"Example",L"https://test.local/?q=%s"});
+        engine=3;
+        if(searchUrl(L"two words")!=L"https://test.local/?q=two%20words") return 99;
+        appearance::theme=1;appearance::accent=1;appearance::apply(w);appearance::save();
+        SetWindowPos(w,nullptr,0,0,px(1060),px(830),SWP_NOACTIVATE);
+        openPage(w,2);
+        Surface canvas;
+        auto screen=GetDC(w);
+        auto h=canvas.acquire(screen,width,px(830));
+        ReleaseDC(w,screen);
+        paintHeader(w,h);paintContent(w,h,{0,px(96),width,px(830)});
+        if(tabs[active].preview.empty()||!preview(h,L"build/light.png",px(830))) return 100;
+        pageClick(w,65,L"");
+        SendMessage(w,WM_CHAR,L't',0);
+        if(settingsQuery!=L"t") return 101;
+        DestroyWindow(w);return 0;
+    }
+    if(options==L"--restore-layout"){
+        if(!restored||count()!=2||!tabs[0].pinned||tabs[0].zoom!=100) return 110;
+        DestroyWindow(w);return 0;
+    }
+    if(options==L"--persistence"){
+        if(appearance::theme!=1||!appearance::light||engine!=3) return 102;
+        if(!findSite(L"https://frequent.test/")) return 103;
+        if(!treeCheck(w)) return 109;
+        DestroyWindow(w);return 0;
+    }
     if(options==L"--close-last"){
         navigate(w,L"https://closed-last.test/");
         closeTab(w,0);

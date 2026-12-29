@@ -24,6 +24,8 @@ void tabMenu(HWND,int,POINT);
 void overflowMenu(HWND,POINT);
 
 namespace library {
+void recolor();
+void simulate(HWND);
 enum Page { Downloads, Bookmarks, History };
 constexpr UINT ready=WM_APP+47;
 extern HWND pane,query;
@@ -64,4 +66,18 @@ void tick(HWND);
 bool lifted(int,bool);
 int delta(bool);
 int shift(int,bool);
+}
+void bookmarkEditor(HWND);
+void bookmarkTree(HWND);
+void readTree();
+void clearPrivateTree();
+
+extern std::wstring settingsQuery;
+extern bool settingsTyping;
+extern int settingsSection;
+inline unsigned long long cpuTime(){
+    FILETIME creation{},exit{},kernel{},user{};
+    GetThreadTimes(GetCurrentThread(),&creation,&exit,&kernel,&user);
+    auto ticks=[](FILETIME t){return (ULONGLONG(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+    return ticks(kernel)+ticks(user);
 }

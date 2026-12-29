@@ -18,6 +18,7 @@ struct Result {
     Source source;
     Site site;
     int tab=-1;
+    HWND peer=nullptr;
     int height() const { return px(source==Google?32:34); }
 };
 extern std::vector<Result> results;
@@ -37,3 +38,6 @@ void completeInput();
 void drawResults(HWND,HDC);
 void releaseIcons();
 Gdiplus::Bitmap* favicon(std::wstring);
+void peerTabs(HWND,std::vector<Result>&,const std::wstring&);
+void switchPeer(HWND,const Result&);
+std::wstring savedTitle(const std::wstring&);

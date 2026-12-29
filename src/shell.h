@@ -16,7 +16,7 @@
 #include <map>
 #include <sstream>
 
-constexpr COLORREF page=RGB(28,27,34), field=RGB(25,22,37);
+inline COLORREF page=RGB(28,27,34), field=RGB(25,22,37);
 extern HBRUSH fieldBrush;
 extern HWND edit;
 extern HFONT ui, headingFont;
@@ -78,7 +78,12 @@ constexpr int add=3, menu=4, prev=5, nextTab=6, back=8, forward=9, reload=10, se
 constexpr unsigned colors[]={0xffaf8aff,0xff51c8ff,0xff6eddb1,0xffffbd62,0xffff7e98,0xffcf84ec};
 extern int first,pressed,frozenCount;
 extern bool follow;
-inline int slotCount(){ return frozenCount?frozenCount:count(); }
+inline std::vector<int> stripMap;
+inline int displayed(){return stripMap.empty()?count():int(stripMap.size());}
+inline int slotCount(){ return frozenCount?frozenCount:displayed(); }
+void mapTabs();
+void sleepTab(HWND,int);
+int mostRecent(int fallback);
 struct Strip {
     int available=std::max(px(100),width-px(225));
     bool overflow=slotCount()>available/px(96);
@@ -87,10 +92,14 @@ struct Strip {
     int step=std::min(px(225),(available-(overflow?px(56):0))/visible);
     int right=left+visible*step;
     int plus=right+(overflow?px(28):0);
-    int index(int j) const { return first+j<count()?first+j:-1; }
+    int index(int j) const { if(first+j>=displayed()) return -1;
+        return stripMap.empty()?first+j:stripMap[first+j]; }
     Strip(){
         first=std::clamp(first,0,slotCount()-visible);
-        if(follow&&!frozenCount) first=std::clamp(first,active-visible+1,active);
+        if(follow&&!frozenCount){
+            int focus=stripMap.empty()?active:int(std::find(stripMap.begin(),stripMap.end(),active)-stripMap.begin());
+            if(focus<displayed()) first=std::clamp(first,focus-visible+1,focus);
+        }
         follow=false;
     }
 };
@@ -152,4 +161,21 @@ namespace session {
     void mark(HWND);
     void save(HWND,bool done=false);
     int start(HWND,bool restore,bool explicitRequest);
+}
+void moveToPeer(HWND,int,POINT);
+bool dropOnPeer(HWND,int,POINT);
+LRESULT peerMessage(HWND,HWND,const COPYDATASTRUCT*);
+
+namespace appearance {
+extern int theme,accent;
+extern bool light;
+COLORREF color(COLORREF);
+unsigned paint(unsigned);
+void apply(HWND);
+void load();
+void save();
+void manage(HWND);
+void site(HWND);
+extern std::vector<std::pair<std::wstring,std::wstring>> providers;
+LPCWSTR provider();
 }

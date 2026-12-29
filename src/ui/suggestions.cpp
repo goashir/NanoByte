@@ -56,33 +56,46 @@ void suggest(HWND w){
     auto q=inputText();
     if(!q.empty()&&SendMessage(edit,EM_GETSEL,0,0)==MAKELONG(0,int(q.size()))) q.clear();
     std::vector<Result> next;
+    int scope=mode;
+    if(!mode){
+        for(auto [prefix,value]:{std::pair{L"@tabs",2},std::pair{L"@history",1},std::pair{L"@bookmarks",4}}){
+            size_t length=wcslen(prefix);
+            if(q==prefix||q.starts_with(std::wstring(prefix)+L" ")){
+                scope=value;q.erase(0,length+1);break;
+            }
+        }
+    }
     auto match=[&](auto& site){return contains(site.url,q)||contains(site.title,q);};
-    bool about=mode==0&&_wcsnicmp(q.c_str(),L"about:",6)==0;
+    bool about=scope==0&&_wcsnicmp(q.c_str(),L"about:",6)==0;
     if(about){
         auto term=q.substr(6);
         for(int i=0;i<int(std::size(pages));++i)
             if(contains(pages[i],term)||contains(pageNames[i],term))
                 next.push_back({InternalPage,{pageNames[i],std::wstring(L"about:")+pages[i]},i});
-    }else if(mode==0){
+    }else if(scope==0||scope==4){
         for(auto& url:marks()){
-            if(auto site=findSite(url)){
-                if(match(*site)) next.push_back({Saved,*site});
-            }else if(contains(url,q)) next.push_back({Saved,{host(url),url}});
+            Site item{savedTitle(url),url};
+            if(auto site=findSite(url)) item.score=site->score;
+            if(match(item)) next.push_back({Saved,item});
         }
     }
-    if(!about&&(mode==0||mode==1)){
+    if(!about&&(scope==0||scope==1)){
         for(auto& h:history)
-            if(match(h)&&(mode||!marks().contains(h.url))) next.push_back({Visit,h});
+            if(match(h)&&(scope||!marks().contains(h.url))) next.push_back({Visit,h});
     }
-    if(mode==2){
+    if(scope==0) std::stable_sort(next.begin(),next.end(),[](auto& a,auto& b){return a.site.score>b.site.score;});
+    if(scope==2||(!about&&!scope&&!q.empty())){
+        std::vector<Result> open;
         for(int i=0;i<count();++i){
             if(i==active||tabs[i].privateMode!=tabs[active].privateMode) continue;
             auto& url=tabs[i].address;
             Site item{url.empty()?L"New Tab":host(url),url};
-            if(match(item)) next.push_back({OpenTab,item,i});
+            if(match(item)) open.push_back({OpenTab,{L"Switch to tab  /  "+item.title,url},i});
         }
+        peerTabs(w,open,q);
+        next.insert(next.begin(),open.begin(),open.end());
     }
-    if(!about&&(mode==0||mode==3)&&!q.empty()){
+    if(!about&&(scope==0||scope==3)&&!q.empty()){
         next.insert(next.begin(),Result{Search,{q,q}});
         int pos=std::min(7,int(next.size()));
         std::vector<std::wstring> phrases={q};
@@ -97,7 +110,7 @@ void suggest(HWND w){
             next.insert(next.begin()+pos+i-1,Result{Google,{phrases[i],phrases[i]}});
     }
     // Publish only the completed list, keeping the previous frame visible during filtering.
-    std::erase_if(next,[](auto& r){return suppressed.contains(r.site.url);});
+    std::erase_if(next,[](auto& r){return r.source!=OpenTab&&suppressed.contains(r.site.url);});
     results.swap(next);
     chosen=-1;
     topRow=0;
@@ -149,9 +162,11 @@ void accept(HWND w){
     Result item=index>=0?results[index]:Result{mode==3?Google:Visit,{host(q),q}};
     if(item.source==InternalPage){ navigate(w,item.site.url); return; }
     if(item.source==OpenTab){
-        if(item.tab<count()) activate(w,item.tab);
+        if(item.peer) switchPeer(w,item);
+        else if(item.tab>=0&&item.tab<count()) activate(w,item.tab);
         return;
     }
+    if(index<0&&(q.starts_with(L"@tabs")||q.starts_with(L"@history")||q.starts_with(L"@bookmarks"))) return;
     if(mode==2||item.site.url.empty()) return;
     if(index<0&&mode==0&&item.site.url.starts_with(L"about:")){
         navigate(w,item.site.url);
@@ -245,7 +260,7 @@ void drawResults(HWND w,HDC dc){
     wchar_t initials[visibleRows]{};
     {
         Graphics g(h);
-        g.Clear(Color(0xff1c1b22));
+        g.Clear(Color(appearance::paint(0xff1c1b22)));
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         auto box=[&](int x,int y,int width,int ht,int r,ARGB color,bool border=false){
             GraphicsPath path;
@@ -257,15 +272,15 @@ void drawResults(HWND w,HDC dc){
             path.CloseFigure();
             SolidBrush bg(color);
             g.FillPath(&bg,&path);
-            if(border){ Pen edge(0xff726497); g.DrawPath(&edge,&path); }
+            if(border){ Pen edge(appearance::paint(0xff726497)); g.DrawPath(&edge,&path); }
         };
-        box(1,1,W-3,height-3,10,0xff2e2557,true);
+        box(1,1,W-3,height-3,10,appearance::paint(0xff2e2557),true);
         int y=px(6);
         for(int i=topRow;i<end;++i){
             auto& r=results[i];
             int ht=r.height();
             y+=heading(i);
-            if(i==chosen||(chosen<0&&r.source==Search)) box(px(6),y,W-px(12),ht,7,0xff483d72);
+            if(i==chosen||(chosen<0&&r.source==Search)) box(px(6),y,W-px(12),ht,7,appearance::paint(0xff483d72));
             if(r.source!=InternalPage&&r.source!=Google&&r.source!=Search){
                 auto name=host(r.site.url);
                 int iy=y+(ht-px(16))/2;
@@ -273,7 +288,7 @@ void drawResults(HWND w,HDC dc){
                 else{
                     unsigned hash=0;
                     for(auto c:name) hash=hash*31+c;
-                    constexpr ARGB colors[]={0xff9262de,0xff2c80b9,0xffb94574,0xff287f80,0xff6859c7};
+                    const ARGB colors[]={appearance::paint(0xff9262de),appearance::paint(0xff2c80b9),appearance::paint(0xffb94574),appearance::paint(0xff287f80),appearance::paint(0xff6859c7)};
                     box(px(15),iy,px(16),px(16),5,colors[hash%5]);
                     initials[i-topRow]=name.empty()?L'?':wchar_t(towupper(name[0]));
                 }
@@ -286,22 +301,22 @@ void drawResults(HWND w,HDC dc){
         auto& r=results[i];
         int ht=r.height(),head=heading(i);
         if(head){
-            label(section(i)==2?std::wstring(engines[engine])+L" suggestions":r.source==InternalPage?L"Browser pages":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
-                  fonts.body,0xffede7ff,px(12),y,head,W-px(24));
+            label(section(i)==2?std::wstring(appearance::provider())+L" suggestions":r.source==InternalPage?L"Browser pages":mode==2?L"Open tabs":mode==1?L"History":L"Browser Suggest",
+                  fonts.body,appearance::paint(0xffede7ff),px(12),y,head,W-px(24));
             y+=head;
         }
         int x=px(44), room=W-x-px(14);
         if(r.source==Google||r.source==Search){
             bool primary=r.source==Search;
-            label(primary?L"\uE721":std::wstring(1,engines[engine][0]),primary?fonts.icon:fonts.body,0xffcbc1e6,px(16),y,ht,px(22));
-            label(r.site.title+(primary?std::wstring(L"  —  Search with ")+engines[engine]:L""),primary?ui:fonts.body,
-                  primary?0xfffaf7ff:0xffc7bcdf,x,y,ht,room);
+            label(primary?L"\uE721":std::wstring(1,appearance::provider()[0]),primary?fonts.icon:fonts.body,appearance::paint(0xffcbc1e6),px(16),y,ht,px(22));
+            label(r.site.title+(primary?std::wstring(L"  —  Search with ")+appearance::provider():L""),primary?ui:fonts.body,
+                  primary?appearance::paint(0xfffaf7ff):appearance::paint(0xffc7bcdf),x,y,ht,room);
         }else{
-            if(r.source==InternalPage) label(pageIcons[r.tab],fonts.icon,0xffc7a6ff,px(14),y,ht,px(20),DT_CENTER);
+            if(r.source==InternalPage) label(pageIcons[r.tab],fonts.icon,appearance::paint(0xffc7a6ff),px(14),y,ht,px(20),DT_CENTER);
             if(auto initial=initials[i-topRow])
-                label({&initial,1},fonts.body,0xffffffff,px(15),y,ht,px(16),DT_CENTER);
+                label({&initial,1},fonts.body,appearance::paint(0xffffffff),px(15),y,ht,px(16),DT_CENTER);
             if(r.source==Saved){
-                label(L"\uE735",fonts.icon,0xffffce66,x,y,ht,px(20));
+                label(L"\uE735",fonts.icon,appearance::paint(0xffffce66),x,y,ht,px(20));
                 x+=px(20); room-=px(20);
             }
             std::wstring_view url=r.site.url;
@@ -311,9 +326,9 @@ void drawResults(HWND w,HDC dc){
             SelectObject(h,ui);
             GetTextExtentPoint32W(h,r.site.title.data(),int(r.site.title.size()),&size);
             int span=std::min(room*58/100,int(size.cx)+px(4));
-            label(r.site.title,ui,0xfff6f2ff,x,y,ht,span);
-            label(L"—",fonts.body,0xff9f94bd,x+span,y,ht,px(20));
-            label(url,fonts.body,0xff54e3f2,x+span+px(20),y,ht,room-span-px(20));
+            label(r.site.title,ui,appearance::paint(0xfff6f2ff),x,y,ht,span);
+            label(L"—",fonts.body,appearance::paint(0xff9f94bd),x+span,y,ht,px(20));
+            label(url,fonts.body,appearance::paint(0xff54e3f2),x+span+px(20),y,ht,room-span-px(20));
         }
         y+=ht;
     }

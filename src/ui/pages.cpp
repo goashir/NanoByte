@@ -1,3 +1,4 @@
+#include <array>
 #include "about.h"
 #include "controls.h"
 #include "../navigation.h"
@@ -9,12 +10,12 @@ INT_PTR CALLBACK promptProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowLongPtr(w,GWLP_USERDATA,lp);
         SetWindowText(w,p->title);
         SetDlgItemText(w,101,p->value.c_str());
-        SendDlgItemMessage(w,101,EM_LIMITTEXT,42,0);
+        SendDlgItemMessage(w,101,EM_LIMITTEXT,wcsstr(p->title,L"HTTPS")?2047:42,0);
         return TRUE;
     }
     if(msg==WM_COMMAND&&LOWORD(wp)==IDOK){
-        wchar_t value[50]{};
-        GetDlgItemText(w,101,value,50);
+        wchar_t value[2048]{};
+        GetDlgItemText(w,101,value,2048);
         if(*value){ ((Prompt*)GetWindowLongPtr(w,GWLP_USERDATA))->value=value; EndDialog(w,IDOK); }
         return TRUE;
     }
@@ -42,13 +43,14 @@ void showInternal(HWND w){
     InvalidateRect(w,nullptr,FALSE);
     int i=internal();
     if(library::visible()) library::hide();
-    if(i>=3&&i<=5) library::show(w,i==3?library::Downloads:i==4?library::History:library::Bookmarks);
+    settingsTyping=false;
+    if(i>=3&&i<=4) library::show(w,i==3?library::Downloads:i==4?library::History:library::Bookmarks);
 }
 void openPage(HWND w,int i){ navigate(w,std::wstring(L"about:")+pages[i]); }
 void toolAction(HWND w,int id){
     switch(id){
     case 0:library::show(w,library::Downloads);break;
-    case 1:MessageBox(w,L"Offline preview. Web protection is not active.",L"Protection",MB_OK);break;
+    case 1:appearance::site(w);break;
     case 2:library::show(w,library::History);break;
     case 3:library::show(w,library::Bookmarks);break;
     case 4:newTab(w);break;
@@ -90,6 +92,9 @@ int toolTarget(int x,int y){
         return 100+int(std::find(order.begin(),order.end(),buttons[id-toolBase])-order.begin());
     return linkAt(x,y);
 }
+std::wstring settingsQuery;
+bool settingsTyping=false;
+int settingsSection=0;
 int maxScroll=0;
 void drawPage(HWND w,HDC h){
     links.clear();
@@ -108,17 +113,17 @@ void drawPage(HWND w,HDC h){
     int y=px(96);
     if(bookmarksBar&&header){
         RECT bar{0,y,width,y+px(32)};
-        SetDCBrushColor(h,RGB(40,35,57)); FillRect(h,&bar,brush);
+        SetDCBrushColor(h,appearance::color(RGB(40,35,57))); FillRect(h,&bar,brush);
         int x=px(14);
         for(auto& url:marks()){
             if(x+px(145)>width-px(40)) break;
             RECT r{x,y,x+px(133),bar.bottom};
             links.push_back({r,500,url});
-            text(r,L"\u2605  "+host(url),RGB(222,207,252)); x+=px(145);
+            text(r,L"\u2605  "+host(url),appearance::color(RGB(222,207,252))); x+=px(145);
         }
         RECT more{width-px(38),y,width,bar.bottom};
-        links.push_back({more,5,L""}); text(more,L"\u00BB",RGB(220,210,255));
-        if(marks().empty()) text({x,y,width-px(44),bar.bottom},L"Bookmarks   /   Ctrl+D to add",RGB(174,163,199));
+        links.push_back({more,5,L""}); text(more,L"\u00BB",appearance::color(RGB(220,210,255)));
+        if(marks().empty()) text({x,y,width-px(44),bar.bottom},L"Bookmarks   /   Ctrl+D to add",appearance::color(RGB(174,163,199)));
         y=bar.bottom;
     }
     if(pageId>=0){
@@ -126,7 +131,7 @@ void drawPage(HWND w,HDC h){
         if(full) y=0; // the revealed toolbar overlays the existing page
         int x=std::max(px(20),(width-px(738))/2),right=width-x;
         int line=y+px(26)-scrollPage;
-        constexpr COLORREF ink=RGB(245,242,255),sub=RGB(179,173,201),accent=RGB(196,164,255);
+        const COLORREF ink=appearance::color(RGB(245,242,255)),sub=appearance::color(RGB(179,173,201)),accent=appearance::color(RGB(196,164,255));
         auto box=[&](RECT r,int radius,COLORREF color){
             SetDCBrushColor(h,color);
             RoundRect(h,r.left,r.top,r.right,r.bottom,px(radius*2),px(radius*2));
@@ -138,8 +143,28 @@ void drawPage(HWND w,HDC h){
             DrawText(h,code,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
             SelectObject(h,ui);
         };
-        box({x,line,right,line+px(84)},16,RGB(49,39,76));
-        box({x+px(17),line+px(19),x+px(63),line+px(65)},14,RGB(78,57,125));
+        if(pageId==2){
+            constexpr LPCWSTR categories[]={L"All settings",L"General",L"Appearance",L"Library",L"System"};
+            bool wide=width>=px(750);
+            int left=std::max(px(16),(width-px(990))/2);
+            right=width-left;
+            x=wide?left+px(202):left;
+            for(int i=0;i<5;i++){
+                int cell=(right-left)/5;
+                int top=wide?y+px(26+i*48):line;
+                int start=wide?left:left+i*cell;
+                RECT r{start,top,wide?x-px(18):start+cell-px(3),top+px(40)};
+                links.push_back({r,60+i,L""});
+                bool on=settingsSection==i;
+                box(r,10,appearance::color(on?RGB(73,52,115):RGB(39,36,51)));
+                if(wide) symbol(start+px(20),top+px(20),pageIcons[std::array{2,0,10,5,7}[i]],on?ink:accent);
+                r.left+=px(wide?40:6);
+                text(r,categories[i],on?ink:sub);
+            }
+            if(!wide) line+=px(52);
+        }
+        box({x,line,right,line+px(84)},16,appearance::color(RGB(49,39,76)));
+        box({x+px(17),line+px(19),x+px(63),line+px(65)},14,appearance::color(RGB(78,57,125)));
         symbol(x+px(40),line+px(42),pageIcons[pageId],ink);
         SelectObject(h,headingFont);
         text({x+px(80),line+px(9),right-px(12),line+px(47)},pageNames[pageId],ink);
@@ -149,35 +174,40 @@ void drawPage(HWND w,HDC h){
         auto section=[&](LPCWSTR name){
             text({x+px(5),line,right,line+px(38)},name,accent);
             RECT rule{x+px(150),line+px(19),right,line+px(19)+1};
-            SetDCBrushColor(h,RGB(65,59,80));
+            SetDCBrushColor(h,appearance::color(RGB(65,59,80)));
             FillRect(h,&rule,brush);
             line+=px(38);
         };
         auto toggle=[&](int cy,bool on){
             int left=right-px(58);
-            box({left,cy-px(11),left+px(40),cy+px(11)},11,on?RGB(143,102,228):RGB(83,79,99));
+            box({left,cy-px(11),left+px(40),cy+px(11)},11,on?appearance::color(RGB(143,102,228)):appearance::color(RGB(83,79,99)));
             int cx=left+px(on?29:11);
-            SetDCBrushColor(h,on?ink:RGB(201,197,213));
+            SetDCBrushColor(h,appearance::light?RGB(255,255,255):on?ink:appearance::color(RGB(201,197,213)));
             Ellipse(h,cx-px(8),cy-px(8),cx+px(8),cy+px(8));
         };
+        int matches=0;
         auto link=[&](int id,std::wstring label,std::wstring value=L"",std::wstring detail=L""){
             bool pageLink=id>=0&&id<11;
             if(pageLink&&detail.empty()) detail=descriptions[id];
+            if(pageId==2&&!settingsQuery.empty()&&!contains(label,settingsQuery)&&!contains(detail,settingsQuery)&&
+                !(id==30&&contains(L"Dark Light Auto Windows",settingsQuery))&&
+                !(id==21&&contains(appearance::provider(),settingsQuery))) return;
+            matches++;
             int ht=px(detail.empty()?44:60);
             RECT r{x,line,right,line+ht};
             if(id>=0) links.push_back({r,id,value});
-            box(r,11,RGB(42,39,55));
+            box(r,11,appearance::color(RGB(42,39,55)));
             int cy=line+ht/2;
-            auto icon=pageLink?pageIcons[id]:id==20||id==21?L"\uE721":id==22?pageIcons[5]:
+            auto icon=id==30?L"\uE790":id==31?L"\uE2B1":id==32?L"\uE896":id==33?L"\uE735":pageLink?pageIcons[id]:id==20||id==21?L"\uE721":id==22?pageIcons[5]:
                 id==23?L"\uE8C4":id==24?L"\uE72C":id==25?L"\uE710":id==26?pageIcons[8]:
                 id==28?L"\uE74D":id<0?pageIcons[pageId]:pageIcons[9];
             symbol(x+px(27),cy,icon,accent);
-            int end=right-px(id==21?160:65);
+            int end=right-px(id==21?134:65);
             text({x+px(52),line,end,r.bottom-(detail.empty()?0:px(20))},label,ink);
             if(!detail.empty()) text({x+px(52),cy,end,r.bottom-px(5)},detail,sub);
             if(id==22||id==23) toggle(cy,id==22?bookmarksBar:liveTitles);
             else if(id>=0){
-                if(id==21) text({end, line,right-px(40),r.bottom},engines[engine],accent);
+                if(id==21) text({end, line,right-px(40),r.bottom},appearance::provider(),accent);
                 symbol(right-px(26),cy,id==21?L"\uE72C":L"\uE76C",sub);
             }
             line+=ht+px(6);
@@ -185,17 +215,42 @@ void drawPage(HWND w,HDC h){
         if(pageId<=1){
             section(L"Quick access");
             link(20,L"Search or enter an address     Ctrl+L");
-            for(int i:{5,4,3,2,6,7,8,9,10}) link(i,pageNames[i]);
+            for(int i:{5,4,3,2,6,7,9,10}) link(i,pageNames[i]);
         }else if(pageId==2){
-            section(L"General");
-            link(21,L"Search engine",L"",L"Click to cycle through search providers");
-            link(22,L"Bookmarks toolbar",L"",L"Show bookmarks below the address bar");
-            link(23,L"Live tab titles",L"",L"Update the tab title as you type");
-            section(L"Appearance & tools");
-            for(int i:{10,6,7}) link(i,pageNames[i]);
-            section(L"Your browser");
-            for(int i:{8,9,5,4,3}) link(i,pageNames[i]);
-        }else if(pageId<=5) link(pageId,L"Open list");
+            RECT search{x,line,right,line+px(42)};
+            links.push_back({search,65,L""});
+            box(search,10,settingsTyping?accent:appearance::color(RGB(75,67,99)));
+            InflateRect(&search,-px(1),-px(1));box(search,10,field);
+            symbol(x+px(23),line+px(21),L"\uE721",accent);
+            search.left+=px(48);
+            text(search,settingsQuery.empty()&&!settingsTyping?L"Find a setting   Ctrl+F":settingsQuery+(settingsTyping?L"|":L""),settingsTyping?ink:sub);
+            line+=px(50);
+            auto group=[&](int i,LPCWSTR title){
+                if(settingsSection&&settingsSection!=i) return false;
+                if(settingsQuery.empty()) section(title);
+                return true;
+            };
+            if(group(1,L"General")){
+                link(21,L"Search engines",L"",L"Choose, add, edit or remove a provider");
+                link(23,L"Live tab titles",L"",L"Update the tab title as you type");
+            }
+            if(group(2,L"Appearance")){
+                link(30,L"Theme",L"",appearance::theme==0?L"Dark  /  Default":appearance::theme==1?L"Light":L"Auto  /  Follow Windows");
+                constexpr LPCWSTR hues[]={L"Violet",L"Ocean",L"Mint",L"Rose",L"Amber"};
+                link(31,L"Accent color",L"",hues[appearance::accent]);
+                link(22,L"Bookmarks toolbar",L"",L"Show bookmarks below the address bar");
+                link(10,pageNames[10]);
+            }
+            if(group(3,L"Library")) for(int i:{5,4,3,9}) link(i,pageNames[i]);
+            if(group(4,L"System")) for(int i:{6,7}) link(i,pageNames[i]);
+            if(!matches) text({x,line,right,line+px(42)},L"No matching settings",sub);
+        }else if(pageId==5){
+            link(33,L"Manage bookmarks",L"",L"Folders, separators, editing and drag to reorder");
+            link(34,L"Bookmark editor",L"",L"Add an address to a folder");
+        }else if(pageId<=4){
+            link(pageId,L"Open list");
+            if(pageId==3) link(32,L"Simulate download",L"",L"Preview progress and speed without network access");
+        }
         else if(pageId==6||pageId==10){
             constexpr LPCWSTR hints[]={L"Browse local downloads",L"Check protection status in the offline preview",
                 L"Find previously visited pages",L"Open your saved addresses",L"Start a fresh tab",
@@ -204,17 +259,17 @@ void drawPage(HWND w,HDC h){
                 int id=order[i],cy=(r.top+r.bottom)/2;
                 if(lifted){
                     RECT shadow=r;OffsetRect(&shadow,0,px(5));
-                    box(shadow,13,RGB(16,14,24));
+                    box(shadow,13,appearance::color(RGB(16,14,24)));
                     box(r,12,accent);
                     InflateRect(&r,-1,-1);
                 }
-                box(r,11,lifted?RGB(66,51,100):RGB(42,39,55));
+                box(r,11,lifted?appearance::color(RGB(66,51,100)):appearance::color(RGB(42,39,55)));
                 if(pageId==10) symbol(r.left+px(16),cy,L"\uE700",sub);
                 symbol(r.left+px(47),cy,glyphs[id],status[id]==2?accent:sub);
                 text({r.left+px(74),r.top+px(3),right-px(70),cy+px(2)},toolNames[id],ink);
                 text({r.left+px(74),cy,right-px(70),r.bottom-px(3)},hints[id],sub);
                 if(status[id]) toggle(cy,status[id]==2);
-                else symbol(right-px(38),cy,L"\uE710",RGB(89,230,167));
+                else symbol(right-px(38),cy,L"\uE710",appearance::color(RGB(89,230,167)));
             };
             RECT floating{};
             for(int group:{1,0}){
@@ -224,7 +279,7 @@ void drawPage(HWND w,HDC h){
                     RECT r{x,line,right,line+px(54)};
                     links.push_back({r,100+i,L""});
                     if(toolDrag::lifted(i,false)){
-                        box(r,11,RGB(33,30,45));
+                        box(r,11,appearance::color(RGB(33,30,45)));
                         floating=r;
                     }else{
                         OffsetRect(&r,0,toolDrag::shift(i,false));
@@ -251,6 +306,18 @@ void drawPage(HWND w,HDC h){
             link(-1,L"Open tabs     /     "+std::to_wstring(count()));
             link(-1,L"GDI objects     /     "+std::to_wstring(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)));
             link(24,L"Refresh");
+            section(L"Tab tasks");
+            for(int i=0;i<count();i++){
+                auto& t=tabs[i];
+                auto bytes=sizeof(Tab)+t.preview.capacity()*sizeof(unsigned);
+                auto add=[&](const std::wstring& s){bytes+=(s.capacity()+1)*sizeof(wchar_t);};
+                add(t.address);add(t.group);add(t.location);
+                for(auto& u:t.back) add(u);
+                for(auto& u:t.forward) add(u);
+                bytes+=(t.back.capacity()+t.forward.capacity())*sizeof(std::wstring);
+                std::wstring title=t.privateMode?L"Private tab":t.address.empty()?L"New tab":t.address;
+                link(1000+i,title,L"",std::wstring(t.sleeping?L"Sleeping   ":L"")+L"UI CPU "+std::to_wstring(t.cpuTicks/10000)+L" ms   /   Estimated tab data "+std::to_wstring((bytes+1023)/1024)+L" KiB");
+            }
         }else if(pageId==8){
             link(25,L"+ Create profile");
             for(auto& name:profiles()) link(26,name+(name==profile?L"    /    Current":L"    /    Open"),name);
@@ -267,10 +334,30 @@ void drawPage(HWND w,HDC h){
 }
 void pageClick(HWND w,int id,std::wstring value){
     if(id<0) return;
-    if(id<11){
+    settingsTyping=false;
+    if(id>=1000){if(id-1000<count()) activate(w,id-1000);return;}
+    if(id>=60&&id<=65){
+        settingsSection=id==65?0:id-60;
+        settingsTyping=id==65;
+        if(!settingsTyping) settingsQuery.clear();
+        scrollPage=0;SetFocus(w);
+    }else if(id==30||id==31){
+        POINT pt;GetCursorPos(&pt);
+        std::vector<MenuRow> items;
+        if(id==30) items={{1,L"Dark",L"Default"},{2,L"Light",L""},{3,L"Auto",L"Windows"}};
+        else for(auto label:{L"Violet",L"Ocean",L"Mint",L"Rose",L"Amber"}) items.push_back({int(items.size())+1,label,L""});
+        int choice=trackPopup(w,pt,items,250);
+        if(choice){
+            (id==30?appearance::theme:appearance::accent)=choice-1;
+            appearance::apply(w);appearance::save();
+        }
+    }else if(id==32) library::simulate(w);
+    else if(id==33) bookmarkTree(w);
+    else if(id==34) bookmarkEditor(w);
+    else if(id<11){
         if(id==internal()) showInternal(w); else openPage(w,id);
     }else if(id==20){SetFocus(edit);SendMessage(edit,EM_SETSEL,0,-1);}
-    else if(id==21) engine=(engine+1)%3;
+    else if(id==21) appearance::manage(w);
     else if(id==22) bookmarksBar=!bookmarksBar;
     else if(id==23) liveTitles=!liveTitles;
     else if(id==25){

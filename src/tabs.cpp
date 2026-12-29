@@ -1,5 +1,6 @@
 #include "navigation.h"
 #include "drag.h"
+#include "ui/controls.h"
 
 std::vector<Tab> tabs(1), closed;
 int active=0, first=0, pressed=-1;
@@ -46,7 +47,45 @@ void releaseSlots(HWND w){
     hover=-1;
     InvalidateRect(w,nullptr,FALSE);
 }
+void mapTabs(){
+    stripMap.clear();
+    std::set<std::pair<bool,std::wstring>> seen;
+    for(int i=0;i<count();i++){
+        auto& t=tabs[i];
+        if(!t.group.empty()&&t.collapsed&&!seen.emplace(t.privateMode,t.group).second) continue;
+        stripMap.push_back(i);
+    }
+    if(int(stripMap.size())==count()) stripMap.clear();
+}
+int mostRecent(int fallback){
+    for(int i=0;i<count();++i) if(tabs[i].used>tabs[fallback].used) fallback=i;
+    return fallback;
+}
+void sleepTab(HWND w,int i){
+    if(i==active) return;
+    auto& t=tabs[i];
+    t.load={};
+    t.sleeping=true;
+    std::vector<unsigned>().swap(t.preview);
+    t.back.shrink_to_fit(); t.forward.shrink_to_fit();
+    refresh(w);
+}
 void activate(HWND w,int index){
+    static unsigned long long serial=0;
+    tabs[index].used=++serial;
+    tabs[index].sleeping=false;
+    if(tabs[index].collapsed){
+        for(int k=0;k<index;k++) if(tabs[index].sameGroup(tabs[k])){
+            for(auto& t:tabs) if(t.sameGroup(tabs[index])) t.collapsed=false;
+            break;
+        }
+    }
+    if(!std::is_partitioned(tabs.begin(),tabs.end(),[](auto& t){return t.pinned;})){
+        std::stable_partition(tabs.begin(),tabs.end(),[](auto& t){return t.pinned;});
+        index=int(std::find_if(tabs.begin(),tabs.end(),[](auto& t){return t.used==serial;})-tabs.begin());
+        progress=1;
+    }
+    mapTabs();
     session::mark(w);
     KillTimer(w,zoomTimer);
     zoomExpanded=false;
@@ -86,7 +125,7 @@ void closeTab(HWND w,int index){
     saveAddress();
     session::mark(w);
     tabs[index].load={};
-    bool freeze=overStrip(w);
+    bool freeze=stripMap.empty()&&overStrip(w);
     if(freeze){
         if(!frozenCount){
             frozenCount=count();
@@ -112,11 +151,12 @@ void closeTab(HWND w,int index){
         return;
     }
     tabs.erase(tabs.begin()+index);
+    mapTabs();
     InvalidateRect(w,nullptr,FALSE);
     if(!freeze) animate(w);
     else first=std::min(first,count()-1);
-    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) privateMarks.clear();
-    if(index==active) activate(w,std::min(active,count()-1));
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();}
+    if(index==active) activate(w,mostRecent(std::min(active,count()-1)));
     else {
         if(index<active) --active;
         hover=-1;
@@ -132,7 +172,7 @@ void closeTab(HWND w,int index){
 void scrollTabs(HWND w,int amount){
     frozenCount=0; progress=1; KillTimer(w,2);
     Strip s;
-    first=std::clamp(first+amount,0,count()-s.visible);
+    first=std::clamp(first+amount,0,displayed()-s.visible);
     hover=-1;
     refresh(w);
 }

@@ -10,6 +10,12 @@ HWND owner, pane, query, list, buttons[7];
 HFONT small;
 HBRUSH bg, surface;
 Page page;
+void recolor(){
+    if(!pane) return;
+    DeleteObject(bg);DeleteObject(surface);
+    bg=CreateSolidBrush(appearance::color(RGB(42,34,68)));
+    surface=CreateSolidBrush(appearance::color(RGB(34,29,53)));
+}
 struct Entry {
     std::wstring name, detail, value;
     ULONGLONG time=0;
@@ -22,6 +28,18 @@ struct Files {
 Files files;
 bool loading=false;
 std::vector<Entry> items;
+ULONGLONG demoStart=0;
+int percent(){return int(std::min<ULONGLONG>(100,(GetTickCount64()-demoStart)/100));}
+std::wstring progressText(){
+    if(percent()>=100) return L"Completed   /   100%   /   Simulation";
+    return std::to_wstring(percent())+L"%   /   2.4 MB/s   /   In progress (simulation)";
+}
+void simulate(HWND w){
+    demoStart=GetTickCount64();
+    if(!visible()||page!=Downloads) show(w,Downloads);
+    filter();
+    SetTimer(pane,1,125,nullptr);
+}
 
 // The thread and pane each own a reference. A discarded completion message
 // never owns heap memory and cannot leak its payload on shutdown.
@@ -53,7 +71,7 @@ unsigned __stdcall scan(void* arg){
                     bytes>=1048576?bytes/1048576.:bytes/1024.,bytes>=1048576?L"MB":L"KB",
                     date.wYear,date.wMonth,date.wDay,date.wHour,date.wMinute);
                 auto stamp=(ULONGLONG(fd.ftLastWriteTime.dwHighDateTime)<<32)|fd.ftLastWriteTime.dwLowDateTime;
-                data->rows.push_back({fd.cFileName,detail,data->folder+L"\\"+fd.cFileName,stamp});
+                data->rows.push_back({fd.cFileName,std::wstring(L"Local file  /  ")+detail,data->folder+L"\\"+fd.cFileName,stamp});
             }while(FindNextFileW(search,&fd));
             FindClose(search);
         }else data->failed=GetLastError()!=ERROR_FILE_NOT_FOUND;
@@ -88,16 +106,23 @@ void filter(){
         if(contains(e.name,term)||contains(e.detail,term)) items.push_back(e);
     };
     if(page==Downloads){
+        if(demoStart) add({L"Example.zip   /   24 MB",progressText(),L""});
         for(auto& file:files.rows) add(file);
     }else if(page==Bookmarks){
         for(auto& url:marks()){
-            auto site=findSite(url);
-            add({site?site->title:host(url),url,url});
+            add({savedTitle(url),url,url});
         }
-    }else for(auto& h:history) add({h.title,h.url,h.url});
+    }else{
+        std::wstring day;
+        for(auto& h:history){
+            if(!contains(h.title,term)&&!contains(h.url,term)) continue;
+            if(h.day!=day){day=h.day; items.push_back({day,L"",L""});}
+            items.push_back({h.title,h.url,h.url});
+        }
+    }
     SendMessage(list,WM_SETREDRAW,FALSE,0);
     SendMessage(list,LB_SETCOUNT,items.size(),0);
-    SendMessage(list,LB_SETCURSEL,0,0);
+    SendMessage(list,LB_SETCURSEL,items.size()>1&&items.front().value.empty()?1:0,0);
     SendMessage(list,LB_SETTOPINDEX,0,0);
     SendMessage(list,WM_SETREDRAW,TRUE,0);
     RedrawWindow(list,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME);
@@ -132,7 +157,7 @@ void selectPage(Page p){
     page=p;
     SetWindowText(buttons[4],p==Downloads?L"Show in folder":L"New tab");
     SetWindowText(buttons[5],p==Downloads?L"Open folder":L"Remove");
-    SetWindowText(buttons[6],p==History?L"Clear history":L"Refresh");
+    SetWindowText(buttons[6],p==History?L"Clear history":p==Bookmarks?L"Manage":L"Refresh");
     if(p==Downloads) reload();
     SetWindowText(query,L"");
     changing=false;
@@ -148,6 +173,7 @@ void action(int id){
     if(id<3){ selectPage(Page(id)); return; }
     if(id==3){hide();return;}
     if(id==6){
+        if(page==Bookmarks){hide();bookmarkTree(owner);return;}
         if(page==History){
             if(MessageBox(pane,L"Clear all history, including sample sites?",L"History",MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
             if(!clearHistory()){
@@ -164,6 +190,7 @@ void action(int id){
     int index=SendMessage(list,LB_GETCURSEL,0,0);
     if(index<0||index>=int(items.size())) return;
     auto value=items[index].value;
+    if(value.empty()) return;
     if(page==Downloads){
         PIDLIST_ABSOLUTE pid=ILCreateFromPathW(value.c_str());
         if(!pid||FAILED(SHOpenFolderAndSelectItems(pid,0,nullptr,0)))
@@ -202,18 +229,30 @@ void draw(const DRAWITEMSTRUCT& d){
         int id=d.CtlID-100;
         bool on=id==page||id==4;
         FillRect(h,&r,bg);
-        SetDCBrushColor(h,d.itemState&ODS_SELECTED?RGB(114,83,179):on?RGB(92,62,151):RGB(58,48,90));
+        SetDCBrushColor(h,d.itemState&ODS_SELECTED?appearance::color(RGB(114,83,179)):on?appearance::color(RGB(92,62,151)):appearance::color(RGB(58,48,90)));
         SelectObject(h,brush);
         SelectObject(h,GetStockObject(NULL_PEN));
         RoundRect(h,r.left,r.top,r.right,r.bottom,px(14),px(14));
         wchar_t text[64]{};
         GetWindowText(d.hwndItem,text,64);
-        label(h,r,text,ui,d.itemState&ODS_DISABLED?RGB(158,147,180):RGB(250,246,255),DT_CENTER);
+        label(h,r,text,ui,d.itemState&ODS_DISABLED?appearance::color(RGB(158,147,180)):appearance::color(RGB(250,246,255)),DT_CENTER);
         if(d.itemState&ODS_FOCUS) DrawFocusRect(h,&r);
     }else if(d.itemID<items.size()){
         auto& e=items[d.itemID];
-        SetDCBrushColor(h,d.itemState&ODS_SELECTED?RGB(68,53,106):RGB(34,29,53));
+        SetDCBrushColor(h,d.itemState&ODS_SELECTED?appearance::color(RGB(68,53,106)):appearance::color(RGB(34,29,53)));
         FillRect(h,&r,brush);
+        if(page==History&&e.value.empty()){
+            FillRect(h,&r,bg);
+            r.left+=px(14);
+            label(h,r,e.name.c_str(),ui,appearance::color(RGB(199,166,255)));
+            RestoreDC(h,saved);return;
+        }
+        if(page==Downloads&&e.value.empty()){
+            e.detail=progressText();
+            RECT bar{r.left,r.bottom-px(3),r.left+(r.right-r.left)*percent()/100,r.bottom};
+            SetDCBrushColor(h,appearance::color(RGB(166,128,255)));
+            FillRect(h,&bar,brush);
+        }
         int x=r.left+px(11),y=r.top+px(17);
         auto image=page==Downloads?nullptr:favicon(host(e.value));
         if(image){
@@ -222,20 +261,24 @@ void draw(const DRAWITEMSTRUCT& d){
         }else{
             RECT icon{x,r.top,x+px(21),r.bottom};
             label(h,icon,page==Bookmarks?L"\u2605":page==History?L"\u25F7":L"\u2193",ui,
-                  page==Bookmarks?RGB(255,201,93):RGB(187,157,255),DT_CENTER);
+                  page==Bookmarks?appearance::color(RGB(255,201,93)):appearance::color(RGB(187,157,255)),DT_CENTER);
         }
         r.left+=px(42); r.right-=px(10);
         RECT firstLine=r;
         firstLine.top+=px(4);
         firstLine.bottom=r.top+px(28);
-        label(h,firstLine,e.name.c_str(),ui,RGB(246,242,255));
+        label(h,firstLine,e.name.c_str(),ui,appearance::color(RGB(246,242,255)));
         r.top+=px(25); r.bottom-=px(5);
-        label(h,r,e.detail.c_str(),small,RGB(165,193,226));
+        label(h,r,e.detail.c_str(),small,appearance::color(RGB(165,193,226)));
     }
     RestoreDC(h,saved);
 }
 LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
+    case WM_TIMER:
+        if(percent()>=100) KillTimer(w,1);
+        if(page==Downloads) InvalidateRect(list,nullptr,FALSE);
+        return 0;
     case WM_COMMAND:
         if(!changing&&(HWND)lp==query&&HIWORD(wp)==EN_CHANGE) filter();
         else if((HWND)lp==list&&HIWORD(wp)==LBN_DBLCLK) action(4);
@@ -245,8 +288,8 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     case WM_MEASUREITEM: ((MEASUREITEMSTRUCT*)lp)->itemHeight=px(54); return TRUE;
     case WM_CTLCOLORLISTBOX:
     case WM_CTLCOLOREDIT:
-        SetTextColor((HDC)wp,RGB(240,232,255));
-        SetBkColor((HDC)wp,RGB(34,29,53));
+        SetTextColor((HDC)wp,appearance::color(RGB(240,232,255)));
+        SetBkColor((HDC)wp,appearance::color(RGB(34,29,53)));
         return (LRESULT)surface;
     case WM_ERASEBKGND: return 1;
     case WM_PRINTCLIENT:
@@ -265,7 +308,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         else if(page==Downloads&&files.failed) caption=L"Downloads folder unavailable";
         else if(items.empty()) caption+=L"   \u00B7   No items";
         RECT line{px(16),px(84),r.right,px(110)};
-        label(h,line,caption.c_str(),small,RGB(195,180,224));
+        label(h,line,caption.c_str(),small,appearance::color(RGB(195,180,224)));
         RestoreDC(h,saved);
         if(msg==WM_PAINT) EndPaint(w,&ps);
         return 0;
@@ -282,8 +325,8 @@ void show(HWND w,Page p){
     if(visible()&&page==p){hide();return;}
     if(!pane){
         owner=w;
-        bg=CreateSolidBrush(RGB(42,34,68));
-        surface=CreateSolidBrush(RGB(34,29,53));
+        bg=CreateSolidBrush(appearance::color(RGB(42,34,68)));
+        surface=CreateSolidBrush(appearance::color(RGB(34,29,53)));
         WNDCLASS wc{};
         wc.lpfnWndProc=proc; wc.hInstance=GetModuleHandle(nullptr);
         wc.hCursor=LoadCursor(nullptr,IDC_ARROW);

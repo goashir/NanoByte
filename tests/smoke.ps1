@@ -2,7 +2,7 @@ param([switch]$Stress)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
 & .\build.ps1 -TestBuild
-$scenarios=@('--new','','--crash','','--private','--feature','--graphics','--close-last','--restore-check')
+$scenarios=@('--new','','--crash','','--private','--feature','--graphics','--close-last','--restore-check','--workspace','--restore-layout','--persistence')
 if($Stress){$scenarios+='--stress'}
 $env:BROWSER_TEST_ID=[guid]::NewGuid().ToString()
 try {
@@ -15,6 +15,11 @@ try {
         if(!$scenario){$scenario='recovery'}
         Write-Output "Passed $scenario"
     }
+    $hostProcess=Start-Process -FilePath '.\build\test.exe' -WindowStyle Hidden -ArgumentList '--peer-host' -PassThru
+    $client=Start-Process -FilePath '.\build\test.exe' -WindowStyle Hidden -ArgumentList '--peer-client' -PassThru
+    if(!$client.WaitForExit(15000) -or !$hostProcess.WaitForExit(15000)){throw 'Peer test timed out'}
+    if($client.ExitCode -or $hostProcess.ExitCode){throw "Peers failed $($client.ExitCode) / $($hostProcess.ExitCode)"}
+    Write-Output 'Passed cross-window search and transfer'
 } finally {
     Remove-Item -LiteralPath .\build\test.exe
 }

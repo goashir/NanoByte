@@ -25,6 +25,9 @@ std::wstring encode(const State& s){
     out<<r.left<<' '<<r.top<<' '<<r.right<<' '<<r.bottom<<' '<<s.maximized<<' '<<s.current<<' '<<s.open.size()<<' ';
     for(auto list:{&s.open,&s.recent}) for(auto& t:*list)
         out<<t.zoom<<' '<<t.muted<<' '<<t.googleSearch<<' '<<t.color<<' '<<std::quoted(t.group)<<' '<<std::quoted(t.address)<<' '<<std::quoted(t.location)<<' ';
+    // Older readers stop at this nonnumeric extension and still restore tabs.
+    out<<L"layout2 ";
+    for(auto list:{&s.open,&s.recent}) for(auto& t:*list) out<<t.pinned<<' '<<t.collapsed<<' ';
     return out.str();
 }
 bool decode(std::wstring text,State& s){
@@ -36,6 +39,12 @@ bool decode(std::wstring text,State& s){
     while(in>>t.zoom>>t.muted>>t.googleSearch>>t.color>>std::quoted(t.group)>>std::quoted(t.address)>>std::quoted(t.location)){
         if(t.color<0||t.color>=6||t.zoom<30||t.zoom>300) return false;
         (int(s.open.size())<n?s.open:s.recent).push_back(t);
+    }
+    in.clear();
+    std::wstring extension;
+    if(in>>extension&&extension==L"layout2"){
+        for(auto list:{&s.open,&s.recent}) for(auto& item:*list)
+            if(!(in>>item.pinned>>item.collapsed)) return false;
     }
     return int(s.open.size())==n&&s.current>=0&&s.current<n;
 }
@@ -71,6 +80,8 @@ unsigned __stdcall writeLoop(void*){
 // Only fields in the on-disk format cross the worker boundary.
 Tab persisted(const Tab& t){
     Tab out;
+    out.pinned=t.pinned;
+    out.collapsed=t.collapsed;
     out.zoom=t.zoom;
     out.muted=t.muted;
     out.googleSearch=t.googleSearch;

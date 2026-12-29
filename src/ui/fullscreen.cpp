@@ -25,7 +25,7 @@ void drawNotice(HDC dc,int left,int top){
     int y=top+px(18)-int(px(72)*t*t);
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    Gdiplus::SolidBrush bg(0xff393248),fg(0xfff6f1ff);
+    Gdiplus::SolidBrush bg(appearance::paint(0xff393248)),fg(appearance::paint(0xfff6f1ff));
     int x=left+px(2);
     Gdiplus::GraphicsPath path;
     path.AddArc(x,y,px(44),px(44),90.f,180.f);

@@ -23,6 +23,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
     if(!windows::receive(args)) return 4;
     privateWindow=options.starts_with(L"--private")||tabs[0].privateMode;
     tabs[0].privateMode=privateWindow;
+    appearance::load();
     WNDCLASS wc{};
     wc.hInstance=instance;
     wc.lpszClassName=L"BrowserShell";
@@ -40,10 +41,10 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
     // Let DWM round restored windows and handle snapping/maximization.
     const DWORD roundCorners=2; // DWMWCP_ROUND on Windows 11
     DwmSetWindowAttribute(w,33,&roundCorners,sizeof(roundCorners));
-    const BOOL dark=TRUE;
+    const BOOL dark=!appearance::light;
     DwmSetWindowAttribute(w,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
     DwmSetWindowAttribute(w,DWMWA_CAPTION_COLOR,&page,sizeof(page));
-    loadMarks();
+    loadMarks();readTree();
     if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"Browser",MB_ICONWARNING);
     std::error_code dirError;
     std::filesystem::create_directories(markFile().parent_path()/L"favicons",dirError);
@@ -52,7 +53,8 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
         int value;
         if(config>>value&&value>=0&&value<=2) state=value;
     }
-    readPreferences();
+    if(engine<3) readPreferences();
+    else {int selected=engine;readPreferences();engine=selected;}
     applyTools(w,false);
     bool explicitRestore=options.starts_with(L"--restore");
     int restored=session::start(w,options.empty()||explicitRestore,explicitRestore);

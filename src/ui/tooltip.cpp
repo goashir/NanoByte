@@ -1,11 +1,17 @@
+#include "../navigation.h"
 #include "controls.h"
 #include "surface.h"
 
 namespace tooltip {
 namespace {
 constexpr int address=39;
-HWND tip=nullptr;
 int pending=-1;
+int previewIndex(){
+    int index=(pending-tabBase)/3;
+    return pending>=tabBase&&(pending-tabBase)%3==0&&index<count()?index:-1;
+}
+HWND tip=nullptr;
+
 std::wstring caption;
 constexpr UINT style=DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL|DT_END_ELLIPSIS;
 
@@ -19,6 +25,9 @@ std::wstring describe(HWND owner,int id){
         if((id-tabBase)%3==2) return tab.muted?L"Unmute tab":L"Mute tab";
         auto title=tab.address.empty()?std::wstring(tab.privateMode?L"Private Tab":L"New Tab"):tab.address;
         if(!tab.group.empty()) title=tab.group+L"\n"+title;
+        if(!tab.location.empty()&&std::any_of(tabs.begin(),tabs.end(),[&](auto& other){
+            return &tab!=&other&&other.location==tab.location&&other.privateMode==tab.privateMode;
+        })) title+=L"\nDuplicate tab";
         return title;
     }
     if(id>=toolBase&&id<toolBase+shown) return toolNames[buttons[id-toolBase]];
@@ -60,14 +69,29 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
         int saved=SaveDC(h);
         SelectObject(h,GetStockObject(DC_BRUSH));
         SelectObject(h,GetStockObject(DC_PEN));
-        SetDCPenColor(h,RGB(102,90,133));
-        SetDCBrushColor(h,RGB(36,31,49));
+        SetDCPenColor(h,appearance::color(RGB(102,90,133)));
+        SetDCBrushColor(h,appearance::color(RGB(36,31,49)));
         RoundRect(h,0,0,r.right,r.bottom,px(12),px(12));
         SelectObject(h,ui);
         SetBkMode(h,TRANSPARENT);
-        SetTextColor(h,RGB(244,239,255));
+        SetTextColor(h,appearance::color(RGB(244,239,255)));
         RECT text=r;
         InflateRect(&text,-px(10),-px(6));
+        if(int i=previewIndex();i>=0){
+            auto& tab=tabs[i];
+            RECT card{text.left,text.top,text.right,text.top+px(128)};
+            if(!tab.preview.empty()){
+                BITMAPINFO info{};
+                info.bmiHeader={sizeof(BITMAPINFOHEADER),240,-128,1,32,BI_RGB,0,0,0,0,0};
+                StretchDIBits(h,card.left,card.top,card.right-card.left,px(128),0,0,240,128,tab.preview.data(),&info,DIB_RGB_COLORS,SRCCOPY);
+            }else{
+                SetDCBrushColor(h,appearance::color(RGB(53,42,79)));
+                FillRect(h,&card,(HBRUSH)GetStockObject(DC_BRUSH));
+                auto name=tab.sleeping?L"Sleeping":tab.location.empty()?L"New Tab":host(tab.location);
+                DrawTextW(h,name.c_str(),-1,&card,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+            }
+            text.top+=px(134);
+        }
         DrawTextW(h,caption.c_str(),-1,&text,style);
         RestoreDC(h,saved);
         BitBlt(dc,0,0,r.right,r.bottom,h,0,0,SRCCOPY);
@@ -103,6 +127,7 @@ void show(HWND w,POINT point,std::wstring text){
     GetMonitorInfo(MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST),&mi);
     auto area=mi.rcWork;
     int maxW=std::min<int>(px(620),area.right-area.left-px(28));
+    if(previewIndex()>=0) maxW=std::min(maxW,px(240));
     HDC dc=GetDC(w);
     auto old=SelectObject(dc,ui);
     RECT r{0,0,maxW,0};
@@ -111,6 +136,7 @@ void show(HWND w,POINT point,std::wstring text){
     ReleaseDC(w,dc);
     int W=std::min<int>(maxW,r.right)+px(20);
     int H=std::min<int>(px(180),r.bottom)+px(12);
+    if(previewIndex()>=0){W=maxW+px(20);H+=px(134);}
     int x=std::clamp<int>(point.x+px(10),area.left,area.right-W);
     int y=point.y+px(22);
     if(y+H>area.bottom) y=point.y-H-px(8);

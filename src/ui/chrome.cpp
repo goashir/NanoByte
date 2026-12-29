@@ -25,7 +25,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
         g.FillPath(&b,&p);
         if(edge){ Pen pen(Color(edge),1.2f); g.DrawPath(&pen,&p); }
     };
-    constexpr ARGB ink=0xffded8ed, muted=0xff948da8, lavender=0xffc7a6ff;
+    const ARGB ink=appearance::paint(0xffded8ed), muted=appearance::paint(0xff948da8), lavender=appearance::paint(0xffc7a6ff);
     Pen pen(Color(ink),1.55f);
     pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
     auto line=[&](float x,float y,float a,float b){g.DrawLine(&pen,x,y,a,b);};
@@ -41,7 +41,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
     bool moving=drag::state.moving&&!drag::state.outside;
     int floating=moving?drag::state.target-first:-1;
     if(RectVisible(target,&stripRect)){
-        LinearGradientBrush sky(PointF(0,0),PointF(W,0),Color(0xff211833),Color(0xff15131f));
+        LinearGradientBrush sky(PointF(0,0),PointF(W,0),Color(appearance::paint(0xff211833)),Color(appearance::paint(0xff15131f)));
         g.FillRectangle(&sky,0.f,0.f,W,46.f);
         for(int pass=0;pass<s.visible+(moving?1:0);++pass){
             if(pass==floating) continue;
@@ -54,19 +54,23 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
             auto pos=position(s,j);
             float x=pos.left/scale, w=pos.size/scale-4;
             if(lifted){
-                pill(x,6,w,34,10,0xff392856);
+                pill(x,6,w,34,10,appearance::paint(0xff392856));
                 x=std::clamp((drag::state.point.x-drag::state.offset)/scale,s.left/scale,(s.right-s.step)/scale);
             }
             RECT bounds{LONG(x*scale)-px(3),0,LONG((x+w+5)*scale),px(46)};
             if(!RectVisible(target,&bounds)) continue;
             bool selected=tabs[i].selected||lifted||(drag::state.moving?drag::state.index==i:i==active), hot=hover>=id&&hover<=id+2;
             if(selected||hot)
-                pill(x,6,w,34,10,lifted?0xff654497:selected?0xff493472:0xff312944,selected?0xff8962cd:0);
-            else {pen.SetColor(0xff494057); line(x+w+2,15,x+w+2,31);}
+                pill(x,6,w,34,10,lifted?appearance::paint(0xff654497):selected?appearance::paint(0xff493472):appearance::paint(0xff312944),selected?appearance::paint(0xff8962cd):0);
+            else {pen.SetColor(appearance::paint(0xff494057)); line(x+w+2,15,x+w+2,31);}
             float inset=32;
-            if(auto& load=tabs[i].load;load){
+            if(tabs[i].sleeping||tabs[i].pinned){
+                Font icon(L"Segoe MDL2 Assets",14.f,FontStyleRegular,UnitPixel);
+                SolidBrush color(lavender);
+                g.DrawString(tabs[i].sleeping?L"\uE708":L"\uE718",-1,&icon,RectF(x+9,6,24,34),&format,&color);
+            }else if(auto& load=tabs[i].load;load){
                 Pen track(Color(0x555f93fd),2.f);
-                Pen spin(Color(tabs[i].privateMode?0xff62ebcb:0xffcbacff),2.f);
+                Pen spin(Color(tabs[i].privateMode?appearance::paint(0xff62ebcb):appearance::paint(0xffcbacff)),2.f);
                 spin.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
                 g.DrawEllipse(&track,x+12.f,16.f,14.f,14.f);
                 float angle=animations?load.fraction*720.f-90.f:-90.f;
@@ -77,9 +81,9 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 g.DrawString(pageIcons[pageId],-1,&icon,RectF(x+9,6,24,34),&format,&color);
             }else{
                 float cx=x+19;
-                LinearGradientBrush globe(PointF(cx-6,16),PointF(cx+6,30),Color(0xffe6c6ff),Color(tabs[i].privateMode?0xff00c8ac:0xff8653ff));
+                LinearGradientBrush globe(PointF(cx-6,16),PointF(cx+6,30),Color(appearance::paint(0xffe6c6ff)),Color(tabs[i].privateMode?appearance::paint(0xff00c8ac):appearance::paint(0xff8653ff)));
                 g.FillEllipse(&globe,cx-7,16.f,14.f,14.f);
-                pen.SetColor(0xfff0deff);
+                pen.SetColor(appearance::paint(0xfff0deff));
                 auto state=g.Save();
                 g.TranslateTransform(cx,23);
                 g.RotateTransform(-26);
@@ -87,22 +91,28 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 g.Restore(state);
 
             }
-            SolidBrush text(selected?0xffffffff:0xffc5bcd7);
+            SolidBrush text(selected?appearance::paint(0xffffffff):appearance::paint(0xffc5bcd7));
             auto& tab=tabs[i];
             bool detaching=drag::state.moving&&drag::state.outside&&drag::state.index==i;
             LPCWSTR label=detaching?(count()>1?L"New Window":L"Move Window"):liveTitles&&!tab.address.empty()?tab.address.c_str():tab.privateMode?L"Private":L"New Tab";
             std::wstring grouped;
             if(!tab.group.empty()){
-                grouped=tab.group+L"  /  "+label;
+                grouped=tab.collapsed?L"\u25B8 "+tab.group+L" ("+std::to_wstring(std::count_if(tabs.begin(),tabs.end(),[&](auto& t){return t.sameGroup(tab); }))+L")":tab.group+L"  /  "+label;
                 label=grouped.c_str();
                 pill(x+8,37,w-16,3,1,colors[tab.color]);
+            }
+            if(!tab.location.empty()&&std::any_of(tabs.begin(),tabs.begin()+i,[&](auto& other){
+                return other.privateMode==tab.privateMode&&other.location==tab.location;
+            })){
+                grouped=L"\u2261  "+std::wstring(label);
+                label=grouped.c_str();
             }
             float reserved=tab.showSound?55:30;
             if(w-inset-reserved>25) g.DrawString(label,-1,&title,RectF(x+inset,6,w-inset-reserved,34),&format,&text);
             if(tab.showSound){
                 float a=x+w-39;
                 if(hover==id+2) pill(a-10,13,20,20,6,0x33ffffff);
-                pen.SetColor(0xffb0a9be);
+                pen.SetColor(appearance::paint(0xffb0a9be));
                 pen.SetWidth(1.35f);
                 PointF speaker[]={{a-7,21},{a-4,21},{a,17},{a,29},{a-4,25},{a-7,25}};
                 g.DrawPolygon(&pen,speaker,6);
@@ -122,7 +132,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
             for(int dir:{-1,1}){
                 float x=dir<0?s.left/scale-14:s.right/scale+14;
                 if(hover==(dir<0?prev:nextTab)) pill(x-12,9,24,28,8,0x22ffffff);
-                pen.SetColor((dir<0?first>0:first+s.visible<count())?ink:muted);
+                pen.SetColor((dir<0?first>0:first+s.visible<displayed())?ink:muted);
                 line(x+dir*2,23,x-dir*2,18);
                 line(x+dir*2,23,x-dir*2,28);
             }
@@ -131,7 +141,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
         if(hover==add) pill(plus-15,8,30,30,9,0x25ffffff);
         pen.SetColor(ink);
         line(plus-6,23,plus+6,23); line(plus,17,plus,29);
-        if(hover>=0&&hover<3) pill(W-46*(hover+1)+2,4,42,37,8,hover?0x22ffffff:0xffc53651);
+        if(hover>=0&&hover<3) pill(W-46*(hover+1)+2,4,42,37,8,hover?0x22ffffff:appearance::paint(0xffc53651));
         pen.SetWidth(1.25f);
         cross(W-23,23,5);
         line(W-120,23,W-110,23);
@@ -142,9 +152,9 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
 
     }
     if(!RectVisible(target,&toolsRect)) return;
-    SolidBrush toolbar(0xff282339);
+    SolidBrush toolbar(appearance::paint(0xff282339));
     g.FillRectangle(&toolbar,0.f,46.f,W,50.f);
-    pen.SetColor(0xff443956); line(0,95,W,95);
+    pen.SetColor(appearance::paint(0xff443956)); line(0,95,W,95);
     pen.SetWidth(1.65f);
     if(hover>=back&&hover<=reload) pill(end+6+(hover-back)*34,55,32,32,9,0x22ffffff);
     pen.SetColor(muted);
@@ -160,12 +170,12 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
     line(reloadX+6,67.5f,reloadX+0.5f,67.5f);
     bool focus=GetFocus()==edit;
     if(focus) pill(6,51,end-4,40,14,0x338f61ff);
-    pill(8,53,end-8,36,12,0xff191625,focus?0xffb58aff:0xff524663);
+    pill(8,53,end-8,36,12,appearance::paint(0xff191625),focus?appearance::paint(0xffb58aff):appearance::paint(0xff524663));
     pen.SetColor(lavender);
     if(mode){
-        pill(13,57,79,28,8,hover==selector?0xff634797:0xff483472);
-        SolidBrush fg(0xffefe6ff);
-        g.DrawString(mode==3?(engine==2?L"DDG":engines[engine]):modes[mode],-1,&title,RectF(21,57,55,28),&format,&fg);
+        pill(13,57,79,28,8,hover==selector?appearance::paint(0xff634797):appearance::paint(0xff483472));
+        SolidBrush fg(appearance::paint(0xffefe6ff));
+        g.DrawString(mode==3?(engine==2?L"DDG":appearance::provider()):modes[mode],-1,&title,RectF(21,57,55,28),&format,&fg);
         line(77,70,80,73); line(80,73,83,70);
     }else if(icons.left>20){
         if(hover==selector) pill(12,57,29,28,8,0x22ffffff);
@@ -181,7 +191,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
             line(x-7,71,x+6,71);
             line(x+1,66,x+6,71); line(x+1,76,x+6,71);
         }else if(id==globeAction){
-            pen.SetColor(0xff3df2bd);
+            pen.SetColor(appearance::paint(0xff3df2bd));
             pen.SetWidth(1.2f);
             g.DrawEllipse(&pen,x-7,64.f,14.f,14.f);
             g.DrawEllipse(&pen,x-3.2f,64.f,6.4f,14.f);
@@ -198,7 +208,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 points[k]={x+r*std::sin(a),71-r*std::cos(a)};
             }
             if(icons.saved){
-                SolidBrush gold(0xffffce66);
+                SolidBrush gold(appearance::paint(0xffffce66));
                 g.FillPolygon(&gold,points,10);
             }else g.DrawPolygon(&pen,points,10);
         }
@@ -207,7 +217,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
     actionIcon(icons.secondary,end-icons.actionOffset);
     if(icons.zoomWidth){
         float right=end-icons.zoomRight, left=right-icons.zoomWidth;
-        pill(left,59,icons.zoomWidth,24,8,hover==zoomBadge?0xff594481:0xff403461);
+        pill(left,59,icons.zoomWidth,24,8,hover==zoomBadge?appearance::paint(0xff594481):appearance::paint(0xff403461));
         if(zoomExpanded){
             pen.SetColor(ink);
             pen.SetWidth(1.5f);
@@ -219,7 +229,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
             }
         }
         Font number(typeface.body.lfFaceName,typeface.bodyPx/scale,FontStyleBold,UnitPixel);
-        SolidBrush fg(0xfff0eaff);
+        SolidBrush fg(appearance::paint(0xfff0eaff));
         auto label=std::to_wstring(tabs[active].zoom)+L"%";
         format.SetAlignment(StringAlignmentCenter);
         g.DrawString(label.c_str(),-1,&number,RectF((left+right)/2-25,59,50,24),&format,&fg);
@@ -240,7 +250,7 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
                 continue;
             }
             if(hover==toolBase+i||(movingTool>=0&&dropTool>=0&&order[dropTool]==buttons[i])) pill(x-16,55,32,32,9,0x22ffffff);
-            SolidBrush fg(buttons[i]==1?0xff85dec4:ink);
+            SolidBrush fg(buttons[i]==1?appearance::paint(0xff85dec4):ink);
             g.DrawString(glyphs[buttons[i]],-1,&symbols,RectF(x-16,55,32,32),&format,&fg);
         }
         if(movingTool>=0&&toolDrag::lifted(movingTool,true)){
@@ -249,17 +259,17 @@ static void drawChromeRegion(HDC dc,HWND window,HDC target){
             x=std::clamp(x,end+114,W-55);
             float rise=4*toolDrag::lift;
             pill(x-18,54,36,36,10,0x77000000);
-            pill(x-18,53-rise,36,36,10,0xff594483,lavender);
-            SolidBrush fg(0xffffffff);
+            pill(x-18,53-rise,36,36,10,appearance::paint(0xff594483),lavender);
+            SolidBrush fg(appearance::paint(0xffffffff));
             g.DrawString(glyphs[order[movingTool]],-1,&symbols,RectF(x-16,55-rise,32,32),&format,&fg);
         }
-        pen.SetColor(0xff51475f); line(W-51,62,W-51,80);
+        pen.SetColor(appearance::paint(0xff51475f)); line(W-51,62,W-51,80);
     }
     if(hover==menu) pill(W-43,55,32,32,9,0x22ffffff);
     pen.SetColor(ink);
     for(int y:{66,71,76}) line(W-34,y,W-20,y);
     if(auto& load=tabs[active].load;load&&end>8){
-        LinearGradientBrush bar(PointF(8,0),PointF(end,0),Color(0xffac78ff),Color(0xff63e9dc));
+        LinearGradientBrush bar(PointF(8,0),PointF(end,0),Color(appearance::paint(0xffac78ff)),Color(appearance::paint(0xff63e9dc)));
         g.FillRectangle(&bar,8.f,93.f,(end-8)*load.fraction,2.f);
     }
 }
@@ -303,6 +313,23 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
     FillRect(h,&dirty,bg);
     drawPage(w,h);
     RestoreDC(h,state);
+    if(dest&&W==width&&H>=px(170)&&!overlay&&internal()>=0){
+        static Surface thumbnail;
+        if(auto thumb=thumbnail.acquire(dc,240,128)){
+            SetStretchBltMode(thumb,HALFTONE);
+            SetBrushOrgEx(thumb,0,0,nullptr);
+            StretchBlt(thumb,0,0,240,128,h,0,0,W,H,SRCCOPY);
+            DIBSECTION bits{};
+            GetObject(GetCurrentObject(thumb,OBJ_BITMAP),sizeof(bits),&bits);
+            if(bits.dsBm.bmBits){
+                GdiFlush();
+                auto& pixels=tabs[active].preview;
+                pixels.resize(240*128);
+                for(int line=0;line<128;line++)
+                    memcpy(pixels.data()+line*240,(BYTE*)bits.dsBm.bmBits+line*bits.dsBm.bmWidthBytes,240*4);
+            }
+        }
+    }
     if(overlay) drawNotice(h,notice.left-(dest?dirty.left:0),-(dest?dirty.top:0));
     if(dest) BitBlt(dc,dirty.left,dirty.top,W,H,h,0,0,SRCCOPY);
 }

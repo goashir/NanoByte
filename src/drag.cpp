@@ -1,4 +1,5 @@
 #include "drag.h"
+#include "ui/controls.h"
 
 // The child receives only an inherited anonymous mapping. No address is written
 // to the command line or to a session file, including for private tabs.
@@ -106,13 +107,14 @@ void detach(HWND w,int index,POINT point){
     origins.erase(origins.begin()+index);
     session::mark(w);
     tabs.erase(tabs.begin()+index);
+    mapTabs();
     animate(w);
     if(index==active) activate(w,std::min(active,count()-1));
     else{
         if(index<active) --active;
         refresh(w);
     }
-    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) privateMarks.clear();
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();}
 }
 }
 namespace drag {
@@ -135,6 +137,10 @@ void move(HWND w,int x,int y){
     if(d.index<0||d.index>=count()) return;
     if(!d.moving){
         if(abs(x-d.start.x)<px(5)&&abs(y-d.start.y)<px(5)) return;
+        if(!stripMap.empty()){
+            for(auto& t:tabs) t.collapsed=false;
+            mapTabs();
+        }
         d.moving=true;
         frozenCount=0;
         follow=false;
@@ -178,6 +184,7 @@ int preview(int slot){
 }
 void finish(HWND w,Gesture d){
     if(d.index>=count()||d.target>=count()) return;
+    if(d.outside&&dropOnPeer(w,d.index,d.point)) return;
     if(d.outside){ windows::detach(w,d.index,d.point); return; }
     saveAddress();
     auto item=std::move(tabs[d.index]);
