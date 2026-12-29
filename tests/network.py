@@ -84,6 +84,18 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 status, data = 304, b''
             elif hits[path] > 1:
                 data = b'wrong'
+        elif path == '/promote':
+            if hits[path] == 1:
+                headers['Cache-Control'] = 'public, no-cache'
+                headers['Last-Modified'] = 'Wed, 21 Oct 2015 07:28:00 GMT'
+            elif hits[path] == 2 and self.headers.get('If-Modified-Since'):
+                status, data = 304, b''
+                headers['ETag'] = '"promoted"'
+            elif self.headers.get('If-None-Match') == '"promoted"':
+                status, data = 304, b''
+                headers['Cache-Control'] = 'public, max-age=120'
+            else:
+                data = b'wrong'
         elif path == '/renew':
             headers['ETag'] = '"fresh"'
             if self.headers.get('If-None-Match') == '"fresh"':
@@ -184,6 +196,7 @@ if __name__ == '__main__':
                            check=True, timeout=20)
             assert hits['/persist'] == hits['/private-only'] == 1
             assert hits['/modified'] == 2
+            assert hits['/promote'] == 3
             assert len(connections) < 3, 'Expected connection reuse'
             assert not hits['/offline'] and hits['/cache'] == 1
             assert hits['/renew'] == 2 and hits['/conflict'] == 2

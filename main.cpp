@@ -8,6 +8,7 @@
 #include "src/ui/surface.h"
 #include "src/ui/permissions.h"
 #include "src/engine/websocket.h"
+#include "src/storage/lru.h"
 #include "tests/graphics.inc"
 void paintTestMenu(HDC);
 int runChecks(HWND w,const std::wstring& options,int restored){

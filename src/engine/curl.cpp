@@ -33,6 +33,8 @@ std::wstring failure(CURLcode code){
     case CURLE_COULDNT_RESOLVE_PROXY:return L"Proxy lookup failed";
     case CURLE_COULDNT_CONNECT:return L"Connection failed";
     case CURLE_OPERATION_TIMEDOUT:return L"Network timeout";
+    case CURLE_QUIC_CONNECT_ERROR:return L"QUIC connection failed";
+    case CURLE_HTTP3:return L"HTTP/3 stream error";
     case CURLE_PARTIAL_FILE:return L"Incomplete response";
     default:return L"Network error "+std::to_wstring(code);
     }
@@ -56,6 +58,7 @@ struct Job {
     curl_slist* headers=nullptr;
     curl_slist* addresses=nullptr;
     std::wstring host;
+    unsigned resolvedOn=0;
     unsigned long long epoch=0;
     Metadata meta;
     std::array<char,65536> buffer;
@@ -103,6 +106,7 @@ struct Job {
         long version=0;
         curl_easy_getinfo(easy,CURLINFO_HTTP_VERSION,&version);
         meta.http2=version==CURL_HTTP_VERSION_2_0;
+        meta.http3=version==CURL_HTTP_VERSION_3;
         char* url=nullptr;
         if(curl_easy_getinfo(easy,CURLINFO_EFFECTIVE_URL,&url)||!url)return false;
         meta.finalUrl=wide(url);
@@ -126,7 +130,7 @@ struct Job {
         }
         return true;
     }
-    bool prepare(const std::wstring& url,const std::wstring& proxy,const std::wstring& extra,bool download){
+    bool prepare(const std::wstring& url,const std::wstring& proxy,const std::wstring& extra,bool download,bool secure){
         auto address=utf8(url),route=utf8(proxy);
         if(!easy||address.empty()||(!proxy.empty()&&route.empty()))return false;
         for(size_t pos=0;pos<extra.size();){
@@ -140,8 +144,18 @@ struct Job {
             if(end==extra.npos)break;
             pos=end+2;
         }
+        // Let libcurl race QUIC against TCP. Never bypass a configured proxy.
+        const auto protocol=secure&&route.empty()?CURL_HTTP_VERSION_3:CURL_HTTP_VERSION_2TLS;
+#ifdef BROWSER_SMOKE_TEST
+        if(secure&&host==L"127.0.0.1"){
+            if(auto ca=_wgetenv(L"NANOBYTE_TEST_CA"))
+                if(curl_easy_setopt(easy,CURLOPT_CAINFO,utf8(ca).c_str()))return false;
+        }
+#endif
         return !curl_easy_setopt(easy,CURLOPT_URL,address.c_str())&&
-            !curl_easy_setopt(easy,CURLOPT_HTTP_VERSION,long(CURL_HTTP_VERSION_2TLS))&&
+            !curl_easy_setopt(easy,CURLOPT_HTTP_VERSION,long(protocol))&&
+            !curl_easy_setopt(easy,CURLOPT_SSL_OPTIONS,long(CURLSSLOPT_NATIVE_CA))&&
+            !curl_easy_setopt(easy,CURLOPT_PROXY_SSL_OPTIONS,long(CURLSSLOPT_NATIVE_CA))&&
             !curl_easy_setopt(easy,CURLOPT_SSLVERSION,long(CURL_SSLVERSION_TLSv1_2|CURL_SSLVERSION_MAX_DEFAULT))&&
             !curl_easy_setopt(easy,CURLOPT_PROTOCOLS_STR,"http,https")&&
             !curl_easy_setopt(easy,CURLOPT_DISALLOW_USERNAME_IN_URL,1L)&&
@@ -230,6 +244,14 @@ struct CurlSession final : Session {
         j.attached=true;return true;
     }
     void finish(Job& j,CURLcode code){
+        // When both attempts fail curl reports the first (often UDP) error.
+        // Preserve a specific X509 failure from the TCP attempt as well.
+        if(j.attached&&!j.headersReady&&code!=CURLE_OK&&code!=CURLE_ABORTED_BY_CALLBACK){
+            long verify=0;
+            // OpenSSL uses 0 for success and 1 for an unspecified result.
+            if(!curl_easy_getinfo(j.easy,CURLINFO_SSL_VERIFYRESULT,&verify)&&verify>1)
+                code=CURLE_PEER_FAILED_VERIFICATION;
+        }
         if(j.attached)curl_multi_remove_handle(multi.get(),j.easy);
         j.attached=false;
         j.cleanup();
@@ -248,6 +270,7 @@ struct CurlSession final : Session {
                 auto& j=*ptr;
                 if(j.canceled||j.epoch!=epoch){finish(j,CURLE_ABORTED_BY_CALLBACK);continue;}
                 if(!j.attached){
+                    if(j.addresses&&j.resolvedOn!=networkId()){finish(j,CURLE_COULDNT_RESOLVE_HOST);continue;}
                     try{if(!attach(j))finish(j,CURLE_FAILED_INIT);}
                     catch(...){finish(j,CURLE_OUT_OF_MEMORY);}
                 }else if(j.paused&&j.buffer.size()-j.used>=CURL_MAX_WRITE_SIZE){
@@ -316,11 +339,12 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
         j.host.assign(u.lpszHostName,u.dwHostNameLength);
         for(auto& c:j.host)c=towlower(c);
         std::string addresses;
+        j.resolvedOn=networkId();
         if(route.empty()&&!dns.resolve(j.host,u.nPort,addresses)){
             r.error=L"DNS lookup failed";return {};
         }
         if(!addresses.empty())j.addresses=curl_slist_append(nullptr,addresses.c_str());
-        if((!addresses.empty()&&!j.addresses)||!j.prepare(url,route,extra,download)||
+        if((!addresses.empty()&&!j.addresses)||!j.prepare(url,route,extra,download,secure)||
            curl_easy_setopt(j.easy,CURLOPT_RESOLVE,j.addresses)||
            curl_easy_setopt(j.easy,CURLOPT_DNS_CACHE_TIMEOUT,800L)||
            curl_easy_setopt(j.easy,CURLOPT_IPRESOLVE,long(CURL_IPRESOLVE_WHATEVER))||

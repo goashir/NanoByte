@@ -22,9 +22,9 @@ Run `./tests/resources.ps1` for a one-hour resource check or pass `-Seconds 60` 
 
 ## Network and downloads
 
-Pages and downloads default to libcurl with Windows Schannel. Choose **Settings → System → HTTP transport** to switch to WinHTTP. Switching clears cookies and the in-memory HTTP cache for both modes in that window and reconnects active downloads. The selection is saved when restoring a regular window. Both transports use the same download queue and cache policy.
+Pages and downloads default to libcurl with OpenSSL and roots from the Windows certificate store. WinHTTP uses Windows Schannel. Choose **Settings → System → HTTP transport** to switch to WinHTTP. Switching clears cookies and the in-memory HTTP cache for both modes in that window and reconnects active downloads. The selection is saved when restoring a regular window. Both transports use the same download queue and cache policy.
 
-The static libcurl build negotiates HTTP/2 over TLS with HTTP/1.1 fallback. Page previews accept Brotli, Zstandard, gzip and deflate. Downloads request identity encoding for byte ranges. Each libcurl pool allows up to 12 connections, 6 per host and 16 concurrent streams per HTTP/2 connection. WinHTTP enables HTTP/3 over QUIC where available and falls back to HTTP/2 or HTTP/1.1. The default libcurl build supports up to HTTP/2. Both transports allow TLS 1.3 with a TLS 1.2 minimum. The preview title reports the negotiated HTTP version.
+For direct HTTPS, libcurl tries HTTP/3 over QUIC (UDP, TLS 1.3) with automatic TCP fallback to HTTP/2 or HTTP/1.1. Configured proxy routes stay on TCP. HTTP/3 uses the bundled ngtcp2 and nghttp3 libraries and works independently of the optional MsQuic runtime for DNS. Page previews accept Brotli, Zstandard, gzip and deflate. Downloads request identity encoding for byte ranges. Each libcurl pool allows up to 12 connections, 6 per host and 16 concurrent streams per HTTP/2 connection. WinHTTP enables HTTP/3 over QUIC where available and falls back to HTTP/2 or HTTP/1.1. Both transports allow TLS 1.3 with a TLS 1.2 minimum. The preview title reports the negotiated HTTP version.
 
 The native WebSocket client in src/engine/websocket.h uses WinHTTP for ws and wss. Use it on a broker worker thread. Messages are limited to 1 MiB and connections have isolated, empty cookie stores. JavaScript bindings are pending. Each browsing mode uses a separate multi handle and a 64 KiB buffer per transfer. Cookies are partitioned by exact hostname with up to 64 hosts per mode, so sign-ins shared across subdomains may behave differently. WinHTTP reads directly into the caller's buffer and adjusts the read size to the transfer rate.
 
@@ -40,6 +40,8 @@ Press Ctrl+J and choose Download URL. Select a task to pause, resume, retry or c
 
 Run `./build.ps1 -TestBuild` followed by `python tests/network.py` to test both transports against a local server. Checks include interrupted downloads, changing transports during a transfer and independent concurrent reads. With OpenSSL installed it also checks rejection of an untrusted TLS certificate.
 
+For a local HTTP/3 check, install `aioquic==1.10.0` in a Python environment and run `python tests/http3.py` after the test build. It checks a UDP-only preview and byte range, rejection of an untrusted certificate and fallback to a TCP-only server. Only the test executable can load the temporary loopback certificate.
+
 For an optional live HTTPS check, run the test executable with `--live-https` and a fresh `BROWSER_TEST_ID`. It downloads the pinned repository thumbnail and compares it byte for byte with `intro.png` without changing the Windows trust store.
 
 ## Resource usage of the earlier offline build
@@ -54,7 +56,7 @@ These figures come from one snapshot of the running offline preview using PowerS
 
 ## Build on Windows
 
-Install w64devkit, CMake and Ninja and add their bin directories to PATH. The first build uses Windows curl.exe and tar.exe to fetch and verify pinned source archives for libcurl 8.24.0, zlib 1.4, nghttp2 1.68.0, Brotli 1.2.0 and Zstandard 1.5.7. The build caches the static libraries in `build/deps`. No separate libcurl or zlib DLL is required at runtime. [Third-party notices](THIRD_PARTY.txt) are embedded in the executable.
+Install Git for Windows (including Perl and sh), w64devkit, CMake and Ninja and add their bin directories to PATH. The first build uses Windows curl.exe and tar.exe to fetch and verify pinned source archives for libcurl 8.24.0, OpenSSL 3.5.10, ngtcp2 1.27.1, nghttp3 1.20.0, zlib 1.4, nghttp2 1.68.0, Brotli 1.2.0 and Zstandard 1.5.7. The build caches the static libraries in `build/deps`. No separate libcurl, OpenSSL, ngtcp2, nghttp3 or zlib DLL is required at runtime. [Third-party notices](THIRD_PARTY.txt) are embedded in the executable.
 
 From PowerShell in the project directory, run the following commands.
 

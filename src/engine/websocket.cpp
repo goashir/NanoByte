@@ -58,6 +58,6 @@ bool WebSocket::receive(std::string& data,bool& binary){
     return false;
 }
 void WebSocket::close(){
-    if(socket.h&&!closed){closed=true;WinHttpWebSocketShutdown(socket.h,1000,nullptr,0);}
+    if(socket.h&&!closed.exchange(true))WinHttpWebSocketShutdown(socket.h,1000,nullptr,0);
 }
 }

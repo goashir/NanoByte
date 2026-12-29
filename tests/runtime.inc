@@ -1,3 +1,42 @@
+if(options.starts_with(L"--http3=")){
+    if(net::backend()!=net::Backend::Curl)return 210;
+    net::configure(false,L"direct");
+    const auto base=L"https://127.0.0.1:"+options.substr(8);
+    if(!_wgetenv(L"NANOBYTE_TEST_CA")){
+        net::Response untrusted;
+        if(untrusted.open(base+L"/untrusted",false))return 211;
+        DestroyWindow(w);return 0;
+    }
+    auto page=net::fetch(base+L"/preview",false);
+    if(!page)return 212;
+    for(int i=0;i<1200&&!page->done;i++)Sleep(10);
+    if(!page->done||!page->title.starts_with(L"HTTP/3 200")||page->bytes!="over quic"){
+        if(page->done)fwprintf(stderr,L"%ls\n",page->title.c_str());
+        return 213;
+    }
+    net::Response transfer;
+    if(!transfer.open(base+L"/range",false,L"Range: bytes=1234-\r\nAccept-Encoding: identity\r\n",true)||
+       !transfer.http3||transfer.http2||transfer.status!=206)return 214;
+    char buffer[7651];
+    size_t pos=1234;
+    for(;;){
+        DWORD n=0;
+        if(!transfer.read(buffer,sizeof(buffer),n))return 215;
+        if(!n)break;
+        for(DWORD i=0;i<n;++i)if((unsigned char)buffer[i]!=pos++%251)return 216;
+    }
+    if(pos!=251*1024)return 217;
+    auto port=_wgetenv(L"NANOBYTE_TCP_PORT");
+    net::Response fallback;
+    if(!port||!fallback.open(std::wstring(L"https://127.0.0.1:")+port+L"/tcp",false)||
+       fallback.status!=204||fallback.http3||fallback.http2)return 218;
+    auto proxy=_wgetenv(L"NANOBYTE_PROXY_PORT");
+    if(!proxy)return 219;
+    net::configure(false,std::wstring(L"127.0.0.1:")+proxy);
+    net::Response denied;
+    if(denied.open(base+L"/via-proxy",false))return 220;
+    DestroyWindow(w);return 0;
+}
 if(options==L"--live-https"||options.starts_with(L"--network=")){
     if(net::backend()!=net::Backend::Curl)return 180;
     if(_wgetenv(L"NANOBYTE_TEST_WINHTTP"))net::setBackend(net::Backend::WinHttp);
@@ -105,9 +144,24 @@ if(options.starts_with(L"--network=")){
     if(get(L"/cookie")!=L"none")return 189;
     if(get(L"/persist")!=L"ok"||get(L"/private-only",true)!=L"ok")return 201;
     if(get(L"/modified")!=L"ok"||get(L"/modified")!=L"ok")return 202;
+    if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 203;
+    net::trimCaches();
+    net::configure(true,L"direct");
+    if(!get(L"/promote").empty())return 204;
+    net::configure(false,L"direct");
+    if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 205;
     DestroyWindow(w);return 0;
 }
 if(options==L"--runtime"){
+    {
+        LruCache<int> cache(2,128);
+        cache.put(L"a",1,16);cache.put(L"b",2,16);
+        if(!cache.find(L"a"))return 206;
+        cache.put(L"c",3,16);
+        if(cache.find(L"b")||!cache.find(L"a"))return 207;
+        cache.resize(24);
+        if(cache.size()!=1||!cache.find(L"a"))return 208;
+    }
     if(!downloads::checkDownload()) return 153;
     Events bus;
     int seen=0;

@@ -254,10 +254,19 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
             ctx.cache.put(url,std::move(entry),cost);
         }
     };
-    if(r.status==304&&eligible&&(!old.etag.empty()||!old.modified.empty())&&(etag.empty()||etag==old.etag)){
+    if(r.status==304&&eligible&&(!old.etag.empty()||!old.modified.empty())&&
+       (old.etag.empty()||etag.empty()||etag==old.etag)){
         page.bytes=old.bytes;page.title=L"Revalidated   /   "+old.title;
-        if(until){old.revalidate=strict;old.until=*until;store(std::move(old));return;}
-        if(cc.empty())return;
+        // A Last-Modified validation may supply the first ETag. Keep the
+        // existing expiry and strictness if Cache-Control wasn't replaced.
+        if(until||cc.empty()){
+            bool changed=(!etag.empty()&&etag!=old.etag)||(!modified.empty()&&modified!=old.modified);
+            if(!etag.empty())old.etag=etag;
+            if(!modified.empty())old.modified=modified;
+            if(until){old.revalidate=strict;old.until=*until;}
+            if(until||changed)store(std::move(old));
+            return;
+        }
     }
     if(r.status==200||r.status==304||r.status==404||r.status==410){
         if(!priv&&saved&&!page.cancel.stop_requested())s.disk.put(url,nullptr,ctx.generation,generation);

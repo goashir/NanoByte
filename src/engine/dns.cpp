@@ -118,8 +118,11 @@ bool Resolver::resolve(const std::wstring& host,unsigned port,std::string& resul
             if(!ips.empty()&&!four.empty())ips+=',';
             ips+=four;
         }
-        if(ips.empty()||networkId()!=id)return false;
+        if(ips.empty())return false;
         std::lock_guard lock(guard);
+        // A lookup on the new route may have cleared the cache while this
+        // lookup was still in flight. Never repopulate it with the old answer.
+        if(id!=version||id!=networkId())return false;
         cache.put(host,{ips,GetTickCount64()+800000},ips.size()+sizeof(Entry));
     }
     result="+"+name+":"+std::to_string(port)+":"+ips;

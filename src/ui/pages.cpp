@@ -246,7 +246,7 @@ void drawPage(HWND w,HDC h){
             if(group(3,L"Library")) for(int i:{5,4,3,9}) link(i,pageNames[i]);
             if(group(4,L"System")){
                 link(40,L"Work offline",L"",L"Use cached copies and pause downloads in this window");
-                link(45,L"HTTP transport",L"",net::backend()==net::Backend::Curl?L"libcurl  /  Schannel  /  Default":L"WinHTTP  /  Windows");
+                link(45,L"HTTP transport",L"",net::backend()==net::Backend::Curl?L"libcurl  /  HTTP/3  /  Default":L"WinHTTP  /  Windows");
                 if(net::backend()==net::Backend::Curl)
                     link(46,L"DNS for direct connections",L"",net::dnsMode()==net::DnsMode::System?L"System  /  IPv4 + IPv6":net::dnsMode()==net::DnsMode::Https?L"DNS over HTTPS  /  Cloudflare":L"DNS over QUIC  /  AdGuard");
                 link(41,L"Proxy",L"",net::proxy().empty()?L"Windows system settings":net::proxy());
@@ -405,7 +405,7 @@ void pageClick(HWND w,int id,std::wstring value){
     }
     else if(id==45){
         POINT pt;GetCursorPos(&pt);
-        int choice=trackPopup(w,pt,{{1,L"libcurl + Schannel",L"Default"},{2,L"WinHTTP",L""}},270);
+        int choice=trackPopup(w,pt,{{1,L"libcurl + OpenSSL",L"Default"},{2,L"WinHTTP",L""}},270);
         auto backend=choice==1?net::Backend::Curl:net::Backend::WinHttp;
         if(choice&&backend!=net::backend()&&MessageBox(w,
             L"Switching resets cookies and the in-memory HTTP cache for all tabs in this window. Active downloads will reconnect. Continue?",
