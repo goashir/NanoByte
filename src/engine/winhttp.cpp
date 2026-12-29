@@ -1,5 +1,8 @@
 #include "transport.h"
 #include <algorithm>
+#ifndef WINHTTP_PROTOCOL_FLAG_HTTP3
+#define WINHTTP_PROTOCOL_FLAG_HTTP3 0x2
+#endif
 namespace net {
 namespace {
 std::wstring reason(DWORD code){
@@ -59,8 +62,12 @@ WinSession::WinSession(const std::wstring& proxy){
         proxy.empty()||direct?nullptr:proxy.c_str(),nullptr,0);
     if(pool.h){
         WinHttpSetTimeouts(pool.h,5000,6000,8000,10000);
-        DWORD protocols=WINHTTP_PROTOCOL_FLAG_HTTP2;
-        WinHttpSetOption(pool.h,WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,&protocols,sizeof(protocols));
+        if(!modernTls(pool.h)){WinHttpCloseHandle(pool.h);pool.h=nullptr;return;}
+        DWORD protocols=WINHTTP_PROTOCOL_FLAG_HTTP2|WINHTTP_PROTOCOL_FLAG_HTTP3;
+        if(!WinHttpSetOption(pool.h,WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,&protocols,sizeof(protocols))){
+            protocols=WINHTTP_PROTOCOL_FLAG_HTTP2;
+            WinHttpSetOption(pool.h,WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,&protocols,sizeof(protocols));
+        }
     }
 }
 
@@ -99,8 +106,10 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
     r.finalUrl=actual.c_str();
     DWORD protocol=0;
     n=sizeof(protocol);
-    r.http2=WinHttpQueryOption(request.h,WINHTTP_OPTION_HTTP_PROTOCOL_USED,&protocol,&n)&&
-        (protocol&WINHTTP_PROTOCOL_FLAG_HTTP2);
+    if(WinHttpQueryOption(request.h,WINHTTP_OPTION_HTTP_PROTOCOL_USED,&protocol,&n)){
+        r.http2=protocol&WINHTTP_PROTOCOL_FLAG_HTTP2;
+        r.http3=protocol&WINHTTP_PROTOCOL_FLAG_HTTP3;
+    }
     constexpr DWORD codes[]={WINHTTP_QUERY_CONTENT_TYPE,WINHTTP_QUERY_CACHE_CONTROL,WINHTTP_QUERY_AGE,
         WINHTTP_QUERY_SET_COOKIE,WINHTTP_QUERY_VARY,WINHTTP_QUERY_ETAG,WINHTTP_QUERY_CONTENT_LENGTH,
         WINHTTP_QUERY_CONTENT_ENCODING,WINHTTP_QUERY_CONTENT_RANGE,WINHTTP_QUERY_LOCATION};

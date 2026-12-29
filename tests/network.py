@@ -1,4 +1,6 @@
 """Run after ./build.ps1 -TestBuild. Uses only loopback and an isolated profile."""
+import base64
+import hashlib
 import collections
 import gzip
 import http.server
@@ -35,6 +37,22 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         status = 200
         headers = {}
         data = b'ok'
+        if path == '/socket':
+            key = self.headers['Sec-WebSocket-Key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+            self.send_response(101)
+            self.send_header('Upgrade', 'websocket')
+            self.send_header('Connection', 'Upgrade')
+            self.send_header('Sec-WebSocket-Accept', base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+            self.end_headers()
+            self.close_connection = True
+            for opcode in (1, 2):
+                first, size = self.rfile.read(2)
+                assert first == 128 + opcode and 128 <= size < 254
+                mask = self.rfile.read(4)
+                payload = bytes(v ^ mask[i % 4] for i, v in enumerate(self.rfile.read(size - 128)))
+                self.wfile.write(bytes([opcode, 1]) + payload[:1] + bytes([128, len(payload)-1]) + payload[1:])
+            self.wfile.write(bytes([136, 2, 3, 232]))
+            return
         if path == '/redirect':
             status = 302
             headers['Location'] = '/target'

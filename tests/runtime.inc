@@ -7,13 +7,23 @@ if(options==L"--live-https"){
     if(ok){
         net::Response probe;
         if(probe.open(L"https://raw.githubusercontent.com/goashir/NanoByte/master/README.md",false))
-            std::wofstream("build/https.log",std::ios::app)<<L" HTTP/2: "<<probe.http2;
+            std::wofstream("build/https.log",std::ios::app)<<L" HTTP/2: "<<probe.http2<<L" HTTP/3: "<<probe.http3;
     }
     DestroyWindow(w);return ok?0:170;
 }
 if(options.starts_with(L"--network=")){
     auto base=L"http://127.0.0.1:"+options.substr(10);
     net::configure(false,L"direct");
+    {
+        net::WebSocket ws;
+        auto endpoint=L"ws://127.0.0.1:"+options.substr(10)+L"/socket";
+        std::string data;
+        bool binary=false;
+        if(!ws.connect(endpoint)||!ws.send("hello")||!ws.receive(data,binary)||binary||data!="hello")return 194;
+        if(!ws.send(std::string("a\0b",3),true)||!ws.receive(data,binary)||!binary||data!=std::string("a\0b",3))return 195;
+        ws.close();
+        if(ws.send("closed"))return 196;
+    }
     auto get=[&](std::wstring path,bool priv=false){
         auto page=net::fetch(base+path,priv);
         if(!page)return std::wstring();

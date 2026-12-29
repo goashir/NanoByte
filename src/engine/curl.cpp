@@ -140,6 +140,7 @@ struct Job {
         }
         return !curl_easy_setopt(easy,CURLOPT_URL,address.c_str())&&
             !curl_easy_setopt(easy,CURLOPT_HTTP_VERSION,long(CURL_HTTP_VERSION_2TLS))&&
+            !curl_easy_setopt(easy,CURLOPT_SSLVERSION,long(CURL_SSLVERSION_TLSv1_2|CURL_SSLVERSION_MAX_DEFAULT))&&
             !curl_easy_setopt(easy,CURLOPT_PROTOCOLS_STR,"http,https")&&
             !curl_easy_setopt(easy,CURLOPT_DISALLOW_USERNAME_IN_URL,1L)&&
             !curl_easy_setopt(easy,CURLOPT_USERAGENT,"NanoByte/0.01")&&

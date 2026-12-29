@@ -12,7 +12,7 @@ void setBackend(Backend);
 enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Count };
 struct Metadata {
     DWORD status=0;
-    bool http2=false;
+    bool http2=false,http3=false;
     std::wstring finalUrl;
     std::array<std::wstring,size_t(Header::Count)> fields;
     const std::wstring& header(Header key) const {return fields[size_t(key)];}
