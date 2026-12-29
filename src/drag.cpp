@@ -28,9 +28,11 @@ bool receive(LPWSTR args){
     incoming=(Transfer*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Transfer));
     if(!incoming) return false;
     CloseHandle(h);
-    if(incoming->version!=3||incoming->address[32767]||incoming->location[32767]||incoming->group[47]) return false;
+    if(incoming->version!=4||!incoming->uid||incoming->address[32767]||incoming->location[32767]||incoming->group[47]) return false;
     auto& t=tabs[0];
+    t.uid=incoming->uid;
     t.address=incoming->address; t.location=incoming->location;
+    t.sleeping=!t.location.empty()&&!t.location.starts_with(L"about:");
     t.group=incoming->group; t.color=std::clamp(incoming->color,0,5); t.showSound=incoming->sound; t.muted=incoming->muted;
     t.privateMode=incoming->priv; t.googleSearch=incoming->googleSearch; t.zoom=std::clamp(incoming->zoom,30,300);
     return true;
@@ -42,7 +44,8 @@ bool launch(HWND w,const Tab& tab,POINT p){
     if(!h) return false;
     auto data=(Transfer*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Transfer));
     if(!data){ CloseHandle(h); return false; }
-    data->version=3;
+    data->version=4;
+    data->uid=tab.uid;
     data->color=tab.color;
     lstrcpynW(data->group,tab.group.c_str(),48);
     lstrcpynW(data->location,tab.location.c_str(),32768);
@@ -73,6 +76,7 @@ bool launch(HWND w,const Tab& tab,POINT p){
     if(!pi.hProcess){ UnmapViewOfFile(data); return false; }
     CloseHandle(pi.hThread);
     pending={pi.hProcess,data,tab};
+    pending.backup.worker.reset();
     SetTimer(w,checkTimer,50,nullptr);
     return true;
 }

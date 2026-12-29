@@ -51,6 +51,7 @@ bool loadSites(){
     std::error_code ec;
     std::filesystem::create_directories(dir,ec);
     if(ec||sqlite3_open16((dir/L"sites.sqlite").c_str(),&db)) return false;
+    if(sqlite3_exec(db,"PRAGMA busy_timeout=3000; PRAGMA cache_size=-2048; PRAGMA temp_store=MEMORY;",nullptr,nullptr,nullptr)) return false;
     auto res=FindResourceW(nullptr,MAKEINTRESOURCEW(2),RT_RCDATA);
     if(!res) return false;
     auto data=LockResource(LoadResource(nullptr,res));

@@ -1,12 +1,14 @@
 #pragma once
 #include "engine/engine.h"
+#include "engine/worker.h"
 #include <string>
 #include <vector>
 
 // Runtime-only work follows a moved tab. Duplicates and restored tabs start idle.
 struct Loading {
-    std::unique_ptr<web::Request> request;
+    std::shared_ptr<web::Worker> request;
     float fraction=0;
+    web::Time started=0;
     Loading()=default;
     Loading(Loading&&)=default;
     Loading& operator=(Loading&&)=default;
@@ -18,7 +20,21 @@ struct PermissionDecision {
     int kind;
     int answer=0; // 0 pending, 1 yes, 2 no
 };
+using Identity=std::uint64_t;
+Identity newIdentity();
+struct WorkerSlot : std::shared_ptr<web::Worker> {
+    using Base=std::shared_ptr<web::Worker>;
+    using Base::operator=;
+    WorkerSlot()=default;
+    WorkerSlot(WorkerSlot&&)=default;
+    WorkerSlot& operator=(WorkerSlot&&)=default;
+    WorkerSlot(const WorkerSlot&) : Base() {}
+    WorkerSlot& operator=(const WorkerSlot&){reset();return *this;}
+};
 struct Tab {
+    Identity uid=newIdentity();
+    bool crashed=false,received=false;
+    WorkerSlot worker;
     std::vector<PermissionDecision> permissions;
     std::wstring address;
     bool showSound=false, muted=false, privateMode=false, googleSearch=false;
@@ -35,6 +51,20 @@ struct Tab {
         return !group.empty()&&group==other.group&&privateMode==other.privateMode;
     }
 };
-extern std::vector<Tab> tabs, closed;
-extern int active;
+enum class EventType { Started, Ready, Stopped, Crashed, Permission, Pressure, Download };
+struct BrowserEvent { EventType type; Identity tab; int value=0; };
+struct WindowState {
+    Identity uid=newIdentity();
+    std::vector<Tab> open=std::vector<Tab>(1), recent;
+    int current=0;
+    bool ticking=false;
+    using Observer=void(*)(BrowserEvent);
+    std::vector<Observer> observers;
+    void emit(BrowserEvent e) const { for(auto observer:observers) observer(e); }
+};
+WindowState& browser();
+// Temporary aliases for UI code as ownership moves to WindowState.
+inline auto& tabs=browser().open;
+inline auto& closed=browser().recent;
+inline auto& active=browser().current;
 inline int count(){ return int(tabs.size()); }

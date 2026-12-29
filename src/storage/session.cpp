@@ -6,6 +6,7 @@
 #include <process.h>
 namespace session {
 struct State {
+    Identity window=0;
     RECT rect{};
     int maximized=0, current=0;
     std::vector<Tab> open,recent;
@@ -28,6 +29,8 @@ std::wstring encode(const State& s){
     // Older readers stop at this nonnumeric extension and still restore tabs.
     out<<L"layout2 ";
     for(auto list:{&s.open,&s.recent}) for(auto& t:*list) out<<t.pinned<<' '<<t.collapsed<<' ';
+    out<<L"ids1 "<<s.window<<' ';
+    for(auto list:{&s.open,&s.recent}) for(auto& t:*list) out<<t.uid<<' ';
     return out.str();
 }
 bool decode(std::wstring text,State& s){
@@ -38,6 +41,7 @@ bool decode(std::wstring text,State& s){
     Tab t;
     while(in>>t.zoom>>t.muted>>t.googleSearch>>t.color>>std::quoted(t.group)>>std::quoted(t.address)>>std::quoted(t.location)){
         if(t.color<0||t.color>=6||t.zoom<30||t.zoom>300) return false;
+        t.uid=newIdentity();
         (int(s.open.size())<n?s.open:s.recent).push_back(t);
     }
     in.clear();
@@ -46,12 +50,18 @@ bool decode(std::wstring text,State& s){
         for(auto list:{&s.open,&s.recent}) for(auto& item:*list)
             if(!(in>>item.pinned>>item.collapsed)) return false;
     }
+    if(in>>extension&&extension==L"ids1"){
+        if(!(in>>s.window)||!s.window) return false;
+        std::set<Identity> seen;
+        for(auto list:{&s.open,&s.recent}) for(auto& item:*list)
+            if(!(in>>item.uid)||!item.uid||!seen.insert(item.uid).second) item.uid=newIdentity();
+    }
     return int(s.open.size())==n&&s.current>=0&&s.current<n;
 }
 unsigned __stdcall writeLoop(void*){
     sqlite3* conn=nullptr;
     if(sqlite3_open16(path.c_str(),&conn)){ if(conn) sqlite3_close(conn); return 1; }
-    sqlite3_exec(conn,"PRAGMA busy_timeout=3000",nullptr,nullptr,nullptr);
+    sqlite3_exec(conn,"PRAGMA busy_timeout=3000; PRAGMA cache_size=-1024;",nullptr,nullptr,nullptr);
     std::wstring last;
     for(;;){
         WaitForSingleObject(wake,INFINITE);
@@ -80,6 +90,7 @@ unsigned __stdcall writeLoop(void*){
 // Only fields in the on-disk format cross the worker boundary.
 Tab persisted(const Tab& t){
     Tab out;
+    out.uid=t.uid;
     out.pinned=t.pinned;
     out.collapsed=t.collapsed;
     out.zoom=t.zoom;
@@ -100,6 +111,7 @@ void save(HWND w,bool done){
     GetWindowPlacement(w,&wp);
     if(full) wp=previousPlacement;
     State next;
+    next.window=browser().uid;
     next.rect=wp.rcNormalPosition;
     next.maximized=wp.showCmd==SW_SHOWMAXIMIZED||(wp.flags&WPF_RESTORETOMAXIMIZED);
     next.open.reserve(count());
@@ -142,7 +154,7 @@ int start(HWND w,bool restore,bool explicitRequest){
     sqlite3* conn=nullptr;
     if(sqlite3_open16(path.c_str(),&conn)){ if(conn) sqlite3_close(conn); return 0; }
     auto run=[&](std::string sql){return sqlite3_exec(conn,sql.c_str(),nullptr,nullptr,nullptr)==0;};
-    if(!run("PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS windows(id INTEGER PRIMARY KEY,pid INTEGER,stamp INTEGER,data TEXT); BEGIN IMMEDIATE;")){
+    if(!run("PRAGMA busy_timeout=3000; PRAGMA cache_size=-1024; CREATE TABLE IF NOT EXISTS windows(id INTEGER PRIMARY KEY,pid INTEGER,stamp INTEGER,data TEXT); BEGIN IMMEDIATE;")){
         sqlite3_close(conn);return 0;
     }
     Candidate c;
@@ -167,6 +179,8 @@ int start(HWND w,bool restore,bool explicitRequest){
     enabled=thread!=nullptr;
     if(!enabled&&wake){ CloseHandle(wake); wake=nullptr; }
     if(!found) return 0;
+    for(auto& t:state.open) t.sleeping=!t.location.empty()&&!t.location.starts_with(L"about:");
+    if(state.window) browser().uid=state.window;
     tabs=std::move(state.open); closed=std::move(state.recent);
     activate(w,state.current);
     RECT r=state.rect;

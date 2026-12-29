@@ -1,19 +1,76 @@
 #include "ui/permissions.h"
 #include "navigation.h"
+#include <psapi.h>
 
 namespace {
-bool ticking=false;
+void release(Tab& t){
+    t.load={};
+    t.worker.reset();
+    t.received=false;
+    t.permissions.clear();
+}
+void trim(HWND w,bool reserve){
+    size_t total=0,live=0,cache=0;
+    PROCESS_MEMORY_COUNTERS_EX mem{};
+    GetProcessMemoryInfo(GetCurrentProcess(),(PROCESS_MEMORY_COUNTERS*)&mem,sizeof(mem));
+    total=mem.PrivateUsage;
+    std::vector<int> victims;
+    for(int i=0;i<count();++i){
+        auto& t=tabs[i];
+        if(t.worker){++live;total+=t.worker->committed();}
+        cache+=t.preview.capacity()*sizeof(unsigned);
+        if(i!=active&&(t.worker||t.preview.capacity())) victims.push_back(i);
+    }
+    bool pressure=total>=(448ull<<20);
+    if(pressure){ releaseIcons(); browser().emit({EventType::Pressure,0}); }
+    if(!pressure&&live+reserve<=6&&cache<=(8ull<<20)) return;
+    std::sort(victims.begin(),victims.end(),[](int a,int b){return tabs[a].used<tabs[b].used;});
+    for(int i:victims){
+        auto& t=tabs[i];
+        if(pressure||cache>(8ull<<20)){
+            cache-=t.preview.capacity()*sizeof(unsigned);
+            std::vector<unsigned>().swap(t.preview);
+        }
+        if(t.worker&&(pressure||live+reserve>6)){
+            sleepTab(w,i);
+            --live;
+        }
+    }
+}
 void startLoading(HWND w){
     auto& t=tabs[active];
+    release(t);
+    t.crashed=false;
+    auto& ticking=browser().ticking;
     auto now=GetTickCount64();
-    t.load.request=web::offlineEngine().navigate(t.location,t.privateMode,now);
-    if(t.load){
-        t.load.fraction=t.load.request->progress(now);
+    if(!t.location.empty()&&!t.location.starts_with(L"about:")){
+        t.load.started=now;
+        trim(w,true);
+        t.worker=web::launch(t.uid,t.location);
+        if(!t.worker){
+            t.load={};t.crashed=true;
+            browser().emit({EventType::Crashed,t.uid});
+            InvalidateRect(w,nullptr,FALSE);
+            return;
+        }
+        browser().emit({EventType::Started,t.uid});
+        t.load.request=t.worker;
+        t.load.fraction=.04f;
         if(!ticking) ticking=SetTimer(w,loadingTimer,animations?30:100,nullptr)!=0;
-        if(!ticking) t.load={};
+        if(!ticking){release(t);t.crashed=true;}
     }
     refresh(w);
 }
+}
+void maintainEngines(HWND w){
+    for(auto& t:tabs) if(t.worker&&!t.worker->alive()){
+        release(t);
+        t.crashed=true;
+        if(t.uid==tabs[active].uid) permissions::dismiss();
+        browser().emit({EventType::Crashed,t.uid});
+        InvalidateRect(w,nullptr,FALSE);
+    }
+    trim(w,false);
 }
 void tickLoads(HWND w,web::Time now){
     bool pending=false;
@@ -21,8 +78,22 @@ void tickLoads(HWND w,web::Time now){
     for(int i=0;i<count();++i){
         auto& load=tabs[i].load;
         if(!load) continue;
-        load.fraction=load.request->progress(now);
-        if(load.fraction>=1.f) load={};
+        auto& t=tabs[i];
+        if(t.worker&&!t.received&&t.worker->progress()){
+            t.received=true;
+            permissions::receive(w,i,t.worker->requested());
+        }
+        load.fraction=t.worker?std::max(.04f,t.worker->progress()/1000.f):1.f;
+        if(now-load.started>15000&&load.fraction<1){
+            release(t);t.crashed=true;
+            browser().emit({EventType::Crashed,t.uid});
+            InvalidateRect(w,nullptr,FALSE);
+            continue;
+        }
+        if(load.fraction>=1.f){
+            load={};
+            browser().emit({EventType::Ready,t.uid});
+        }
         else pending=true;
         if(!header||IsIconic(w)) continue;
         if(i==active){
@@ -38,15 +109,18 @@ void tickLoads(HWND w,web::Time now){
     }
     if(!pending){
         KillTimer(w,loadingTimer);
-        ticking=false;
+        browser().ticking=false;
     }
 }
 void stopLoading(HWND w){
-    tabs[active].load={};
+    release(tabs[active]);
+    permissions::dismiss();
+    browser().emit({EventType::Stopped,tabs[active].uid});
     tickLoads(w,GetTickCount64());
     refresh(w);
 }
 void reloadPage(HWND w){
+    InvalidateRect(w,nullptr,FALSE);
     startLoading(w);
     showInternal(w);
     permissions::navigated(w);
@@ -85,6 +159,7 @@ void navigate(HWND w,std::wstring url,bool record){
         t.forward.clear();
     }
     t.preview.clear();
+    t.sleeping=false;
     t.location=url;
     t.address=url;
     t.googleSearch=false;

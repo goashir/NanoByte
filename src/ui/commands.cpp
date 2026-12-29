@@ -70,7 +70,7 @@ void tabMenu(HWND w,int i,POINT pt){
     if(cmd==22){
         saveAddress();snapshot();
         int n=count();
-        for(int k=0;k<n;k++) if(chosen(k)){ Tab copy=tabs[k];copy.permissions.clear();tabs.push_back(std::move(copy)); }
+        for(int k=0;k<n;k++) if(chosen(k)){ Tab copy=tabs[k];copy.uid=newIdentity();copy.crashed=false;copy.worker.reset();copy.sleeping=!copy.location.empty()&&!copy.location.starts_with(L"about:");copy.permissions.clear();tabs.push_back(std::move(copy)); }
         animate(w);activate(w,count()-1);
     }
     if(cmd==23) windows::detach(w,i,{px(200),px(130)});

@@ -121,7 +121,9 @@ void choose(int id){
     if(id==1||id==2){scroll(id==1?-rows:rows);return;}
     int index=(id-4)/2;
     if(id<4||index>=size()) return;
-    requests()[index].answer=1+id%2;
+    auto& decision=requests()[index];
+    decision.answer=1+id%2;
+    browser().emit({EventType::Permission,tabs[active].uid,decision.kind});
     refresh(GetWindow(panel,GW_OWNER));
     if(!pending()){dismiss();return;}
     InvalidateRect(panel,nullptr,FALSE);
@@ -218,14 +220,21 @@ void navigated(HWND w){
     list.clear();
     auto& url=tabs[active].location;
     if(url==L"about:permissions"){simulate(w);return;}
-    auto name=host(url);
-    name.resize(std::min(name.size(),name.find_first_of(L"?#")));
-    for(auto& c:name) c=towlower(c);
-    if(name==L"meet.test") list={{0},{1}};
-    else if(name==L"push.test") list={{2}};
-    else if(name==L"maps.test") list={{3}};
     refresh(w);
-    if(!list.empty()) open(w);
+}
+void receive(HWND w,int index,Identity mask){
+    auto& t=tabs[index];
+    if(!mask||!t.permissions.empty()||!t.worker) return;
+    for(unsigned i=0;i<std::size(catalogue);i++)
+        if(mask&(1ull<<i)) t.permissions.push_back({int(i)});
+    if(index==active&&indicated()){
+        refresh(w);
+        #ifdef BROWSER_SMOKE_TEST
+        open(w);
+#else
+        if(!dropdown&&!GetCapture()&&GetForegroundWindow()==w) open(w);
+#endif
+    }
 }
 bool relay(HWND w,const MSG& m){
     if(!visible()) return false;

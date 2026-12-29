@@ -1,4 +1,5 @@
 #include "controls.h"
+#include "../storage/download.h"
 #include "../navigation.h"
 #include <shlobj.h>
 #include <process.h>
@@ -158,7 +159,11 @@ void selectPage(Page p){
     SetWindowText(buttons[4],p==Downloads?L"Show in folder":L"New tab");
     SetWindowText(buttons[5],p==Downloads?L"Open folder":L"Remove");
     SetWindowText(buttons[6],p==History?L"Clear history":p==Bookmarks?L"Manage":L"Refresh");
-    if(p==Downloads) reload();
+    if(p==Downloads){
+        reload();
+        SetWindowText(buttons[6],downloads::running()?L"Cancel download":L"Download URL");
+        SetTimer(pane,82,300,nullptr);
+    }else KillTimer(pane,82);
     SetWindowText(query,L"");
     changing=false;
     filter();
@@ -166,6 +171,7 @@ void selectPage(Page p){
     SetFocus(query);
 }
 void hide(){
+    KillTimer(pane,82);
     ShowWindow(pane,SW_HIDE);
     SetFocus(owner);
 }
@@ -179,7 +185,10 @@ void action(int id){
             if(!clearHistory()){
                 MessageBox(pane,L"Could not clear history.",L"History",MB_ICONWARNING); return;
             }
-        }else if(page==Downloads) reload();
+        }else if(page==Downloads){
+            downloads::begin(pane);
+            SetWindowText(buttons[6],downloads::running()?L"Cancel download":L"Download URL");
+        }
         filter();
         return;
     }
@@ -276,6 +285,17 @@ void draw(const DRAWITEMSTRUCT& d){
 LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case WM_TIMER:
+        if(wp==82){
+            if(downloads::poll()){
+                reload();
+                SetWindowText(buttons[6],L"Download URL");
+                InvalidateRect(w,nullptr,FALSE);
+            }else if(downloads::running()){
+                RECT line{0,px(83),width,px(110)};
+                InvalidateRect(w,&line,FALSE);
+            }
+            return 0;
+        }
         if(percent()>=100) KillTimer(w,1);
         if(page==Downloads) InvalidateRect(list,nullptr,FALSE);
         return 0;
@@ -307,6 +327,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         if(page==Downloads&&loading) caption=L"Reading Downloads...";
         else if(page==Downloads&&files.failed) caption=L"Downloads folder unavailable";
         else if(items.empty()) caption+=L"   \u00B7   No items";
+        if(page==Downloads&&!downloads::status().empty()) caption=downloads::status();
         RECT line{px(16),px(84),r.right,px(110)};
         label(h,line,caption.c_str(),small,appearance::color(RGB(195,180,224)));
         RestoreDC(h,saved);

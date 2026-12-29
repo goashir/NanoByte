@@ -4,6 +4,7 @@
 namespace windows {
 struct Transfer {
     DWORD version;
+    Identity uid;
     int zoom;
     POINT point;
     bool priv, sound, muted, googleSearch;

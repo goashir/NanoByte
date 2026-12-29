@@ -306,6 +306,19 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
     auto bg=(HBRUSH)GetClassLongPtr(w,GCLP_HBRBACKGROUND);
     RECT notice=noticeBounds(),overlap{};
     bool overlay=noticeStart&&!header&&IntersectRect(&overlap,&dirty,&notice);
+    if(tabs[active].crashed){
+        links.clear();
+        FillRect(dc,&dirty,bg);
+        RECT client;GetClientRect(w,&client);
+        client.top=px(96);
+        auto state=SaveDC(dc);
+        SetBkMode(dc,TRANSPARENT);
+        SetTextColor(dc,appearance::color(RGB(232,222,255)));
+        SelectObject(dc,ui);
+        DrawText(dc,L"This tab stopped. Press F5 to restart it.",-1,&client,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        RestoreDC(dc,state);
+        return;
+    }
     if(internal()<0){
         RECT widgets=overlay?notice:RECT{0,px(96),width,px(128)};
         if(!overlay&&(!header||!bookmarksBar)){

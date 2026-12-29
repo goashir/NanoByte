@@ -35,7 +35,7 @@ bool move(HWND w,int index,HWND target){
     auto& t=tabs[index];
     if(t.privateMode!=privateWindow) return false;
     std::wostringstream out;
-    out<<int(t.privateMode)<<' '<<t.zoom<<' '<<t.color<<' '<<t.pinned<<' '<<t.muted<<' '
+    out<<int(t.privateMode)<<' '<<t.uid<<' '<<t.zoom<<' '<<t.color<<' '<<t.pinned<<' '<<t.muted<<' '
        <<std::quoted(t.group)<<' '<<std::quoted(t.location)<<' '<<std::quoted(t.address);
     if(!send(w,target,Transfer,out.str())) return false;
     tabs[index].privateMode=true; // omit transferred tab from Recently Closed
@@ -53,30 +53,34 @@ LRESULT peerMessage(HWND w,HWND sender,const COPYDATASTRUCT* msg){
     bool priv=false;
     if(!(in>>priv)||priv!=privateWindow) return 0;
     int index;
+    Identity uid;
     std::wstring url;
     switch(msg->dwData){
     case List:{
         std::wostringstream out;
         out<<priv<<' ';
         for(int i=0;i<count();i++) if(tabs[i].privateMode==priv)
-            out<<i<<' '<<std::quoted(tabs[i].address)<<' ';
+            out<<tabs[i].uid<<' '<<std::quoted(tabs[i].address)<<' ';
         return send(w,sender,Reply,out.str());
     }
     case Reply:
         if(!incoming||sender!=awaiting) return 0;
-        while(in>>index>>std::quoted(url))
-            incoming->push_back({OpenTab,{L"Switch to tab  /  Other window",url},index,sender});
+        while(in>>uid>>std::quoted(url))
+            incoming->push_back({OpenTab,{L"Switch to tab  /  Other window",url},-1,sender,uid});
         return 1;
     case Select:
-        if(!(in>>index>>std::quoted(url))||index<0||index>=count()||tabs[index].address!=url||tabs[index].privateMode!=priv) return 0;
+        if(!(in>>uid>>std::quoted(url))) return 0;
+        for(index=0;index<count()&&tabs[index].uid!=uid;++index){}
+        if(index>=count()||tabs[index].address!=url||tabs[index].privateMode!=priv) return 0;
         activate(w,index);
         if(IsIconic(w)) ShowWindow(w,SW_RESTORE);
         return 1;
     case Transfer:{
         Tab t;
-        if(GetCapture()||!(in>>t.zoom>>t.color>>t.pinned>>t.muted>>std::quoted(t.group)>>std::quoted(t.location)>>std::quoted(t.address))
-            ||t.color<0||t.color>=6||t.zoom<30||t.zoom>300||t.address.size()>32767||t.location.size()>32767||t.group.size()>42) return 0;
+        if(GetCapture()||!(in>>t.uid>>t.zoom>>t.color>>t.pinned>>t.muted>>std::quoted(t.group)>>std::quoted(t.location)>>std::quoted(t.address))
+            ||!t.uid||std::any_of(tabs.begin(),tabs.end(),[&](auto& a){return a.uid==t.uid;})||t.color<0||t.color>=6||t.zoom<30||t.zoom>300||t.address.size()>32767||t.location.size()>32767||t.group.size()>42) return 0;
         t.privateMode=priv;
+        t.sleeping=!t.location.empty()&&!t.location.starts_with(L"about:");
         saveAddress();snapshot();tabs.push_back(std::move(t));animate(w);activate(w,count()-1);
         session::save(w);
         if(IsIconic(w)) ShowWindow(w,SW_RESTORE);
@@ -98,7 +102,7 @@ void peerTabs(HWND w,std::vector<Result>& results,const std::wstring& q){
 }
 void switchPeer(HWND w,const Result& r){
     std::wostringstream out;
-    out<<privateWindow<<' '<<r.tab<<' '<<std::quoted(r.site.url);
+    out<<privateWindow<<' '<<r.remote<<' '<<std::quoted(r.site.url);
     if(send(w,r.peer,Select,out.str())) SetForegroundWindow(r.peer);
 }
 void moveToPeer(HWND w,int index,POINT point){

@@ -2,7 +2,11 @@
         SetWindowPos(w,nullptr,0,0,px(820),px(600),SWP_NOACTIVATE);
         navigate(w,L"https://plain.test/");
         if(permissions::visible()||permissions::indicated()) return 121;
+        auto awaitRequest=[&]{
+            for(int i=0;i<200&&!permissions::pending();++i){Sleep(10);tickLoads(w,GetTickCount64());}
+        };
         navigate(w,L"https://meet.test/");
+        awaitRequest();
         if(!permissions::visible()||!permissions::pending()||hit(px(58),px(71))!=permissions::button) return 122;
         auto popup=[](){
             HWND panel=nullptr;
@@ -21,6 +25,8 @@
         if(!popup()) return 123;
         click(265,104);
         if(!permissions::visible()||tabs[active].permissions[0].answer!=1) return 124;
+        for(int i=0;i<100&&!tabs[active].worker->granted(0);++i) Sleep(10);
+        if(!tabs[active].worker->granted(0)||tabs[active].worker->granted(1)) return 133;
         Surface canvas;
         auto screen=GetDC(w);
         auto h=canvas.acquire(screen,width,px(600));
@@ -51,6 +57,7 @@
         MSG esc{};esc.message=WM_KEYDOWN;esc.wParam=VK_ESCAPE;
         if(!permissions::relay(w,esc)||permissions::visible()||!permissions::pending()) return 130;
         navigate(w,L"https://push.test/");
+        awaitRequest();
         if(tabs[active].permissions.size()!=1||tabs[active].permissions.front().kind!=2) return 131;
         click(331,104);
         if(permissions::visible()) return 132;

@@ -3,7 +3,7 @@
 **Every byte matters.**
 
 NanoByte is a lightweight native Windows browser prototype written in C++20.
-This offline preview lets you try tabs, bookmarks, session restore, address suggestions and permission prompts. It does not load websites or grant device access.
+This offline preview lets you try tabs, bookmarks, session restore, address suggestions and permission prompts. It does not render websites or grant device access. Only the explicit Download URL action in the Downloads panel fetches a file over HTTPS.
 
 ## See NanoByte in action
 
@@ -11,6 +11,12 @@ This offline preview lets you try tabs, bookmarks, session restore, address sugg
   <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4"><img src="Graphic/intro.png" width="480" alt="NanoByte Browser in Windows Task Manager"></a><br>
   <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4">برای مشاهده ویدئو کلیک کنید</a>
 </p>
+
+## Local development build
+
+Each browser window owns a tab model and an event dispatcher. External addresses run the offline engine in separate Windows job objects. Shared memory carries load progress and mock permission decisions. Use `about:performance` to see worker PIDs and private memory. F5 restarts a failed tab. These workers have resource limits but are not a security sandbox.
+
+Run `./tests/resources.ps1` for a one-hour resource check or pass `-Seconds 60` for a short run. The report is written to `build/resources.csv`. The test uses an isolated profile.
 
 ## Resource usage
 

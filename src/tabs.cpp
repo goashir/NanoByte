@@ -3,8 +3,15 @@
 #include "drag.h"
 #include "ui/controls.h"
 
-std::vector<Tab> tabs(1), closed;
-int active=0, first=0, pressed=-1;
+Identity newIdentity(){
+    GUID g{};
+    if(FAILED(CoCreateGuid(&g))) std::terminate();
+    Identity id;
+    memcpy(&id,g.Data4,sizeof(id));
+    return id;
+}
+WindowState& browser(){ static WindowState state; return state; }
+int first=0, pressed=-1;
 bool follow=true;
 // Freeze only the geometry. The tab vector always determines the packed order.
 int frozenCount=0;
@@ -66,7 +73,10 @@ void sleepTab(HWND w,int i){
     if(i==active) return;
     auto& t=tabs[i];
     t.load={};
+    t.worker.reset();
+    t.permissions.clear();
     t.sleeping=true;
+    browser().emit({EventType::Stopped,t.uid});
     std::vector<unsigned>().swap(t.preview);
     t.back.shrink_to_fit(); t.forward.shrink_to_fit();
     refresh(w);
@@ -75,6 +85,7 @@ void activate(HWND w,int index){
     permissions::dismiss();
     static unsigned long long serial=0;
     tabs[index].used=++serial;
+    bool waking=tabs[index].sleeping;
     tabs[index].sleeping=false;
     if(tabs[index].collapsed){
         for(int k=0;k<index;k++) if(tabs[index].sameGroup(tabs[k])){
@@ -105,6 +116,7 @@ void activate(HWND w,int index){
     auto value=tabs[active].address;
     SetWindowText(edit,value.c_str());
     syncing=false;
+    if(waking) reloadPage(w);
     SetFocus(edit);
     SendMessage(edit,EM_SETSEL,0,-1);
     refresh(w);
@@ -129,6 +141,9 @@ void closeTab(HWND w,int index){
     saveAddress();
     session::mark(w);
     tabs[index].load={};
+    tabs[index].worker.reset();
+    browser().emit({EventType::Stopped,tabs[index].uid});
+    std::vector<unsigned>().swap(tabs[index].preview);
     bool freeze=stripMap.empty()&&overStrip(w);
     if(freeze){
         if(!frozenCount){

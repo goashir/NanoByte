@@ -7,6 +7,7 @@ void navigate(HWND,std::wstring,bool record=true);
 void travel(HWND,bool);
 void reloadPage(HWND);
 void stopLoading(HWND);
+void maintainEngines(HWND);
 constexpr UINT loadingTimer=23;
 void tickLoads(HWND,web::Time);
 std::wstring cleanUrl(std::wstring);
@@ -19,6 +20,7 @@ struct Result {
     Site site;
     int tab=-1;
     HWND peer=nullptr;
+    Identity remote=0;
     int height() const { return px(source==Google?32:34); }
 };
 extern std::vector<Result> results;

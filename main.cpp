@@ -3,12 +3,14 @@
 #include "src/navigation.h"
 #ifdef BROWSER_SMOKE_TEST
 #include <psapi.h>
+#include "src/storage/download.h"
 #include "src/ui/surface.h"
 #include "src/ui/permissions.h"
 #include "tests/graphics.inc"
 void paintTestMenu(HDC);
 int runChecks(HWND w,const std::wstring& options,int restored){
     if(options==L"--graphics") return graphicsChecks(w);
+#include "tests/runtime.inc"
 #include "tests/stress.inc"
 #include "tests/smoke.inc"
 }
@@ -102,6 +104,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
 }
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
+    if(!wcsncmp(args,L"--engine=",9)) return web::runWorker(args+9);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token;

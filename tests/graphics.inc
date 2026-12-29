@@ -44,7 +44,7 @@ static int graphicsChecks(HWND w){
     if(copy.load) return 54;
     activate(w,1);
     reloadPage(w);
-    tickLoads(w,GetTickCount64()+600);
+    for(int i=0;i<300&&tabs[1].load.fraction<.4f;i++){Sleep(10);tickLoads(w,GetTickCount64());}
     if(!tabs[1].load||tabs[1].load.fraction<.4f) return 55;
     KillTimer(w,2);
     progress=1;
@@ -65,7 +65,7 @@ static int graphicsChecks(HWND w){
     SetViewportOrgEx(h,0,0,nullptr);
     if(!preview(h,L"build/loading.png",px(560))) return 67;
     dismiss(w);
-    tickLoads(w,GetTickCount64()+1300);
+    for(int i=0;i<300&&tabs[1].load;i++){Sleep(10);tickLoads(w,GetTickCount64());}
     paintHeader(w,h);
     if(tabs[1].load||bar==CLR_INVALID||bar==GetPixel(h,px(40),px(94))) return 57;
     reloadPage(w);

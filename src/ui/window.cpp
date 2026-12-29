@@ -89,6 +89,15 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(!edit) return -1;
         SetWindowSubclass(edit,addressProc,1,0);
         scale(w);
+        SetTimer(w,81,1000,nullptr);
+        browser().observers.push_back([](BrowserEvent event){
+            if(event.type!=EventType::Permission) return;
+            for(auto& t:tabs) if(t.uid==event.tab&&t.worker){
+                for(auto& p:t.permissions) if(p.kind==event.value&&p.answer)
+                    t.worker->answer(p.kind,p.answer==1);
+                break;
+            }
+        });
         return 0;
     }
     case WM_GETMINMAXINFO:
@@ -161,6 +170,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MOVE: permissions::dismiss();session::mark(w); break;
     case WM_TIMER:
+        if(wp==81){ maintainEngines(w);return 0; }
         if(wp==toolDrag::timer){toolDrag::tick(w);return 0;}
         if(wp==session::timer){session::save(w);return 0;}
         if(wp==loadingTimer){tickLoads(w,GetTickCount64());return 0;}

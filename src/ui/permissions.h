@@ -11,5 +11,6 @@ void dismiss();
 void toggle(HWND);
 void simulate(HWND);
 void navigated(HWND);
+void receive(HWND,int,Identity);
 bool relay(HWND,const MSG&);
 }

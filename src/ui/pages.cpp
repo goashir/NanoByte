@@ -317,7 +317,7 @@ void drawPage(HWND w,HDC h){
                 for(auto& u:t.forward) add(u);
                 bytes+=(t.back.capacity()+t.forward.capacity())*sizeof(std::wstring);
                 std::wstring title=t.privateMode?L"Private tab":t.address.empty()?L"New tab":t.address;
-                link(1000+i,title,L"",std::wstring(t.sleeping?L"Sleeping   ":L"")+L"UI CPU "+std::to_wstring(t.cpuTicks/10000)+L" ms   /   Estimated tab data "+std::to_wstring((bytes+1023)/1024)+L" KiB");
+                link(1000+i,title,L"",std::wstring(t.crashed?L"Crashed   ":t.sleeping?L"Sleeping   ":t.worker?L"PID "+std::to_wstring(t.worker->pid())+L" / "+std::to_wstring(t.worker->committed()/1024)+L" KiB private   ":L"")+L"UI CPU "+std::to_wstring(t.cpuTicks/10000)+L" ms   /   Estimated tab data "+std::to_wstring((bytes+1023)/1024)+L" KiB");
             }
         }else if(pageId==11){
             link(35,L"Simulate all requests",L"",L"Reset the demo and show the permission panel");
