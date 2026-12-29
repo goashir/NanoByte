@@ -1,4 +1,6 @@
 #include <vector>
+#include <set>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -24,7 +26,7 @@ void layout(HWND window) {
     GetClientRect(window,&r);
     width=r.right;
     addressEnd=width-px(width>=px(670)?247:164);
-    MoveWindow(edit,px(45),px(61),std::max(1,addressEnd-px(58)),px(21),TRUE);
+    MoveWindow(edit,px(45),px(61),std::max(1,addressEnd-px(84)),px(21),TRUE);
     InvalidateRect(window,nullptr,FALSE);
 }
 void scale(HWND window) {
@@ -75,29 +77,116 @@ void fullscreen(HWND w){
 }
 struct Tab {
     std::wstring address;
-    bool muted=false, privateMode=false;
+    bool showSound=false, muted=false, privateMode=false;
 };
 std::vector<Tab> tabs(1), closed;
 int active=0, first=0, pressed=-1;
 int count(){ return int(tabs.size()); }
 bool follow=true;
+// During pointer closes, keep empty slots until the pointer leaves the tab strip.
+std::vector<int> slots;
+int slotCount(){ return slots.empty()?count():int(slots.size()); }
 struct Strip {
     int available=std::max(px(100),width-px(225));
-    bool overflow=count()>available/px(96);
+    bool overflow=slotCount()>available/px(96);
     int left=px(overflow?36:8);
-    int visible=overflow?std::max(1,(available-px(56))/px(96)):count();
+    int visible=overflow?std::max(1,(available-px(56))/px(96)):slotCount();
     int step=std::min(px(225),(available-(overflow?px(56):0))/visible);
     int right=left+visible*step;
     int plus=right+(overflow?px(28):0);
+    int index(int j) const { return slots.empty()?first+j:slots[first+j]; }
     Strip(){
-        first=std::clamp(first,0,count()-visible);
-        if(follow) first=std::clamp(first,active-visible+1,active);
+        first=std::clamp(first,0,slotCount()-visible);
+        if(follow&&slots.empty()) first=std::clamp(first,active-visible+1,active);
         follow=false;
     }
 };
+struct Position { float left=0, size=0; };
+std::vector<Position> origins;
+float oldPlus=0, progress=1;
+ULONGLONG started=0;
+Position position(const Strip& s,int j){
+    float x=float(s.left+j*s.step), size=float(s.step);
+    int i=s.index(j);
+    if(progress>=1||i<0) return {x,size};
+    Position from=origins[i];
+    if(!from.size) from={x+size*.12f,size*.88f};
+    return {from.left+(x-from.left)*progress,from.size+(size-from.size)*progress};
+}
+float plusX(const Strip& s){ return oldPlus+(s.plus-oldPlus)*progress; }
+void snapshot(){
+    Strip s;
+    std::vector<Position> current(count());
+    for(int j=0;j<s.visible;++j)
+        if(s.index(j)>=0) current[s.index(j)]=position(s,j);
+    oldPlus=plusX(s);
+    origins.swap(current);
+}
+void animate(HWND w){
+    slots.clear();
+    follow=true;
+    origins.resize(count());
+    started=GetTickCount64();
+    progress=SetTimer(w,2,15,nullptr)?0.f:1.f;
+}
+bool overStrip(HWND w){
+    POINT p;
+    GetCursorPos(&p);
+    ScreenToClient(w,&p);
+    return header&&p.y>=0&&p.y<px(46)&&p.x>=0&&p.x<width-px(138);
+}
+void releaseSlots(HWND w){
+    if(slots.empty()) return;
+    snapshot();
+    animate(w);
+    hover=-1;
+    InvalidateRect(w,nullptr,FALSE);
+}
 void refresh(HWND w){
     RECT r{0,0,width,px(96)};
     InvalidateRect(w,&r,FALSE);
+}
+std::set<std::wstring> bookmarks, privateMarks;
+auto& marks(){ return tabs[active].privateMode?privateMarks:bookmarks; }
+std::filesystem::path markFile(){
+    auto root=_wgetenv(L"LOCALAPPDATA");
+    if(!root) return {};
+    return std::filesystem::path(root)/L"BrowserShell"/L"bookmarks.txt";
+}
+void loadMarks(){
+    std::ifstream file(markFile(),std::ios::binary);
+    std::string line;
+    while(std::getline(file,line)){
+        int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,line.data(),line.size(),nullptr,0);
+        if(n<=0) continue;
+        std::wstring address(n,0);
+        MultiByteToWideChar(CP_UTF8,0,line.data(),line.size(),address.data(),n);
+        bookmarks.insert(address);
+    }
+}
+void toggleMark(HWND w){
+    const auto& address=tabs[active].address;
+    if(address.empty()){ SetFocus(edit); return; }
+    auto& list=marks();
+    if(!list.erase(address)) list.insert(address);
+    refresh(w);
+    if(tabs[active].privateMode) return;
+    auto path=markFile();
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(),ec);
+    if(!ec){
+        auto temp=path;
+        temp+=L".tmp";
+        std::ofstream out(temp,std::ios::binary);
+        for(auto& item:list){
+            std::string bytes(item.size()*4,0);
+            int n=WideCharToMultiByte(CP_UTF8,0,item.data(),item.size(),bytes.data(),bytes.size(),nullptr,nullptr);
+            out.write(bytes.data(),n)<<'\n';
+        }
+        out.close();
+        if(out&&MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING)) return;
+    }
+    MessageBox(w,L"Bookmark changes are only available in this session.",L"Bookmarks",MB_ICONWARNING);
 }
 void saveAddress(){
     auto& s=tabs[active].address;
@@ -119,21 +208,42 @@ void activate(HWND w,int index){
 void newTab(HWND w,bool reopen=false,bool priv=false){
     if(reopen && closed.empty()) return;
     saveAddress();
+    snapshot();
     tabs.emplace_back().privateMode=priv;
     if(reopen){
         tabs.back()=std::move(closed.back());
         closed.pop_back();
     }
+    animate(w);
     activate(w,count()-1);
 }
 void closeTab(HWND w,int index){
     if(count()==1){ PostMessage(w,WM_CLOSE,0,0); return; }
     saveAddress();
+    bool freeze=overStrip(w);
+    if(freeze){
+        if(slots.empty()){
+            for(int i=0;i<count();++i) slots.push_back(i);
+            KillTimer(w,2);
+            progress=1;
+        }
+        TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,w,0};
+        TrackMouseEvent(&tracking);
+        for(int& i:slots){
+            if(i==index) i=-1;
+            else if(i>index) --i;
+        }
+    }else{
+        snapshot();
+        origins.erase(origins.begin()+index);
+    }
     if(!tabs[index].privateMode){
         if(closed.size()==20) closed.erase(closed.begin());
         closed.push_back(std::move(tabs[index]));
     }
     tabs.erase(tabs.begin()+index);
+    if(!freeze) animate(w);
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) privateMarks.clear();
     if(index==active) activate(w,std::min(active,count()-1));
     else {
         if(index<active) --active;
@@ -141,19 +251,37 @@ void closeTab(HWND w,int index){
         refresh(w);
     }
 }
-constexpr int add=3, menu=4, prev=5, nextTab=6, tabBase=10;
+constexpr int add=3, menu=4, prev=5, nextTab=6, star=7, back=8, forward=9, reload=10, download=11, shield=12, tabBase=20;
 int hit(int x,int y) {
     if(!header||x<0||x>=width||y<0) return -1;
-    if(y>=px(46)) return y<px(96)&&x>=width-px(45)?menu:-1;
+    if(y>=px(46)){
+        if(abs(y-px(71))>px(16)) return -1;
+        if(abs(x-addressEnd+px(20))<=px(14)) return star;
+        for(int i=0;i<3;i++)
+            if(abs(x-addressEnd-px(22+i*34))<=px(16)) return back+i;
+        if(width>=px(670)){
+            if(abs(x-width+px(112))<=px(16)) return download;
+            if(abs(x-width+px(76))<=px(16)) return shield;
+        }
+        return abs(x-width+px(27))<=px(16)?menu:-1;
+    }
     if(x>=width-px(138)) return (width-1-x)/px(46);
     Strip s;
-    if(x>=s.plus) return x<s.plus+px(32)?add:-1;
-    if(x<s.left) return s.overflow?prev:-1;
-    if(x>=s.right) return nextTab;
-    int offset=x-s.left, gap=s.step-offset%s.step;
-    return tabBase+3*(first+offset/s.step)+(gap<=px(31)?1:gap<=px(55)?2:0);
+    if(x>=plusX(s)&&x<plusX(s)+px(32)) return add;
+    for(int j=0;j<s.visible;++j){
+        int i=s.index(j);
+        if(i<0) continue;
+        auto p=position(s,j);
+        float gap=p.left+p.size-x;
+        if(x>=p.left&&gap>0)
+            return tabBase+3*i+(gap<=px(31)?1:tabs[i].showSound&&gap<=px(55)?2:0);
+    }
+    if(s.overflow&&x<s.left) return prev;
+    if(s.overflow&&x>=s.right&&x<s.plus) return nextTab;
+    return -1;
 }
 void scrollTabs(HWND w,int amount){
+    slots.clear(); progress=1; KillTimer(w,2);
     Strip s;
     first=std::clamp(first+amount,0,count()-s.visible);
     hover=-1;
@@ -191,7 +319,9 @@ void transfer(HWND w,bool importing){
                 MultiByteToWideChar(CP_UTF8,0,line.data(),line.size(),s.data(),n);
             }
             if(!incoming.empty()&&!file.bad()){
+                snapshot();
                 tabs.insert(tabs.end(),incoming.begin(),incoming.end());
+                animate(w);
                 activate(w,count()-1);
                 ok=true;
             }
@@ -284,8 +414,11 @@ void drawChrome(HDC dc,HWND window){
     format.SetFormatFlags(StringFormatFlagsNoWrap);
     format.SetTrimming(StringTrimmingEllipsisCharacter);
     for(int j=0;j<s.visible;++j){
-        int i=first+j, id=tabBase+3*i;
-        float x=(s.left+j*s.step)/scale, w=s.step/scale-4;
+        int i=s.index(j);
+        if(i<0) continue;
+        int id=tabBase+3*i;
+        auto pos=position(s,j);
+        float x=pos.left/scale, w=pos.size/scale-4;
         bool selected=i==active, hot=hover>=id&&hover<=id+2;
         if(selected||hot)
             pill(x,6,w,34,10,selected?0xff493472:0xff312944,selected?0xff8962cd:0);
@@ -306,19 +439,22 @@ void drawChrome(HDC dc,HWND window){
         SolidBrush text(selected?0xffffffff:0xffc5bcd7);
         auto& tab=tabs[i];
         LPCWSTR label=liveTitles&&!tab.address.empty()?tab.address.c_str():tab.privateMode?L"Private":L"New Tab";
-        if(w-inset-55>25) g.DrawString(label,-1,&title,RectF(x+inset,6,w-inset-55,34),&format,&text);
-        float a=x+w-39;
-        if(hover==id+2) pill(a-10,13,20,20,6,0x33ffffff);
-        pen.SetColor(0xffb0a9be);
-        pen.SetWidth(1.35f);
-        PointF speaker[]={{a-7,21},{a-4,21},{a,17},{a,29},{a-4,25},{a-7,25}};
-        g.DrawPolygon(&pen,speaker,6);
-        if(tab.muted) line(a-7,16,a+7,30);
-        else {
-            g.DrawArc(&pen,a-3,19.f,7.f,8.f,-50.f,100.f);
-            g.DrawArc(&pen,a-5,16.f,12.f,14.f,-48.f,96.f);
+        float reserved=tab.showSound?55:30;
+        if(w-inset-reserved>25) g.DrawString(label,-1,&title,RectF(x+inset,6,w-inset-reserved,34),&format,&text);
+        if(tab.showSound){
+            float a=x+w-39;
+            if(hover==id+2) pill(a-10,13,20,20,6,0x33ffffff);
+            pen.SetColor(0xffb0a9be);
+            pen.SetWidth(1.35f);
+            PointF speaker[]={{a-7,21},{a-4,21},{a,17},{a,29},{a-4,25},{a-7,25}};
+            g.DrawPolygon(&pen,speaker,6);
+            if(tab.muted) line(a-7,16,a+7,30);
+            else {
+                g.DrawArc(&pen,a-3,19.f,7.f,8.f,-50.f,100.f);
+                g.DrawArc(&pen,a-5,16.f,12.f,14.f,-48.f,96.f);
+            }
+            pen.SetWidth(1.55f);
         }
-        pen.SetWidth(1.55f);
         float close=x+w-16;
         if(hover==id+1) pill(close-10,13,20,20,6,0x33ffffff);
         pen.SetColor(selected?ink:muted);
@@ -327,12 +463,13 @@ void drawChrome(HDC dc,HWND window){
     if(s.overflow){
         for(int dir:{-1,1}){
             float x=dir<0?s.left/scale-14:s.right/scale+14;
+            if(hover==(dir<0?prev:nextTab)) pill(x-12,9,24,28,8,0x22ffffff);
             pen.SetColor((dir<0?first>0:first+s.visible<count())?ink:muted);
             line(x+dir*2,23,x-dir*2,18);
             line(x+dir*2,23,x-dir*2,28);
         }
     }
-    float plus=s.plus/scale+16;
+    float plus=plusX(s)/scale+16;
     if(hover==add) pill(plus-15,8,30,30,9,0x25ffffff);
     pen.SetColor(ink);
     line(plus-6,23,plus+6,23); line(plus,17,plus,29);
@@ -349,6 +486,8 @@ void drawChrome(HDC dc,HWND window){
     g.FillRectangle(&toolbar,0.f,46.f,W,50.f);
     pen.SetColor(0xff443956); line(0,95,W,95);
     pen.SetWidth(1.65f);
+    if(hover>=back&&hover<=reload) pill(end+6+(hover-back)*34,55,32,32,9,0x22ffffff);
+    if(hover==download||hover==shield) pill(W-(hover==download?128:92),55,32,32,9,0x22ffffff);
     pen.SetColor(muted);
     for(int dir:{-1,1}){
         float x=end+39+dir*17;
@@ -366,6 +505,20 @@ void drawChrome(HDC dc,HWND window){
     pen.SetColor(lavender);
     g.DrawEllipse(&pen,21.f,64.f,11.f,11.f);
     line(31,74,36,79);
+    if(hover==star) pill(end-34,57,28,28,8,0x22ffffff);
+    PointF points[10];
+    for(int k=0;k<10;++k){
+        float a=k*0.62831853f, r=k%2?4.6f:9.f;
+        points[k]={end-20+r*std::sin(a),71-r*std::cos(a)};
+    }
+    if(marks().contains(tabs[active].address)){
+        SolidBrush gold(0xffffce66);
+        g.FillPolygon(&gold,points,10);
+    }else{
+        pen.SetWidth(1.35f);
+        g.DrawPolygon(&pen,points,10);
+        pen.SetWidth(1.65f);
+    }
     if(width>=px(670)){
         float x=W-112;
         pen.SetColor(ink);
@@ -438,7 +591,9 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         SetWindowPos(w,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER);
         return 0;
     }
-    case WM_SIZE: follow=true; if(edit && wp!=SIZE_MINIMIZED) layout(w); return 0;
+    case WM_SIZE:
+        slots.clear(); progress=1; KillTimer(w,2);
+        follow=true; if(edit && wp!=SIZE_MINIMIZED) layout(w); return 0;
     case WM_COMMAND:
         if(HIWORD(wp)==EN_CHANGE){
             saveAddress();
@@ -469,6 +624,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
     }
     case WM_TIMER:
+        if(wp==2){
+            float remaining=1-std::min(1.f,(GetTickCount64()-started)/145.f);
+            progress=1-remaining*remaining*remaining;
+            if(progress>=1) KillTimer(w,2);
+            refresh(w);
+            return 0;
+        }
         if(wp==1){
             if(GetTickCount64()-noticeStart>=2100){
                 noticeStart=0;
@@ -492,6 +654,19 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         return 0;
     }
+    case WM_NCMOUSEMOVE:{
+        if(!slots.empty()){
+            if(!overStrip(w)) releaseSlots(w);
+            else{
+                TRACKMOUSEEVENT t{sizeof(t),TME_NONCLIENT|TME_LEAVE,w,0};
+                TrackMouseEvent(&t);
+            }
+        }
+        break;
+    }
+    case WM_NCMOUSELEAVE:
+        if(!slots.empty()&&!overStrip(w)) releaseSlots(w);
+        break;
     case WM_MOUSEMOVE:
         if(full&&pressed<0){
             int y=GET_Y_LPARAM(lp);
@@ -510,6 +685,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             ScreenToClient(w,&p);
             if(p.x<0||p.x>=width||p.y>=px(96)) reveal(w,false);
         }
+        if(!slots.empty()&&!overStrip(w)) releaseSlots(w);
         int next=msg==WM_MOUSELEAVE?-1:hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
         if(next!=hover){
             hover=next;
@@ -547,6 +723,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             case 1: if(full){ fullscreen(w); break; } ShowWindow(w,IsZoomed(w)?SW_RESTORE:SW_MAXIMIZE); break;
             case 2: ShowWindow(w,SW_MINIMIZE); break;
             case add: newTab(w); break;
+            case star: toggleMark(w); break;
             case menu: showMenu(w); break;
             }
         }
@@ -607,6 +784,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     // Let DWM round restored windows and handle snapping/maximization.
     const DWORD roundCorners=2; // DWMWCP_ROUND on Windows 11
     DwmSetWindowAttribute(w,33,&roundCorners,sizeof(roundCorners));
+    loadMarks();
     ShowWindow(w,show==SW_SHOWNORMAL?SW_MAXIMIZE:show);
     SetFocus(edit);
     MSG m;
@@ -619,6 +797,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
            !(GetKeyState(VK_MENU)&0x8000)){
             bool shift=GetKeyState(VK_SHIFT)&0x8000;
             switch(m.wParam){
+            case 'D': toggleMark(w); continue;
             case 'P': if(shift) newTab(w,false,true); continue;
             case 'T': newTab(w,shift); continue;
             case 'W': case VK_F4: closeTab(w,active); continue;
