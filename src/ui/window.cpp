@@ -1,0 +1,438 @@
+#include "controls.h"
+#include "surface.h"
+#include "../navigation.h"
+#include "../drag.h"
+
+LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
+    if(msg==WM_ERASEBKGND&&(GetFocus()!=w||!GetWindowTextLength(w))) return 1;
+    if(msg==WM_CONTEXTMENU){
+        POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        if(pt.x==-1){pt={px(24),px(20)};ClientToScreen(w,&pt);}
+        addressMenu(GetParent(w),pt);return 0;
+    }
+    if(msg==WM_MOUSEMOVE&&full) cancelHide(GetParent(w));
+    if(msg==WM_MOUSEWHEEL||msg==WM_MOUSEHWHEEL)
+        return SendMessage(GetParent(w),msg,wp,lp);
+    if(msg==WM_LBUTTONUP) suggest(GetParent(w));
+    if((msg==WM_PAINT||msg==WM_PRINTCLIENT)&&(GetFocus()!=w||!GetWindowTextLength(w))){
+        // Render the URL or hint in one pass. Native editing still owns
+        // selection, IME composition, horizontal scrolling and the caret.
+        static Surface buffer;
+        PAINTSTRUCT ps{};
+        auto dest=msg==WM_PAINT?BeginPaint(w,&ps):(HDC)wp;
+        RECT r{};
+        GetClientRect(w,&r);
+        auto layer=buffer.acquire(dest,r.right,r.bottom);
+        auto h=layer?layer:dest;
+        int saved=SaveDC(h);
+        SelectObject(h,ui);
+        FillRect(h,&r,fieldBrush);
+        SetBkMode(h,TRANSPARENT);
+        auto url=inputText();
+        if(url.empty()){
+            RECT label=r;
+            label.left+=px(3);
+            SetTextColor(h,RGB(177,168,198));
+            DrawText(h,L"Search or enter address",-1,&label,DT_SINGLELINE|DT_END_ELLIPSIS|DT_VCENTER);
+        }else{
+            size_t start=url.starts_with(L"https://")?8:url.starts_with(L"http://")?7:0;
+            size_t end=url.find_first_of(L"/?#",start);
+            int x=px(2);
+            auto draw=[&](std::wstring_view part,COLORREF color){
+                SetTextColor(h,color);
+                TextOutW(h,x,0,part.data(),int(part.size()));
+                SIZE size{};
+                GetTextExtentPoint32W(h,part.data(),int(part.size()),&size);
+                x+=size.cx;
+            };
+            std::wstring_view v(url);
+            draw(v.substr(0,start),RGB(156,147,178));
+            draw(v.substr(start,end-start),RGB(249,245,255));
+            if(end!=url.npos) draw(v.substr(end),RGB(156,147,178));
+        }
+        RestoreDC(h,saved);
+        if(layer) BitBlt(dest,0,0,r.right,r.bottom,layer,0,0,SRCCOPY);
+        if(msg==WM_PAINT) EndPaint(w,&ps);
+        return 0;
+    }
+    auto result=DefSubclassProc(w,msg,wp,lp);
+    if(msg==WM_CHAR&&wp>=32&&!syncing&&GetFocus()==w) completeInput();
+    return result;
+}
+bool firstFrameReady=false;
+LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
+    switch(msg){
+    case library::ready: library::complete(); return 0;
+    case WM_NCCALCSIZE:
+        if(wp && !full && IsZoomed(w)){
+            MONITORINFO mi{};
+            mi.cbSize=sizeof(mi);
+            GetMonitorInfo(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&mi);
+            ((NCCALCSIZE_PARAMS*)lp)->rgrc[0]=mi.rcWork;
+        }
+        return 0;
+    case WM_CREATE:{
+        edit=CreateWindowEx(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,
+                            0,0,0,0,w,nullptr,GetModuleHandle(nullptr),nullptr);
+        if(!edit) return -1;
+        SetWindowSubclass(edit,addressProc,1,0);
+        scale(w);
+        return 0;
+    }
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO*)lp)->ptMinTrackSize={px(480),px(200)};
+        return 0;
+    case WM_SETTINGCHANGE:
+        if(edit&&(wp==SPI_SETNONCLIENTMETRICS||wp==SPI_SETCLIENTAREAANIMATION)){
+            scale(w);
+            library::arrange();
+        }
+        break;
+    case WM_DPICHANGED:{
+        RECT r=*(RECT*)lp;
+        scale(w);
+        SetWindowPos(w,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER);
+        return 0;
+    }
+    case WM_SIZE:
+        session::mark(w);
+        frozenCount=0; progress=1; KillTimer(w,2);
+        follow=true; if(edit && wp!=SIZE_MINIMIZED){ layout(w); library::arrange(); } return 0;
+    case WM_COMMAND:
+        if(HIWORD(wp)==EN_SETFOCUS&&library::visible()) ShowWindow(library::pane,SW_HIDE);
+        if(HIWORD(wp)==EN_CHANGE){
+            if(!syncing){
+                tabs[active].googleSearch=false;
+                if(mode!=2) session::mark(w);
+            }
+            saveAddress();
+            if(!syncing&&GetFocus()==edit) suggest(w);
+            refresh(w);
+            static bool empty=true;
+            bool next=GetWindowTextLength(edit)==0;
+            if(next!=empty) InvalidateRect(edit,nullptr,FALSE);
+            empty=next;
+        }
+        if(HIWORD(wp)==EN_KILLFOCUS) dismiss(w);
+        if(HIWORD(wp)==EN_SETFOCUS||HIWORD(wp)==EN_KILLFOCUS){InvalidateRect(edit,nullptr,FALSE);refresh(w);}
+        return 0;
+    case WM_CTLCOLOREDIT:
+        SetTextColor((HDC)wp,RGB(240,235,255));
+        SetBkColor((HDC)wp,field);
+        return (LRESULT)fieldBrush;
+    case WM_ACTIVATE:
+        tooltip::hide(w);
+        if(LOWORD(wp)!=WA_INACTIVE&&firstFrameReady){
+            loadMarks();
+            reloadHistory();
+            if(library::visible()) library::filter();
+            refresh(w);
+        }
+        break;
+    case WM_NCHITTEST:{
+        POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        ScreenToClient(w,&p);
+        RECT r;
+        GetClientRect(w,&r);
+        if(full) return HTCLIENT;
+        if(!IsZoomed(w)){
+            bool left=p.x<px(4),right=p.x>=r.right-px(4);
+            if(p.y<px(4)) return left?HTTOPLEFT:right?HTTOPRIGHT:HTTOP;
+            if(p.y>=r.bottom-px(4)) return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
+            if(left||right) return left?HTLEFT:HTRIGHT;
+        }
+        return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
+    }
+    case WM_MOVE: session::mark(w); break;
+    case WM_TIMER:
+        if(wp==session::timer){session::save(w);return 0;}
+        if(wp==loadingTimer){tickLoads(w,GetTickCount64());return 0;}
+        if(wp==tooltip::timer){tooltip::fire(w);return 0;}
+        if(wp==zoomHoverTimer){
+            KillTimer(w,zoomHoverTimer);
+            if(hover==zoomBadge&&pressed<0&&icons.zoomWidth){
+                zoomExpanded=true;
+                refresh(w);
+            }
+            return 0;
+        }
+        if(wp==zoomTimer){
+            KillTimer(w,zoomTimer);
+            if(hover>=zoomLess&&hover<=zoomMore) return 0;
+            zoomExpanded=false;
+            refresh(w);
+            return 0;
+        }
+        if(wp==drag::scrollTimer){ drag::scroll(w); return 0; }
+        if(wp==windows::checkTimer){ windows::check(w); return 0; }
+        if(wp==2){
+            float remaining=1-std::min(1.f,(GetTickCount64()-started)/145.f);
+            progress=1-remaining*remaining*remaining;
+            if(progress>=1) KillTimer(w,2);
+            RECT strip{0,0,width,px(46)};
+            if(header) InvalidateRect(w,&strip,FALSE);
+            return 0;
+        }
+        if(wp==noticeTimer){
+            if(!noticeStart||header||!full) return 0;
+            auto elapsed=GetTickCount64()-noticeStart;
+            if(!animations||elapsed>=2100) stopNotice(w);
+            else SetTimer(w,noticeTimer,elapsed<1700?UINT(1700-elapsed):16,nullptr);
+            RECT area=noticeBounds();
+            InvalidateRect(w,&area,FALSE);
+            return 0;
+        }
+        if(wp==hideTimer){
+            if(!hidePending) return 0;
+            cancelHide(w);
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(w,&p);
+            if(full&&!dropdown&&pressed<0&&GetCapture()!=w&&
+               (p.x<0||p.x>=width||p.y<0||p.y>=px(104))) reveal(w,false);
+            return 0;
+        }
+        break;
+    case WM_MOUSEWHEEL:
+        if(GetKeyState(VK_CONTROL)&0x8000){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
+        if(!dropdown&&internal()>=0&&maxScroll>0){
+            scrollPage=std::clamp(scrollPage+(GET_WHEEL_DELTA_WPARAM(wp)>0?-px(88):px(88)),0,maxScroll);
+            InvalidateRect(w,nullptr,FALSE);return 0;
+        }
+        [[fallthrough]];
+    case WM_MOUSEHWHEEL:{
+        if(drag::state.moving) return 0;
+        POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        ScreenToClient(w,&p);
+        if(dropdown&&p.y>=px(96)){
+            if(GET_WHEEL_DELTA_WPARAM(wp)>0) topRow=std::max(0,topRow-1);
+            else if(bottomRow(w)<int(results.size())) ++topRow;
+            chosen=-1;
+            invalidateResults(w);
+            return 0;
+        }
+        if(header&&p.y>=0&&p.y<px(46)){
+            static int delta=0;
+            delta+=GET_WHEEL_DELTA_WPARAM(wp)*(msg==WM_MOUSEWHEEL?-1:1);
+            if(abs(delta)>=WHEEL_DELTA){
+                scrollTabs(w,delta/WHEEL_DELTA);
+                delta%=WHEEL_DELTA;
+            }
+        }
+        return 0;
+    }
+    case WM_NCMOUSEMOVE:{
+        if(frozenCount){
+            if(!overStrip(w)) releaseSlots(w);
+            else{
+                TRACKMOUSEEVENT t{sizeof(t),TME_NONCLIENT|TME_LEAVE,w,0};
+                TrackMouseEvent(&t);
+            }
+        }
+        break;
+    }
+    case WM_NCMOUSELEAVE:
+        if(frozenCount&&!overStrip(w)) releaseSlots(w);
+        break;
+    case WM_MOUSEMOVE:
+        if(movingTool>=0){
+            int id=toolTarget(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            int target=id>=100&&id<108?id-100:-1;
+            if(dropTool!=target){dropTool=target;InvalidateRect(w,nullptr,FALSE);}
+            SetCursor(LoadCursor(nullptr,IDC_SIZEALL));return 0;
+        }
+        if(drag::state.index>=0){
+            drag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            return 0;
+        }
+        if(dropdown&&GET_Y_LPARAM(lp)>=px(96)){
+            int row=rowAt(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            if(row!=chosen){ chosen=row; invalidateResults(w); }
+            if(row>=0) return 0;
+        }
+        if(full&&!dropdown&&pressed<0){
+            int y=GET_Y_LPARAM(lp);
+            RECT area=noticeBounds();
+            POINT point{GET_X_LPARAM(lp),y};
+            if(y<px(104)) cancelHide(w);
+            if(!header&&(y<px(8)||(noticeStart&&PtInRect(&area,point)))){
+                reveal(w,true);
+                TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};
+                TrackMouseEvent(&track);
+            }
+            if(y>=px(104)) scheduleHide(w);
+        }
+        [[fallthrough]];
+    case WM_MOUSELEAVE:{
+        if(full&&!dropdown&&msg==WM_MOUSELEAVE&&pressed<0){
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(w,&p);
+            if(p.x<0||p.x>=width||p.y<0||p.y>=px(104)) scheduleHide(w);
+            else cancelHide(w);
+        }
+        if(frozenCount&&!overStrip(w)) releaseSlots(w);
+        int next=msg==WM_MOUSELEAVE?-1:hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+        if(next==zoomBadge&&!zoomExpanded&&hover!=zoomBadge)
+            SetTimer(w,zoomHoverTimer,180,nullptr);
+        if(zoomExpanded){
+            if(next>=zoomLess&&next<=zoomMore) KillTimer(w,zoomTimer);
+            else if(hover>=zoomLess&&hover<=zoomMore) SetTimer(w,zoomTimer,350,nullptr);
+        }
+        if(next!=hover){
+            hover=next;
+            TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};
+            if(next>=0||full) TrackMouseEvent(&track);
+            RECT r{0,0,width,px(96)};
+            InvalidateRect(w,&r,FALSE);
+        }
+        return 0;
+    }
+    case WM_RBUTTONUP:{
+        int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);
+        if(header&&y<px(46)){
+            int id=hit(x,y);
+            if(id>=tabBase){
+                dismiss(w); POINT pt{x,y}; ClientToScreen(w,&pt);
+                tabMenu(w,(id-tabBase)/3,pt);
+            }
+            return 0;
+        }
+        if(!header||y>=px(96)){
+            dismiss(w);
+            POINT pt{x,y};
+            ClientToScreen(w,&pt);
+            pageMenu(w,pt);
+        }else if(y>=px(46)&&x>addressEnd+px(106)){
+            dismiss(w);
+            POINT pt{x,y};
+            ClientToScreen(w,&pt);
+            int id=hit(x,y);
+            customize(w,pt,id>=toolBase&&id<toolBase+shown?id-toolBase:-1);
+        }
+        return 0;
+    }
+    case WM_CANCELMODE:
+        if(GetCapture()==w) ReleaseCapture();
+        break;
+    case WM_CAPTURECHANGED:
+        movingTool=dropTool=-1;
+        drag::cancel(w);
+        pressed=-1;
+        return 0;
+    case WM_MBUTTONDOWN:
+    case WM_LBUTTONDOWN:{
+        int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
+        if(drag::state.index>=0) return 0;
+        if(library::visible()) library::hide();
+        int row=rowAt(w,x,y);
+        if(row>=0){ chosen=row; accept(w); return 0; }
+        dismiss(w);
+        if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
+            for(auto& a:links) if(PtInRect(&a.r,{x,y})){
+                if(internal()==10&&a.id>=100&&a.id<108){
+                    movingTool=a.id-100;SetCapture(w);
+                }else pageClick(w,a.id,a.value);
+                return 0;
+            }
+        }
+        pressed=hit(x,y);
+        if(internal()==10&&msg==WM_LBUTTONDOWN&&pressed>=toolBase&&pressed<toolBase+shown){
+            movingTool=toolTarget(x,y)-100;
+            pressed=-1;SetCapture(w);return 0;
+        }
+        if(pressed>=tabBase&&(pressed-tabBase)%3==0&&msg==WM_LBUTTONDOWN&&(wp&(MK_CONTROL|MK_SHIFT))){
+            selectTabs(w,(pressed-tabBase)/3,wp&MK_SHIFT); pressed=-1;return 0;
+        }
+        if(msg==WM_LBUTTONDOWN&&pressed>=tabBase&&(pressed-tabBase)%3==0)
+            drag::begin((pressed-tabBase)/3,x,y);
+        if(pressed>=0) SetCapture(w);
+        else if(msg==WM_LBUTTONDOWN) SetFocus(header&&y<px(96)&&x>=px(8)&&x<addressEnd?edit:w);
+        return 0;
+    }
+    case WM_MBUTTONUP:
+    case WM_LBUTTONUP:{
+        if(movingTool>=0){
+            int from=movingTool,to=toolTarget(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))-100;
+            ReleaseCapture();
+            if(to==from) pageClick(w,100+from,L"");
+            else if(to>=0&&to<8){
+                int v=order[from];order.erase(order.begin()+from);order.insert(order.begin()+to,v);
+                preferences(w);
+            }
+            InvalidateRect(w,nullptr,FALSE);return 0;
+        }
+        int id=pressed;
+        if(msg==WM_MBUTTONUP&&drag::state.index>=0) return 0;
+        if(msg==WM_LBUTTONUP&&drag::state.moving){
+            drag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            auto gesture=drag::state;
+            ReleaseCapture();
+            drag::finish(w,gesture);
+            return 0;
+        }
+        ReleaseCapture();
+        if(id<0||id!=hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))) return 0;
+        if(id>=tabBase){
+            int index=(id-tabBase)/3, part=(id-tabBase)%3;
+            if(index>=count()) return 0;
+            if(msg==WM_MBUTTONUP||part==1) closeTab(w,index);
+            else if(part==2){ session::mark(w); tabs[index].muted=!tabs[index].muted; refresh(w); }
+            else {saveAddress();activate(w,index);}
+        } else if(msg==WM_LBUTTONUP){
+            if(id>=toolBase&&id<toolBase+shown){
+                toolAction(w,buttons[id-toolBase]);return 0;
+            }
+            switch(id){
+            case 36:{ POINT p{width-px(76),px(92)};ClientToScreen(w,&p);overflowMenu(w,p);break; }
+            case back: travel(w,true); break;
+            case forward: travel(w,false); break;
+            case reload: reloadPage(w);break;
+            case selector: changeMode(w,(mode+1)%4); break;
+            case 0: PostMessage(w,WM_CLOSE,0,0); break;
+            case prev: case nextTab: scrollTabs(w,id==prev?-1:1); break;
+            case 1: if(full){ fullscreen(w); break; } ShowWindow(w,IsZoomed(w)?SW_RESTORE:SW_MAXIMIZE); break;
+            case 2: ShowWindow(w,SW_MINIMIZE); break;
+            case add: newTab(w); break;
+            case goAction: SetFocus(edit); accept(w); break;
+            case globeAction: SetFocus(edit); suggest(w); break;
+            case installAction:
+                MessageBox(w,L"PWA installation is unavailable in this offline build.",L"Install app",MB_OK);
+                break;
+            case zoomLess: changeZoom(w,-10); break;
+            case zoomMore: changeZoom(w,10); break;
+            case zoomBadge:
+                zoomExpanded=true;
+                SetTimer(w,zoomTimer,2000,nullptr);
+                refresh(w);
+                break;
+            case star: toggleMark(w); break;
+            case menu: showMenu(w); break;
+            }
+        }
+        return 0;
+    }
+    case WM_ERASEBKGND:{
+        // Before the first paint, the compositor may request a background only.
+        // Later paints already cover their dirty region, including overlays.
+        if(!firstFrameReady) return DefWindowProc(w,msg,wp,lp);
+        return 1;
+    }
+    case WM_PAINT:{
+        PAINTSTRUCT ps;
+        HDC dc=BeginPaint(w,&ps);
+        RECT r=ps.rcPaint;
+        if(header){
+            if(r.top<px(96)) paintHeader(w,dc);
+            r.top=std::max<int>(r.top,px(96));
+        }
+        if(r.bottom>r.top) paintContent(w,dc,r);
+        EndPaint(w,&ps);
+        if(!IsRectEmpty(&ps.rcPaint)) firstFrameReady=true;
+        return 0;
+    }
+    case WM_ENDSESSION: if(wp) session::save(w,true); return 0;
+    case WM_DESTROY: tooltip::hide(w); session::save(w,true); PostQuitMessage(0); return 0;
+    }
+    return DefWindowProc(w,msg,wp,lp);
+}

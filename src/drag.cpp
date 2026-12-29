@@ -1,23 +1,14 @@
-#pragma once
+#include "drag.h"
+
 // The child receives only an inherited anonymous mapping. No address is written
 // to the command line or to a session file, including for private tabs.
 namespace windows {
-struct Transfer {
-    DWORD version;
-    int zoom;
-    POINT point;
-    bool priv, sound, muted, googleSearch;
-    wchar_t address[32768],location[32768],group[48];
-    int color;
-    LONG ready;
-};
 struct Pending {
     HANDLE process=nullptr;
     Transfer* data=nullptr;
     Tab backup;
 } pending;
 Transfer* incoming=nullptr;
-constexpr UINT checkTimer=7;
 RECT placement(POINT p){
     MONITORINFO mi{};
     mi.cbSize=sizeof(mi);
@@ -113,6 +104,7 @@ void detach(HWND w,int index,POINT point){
     if(!launch(w,tabs[index],point)){ MessageBeep(MB_ICONWARNING); return; }
     snapshot();
     origins.erase(origins.begin()+index);
+    session::mark(w);
     tabs.erase(tabs.begin()+index);
     animate(w);
     if(index==active) activate(w,std::min(active,count()-1));
@@ -124,12 +116,7 @@ void detach(HWND w,int index,POINT point){
 }
 }
 namespace drag {
-constexpr UINT scrollTimer=6;
-struct Gesture {
-    int index=-1, target=-1, offset=0, direction=0;
-    POINT start{}, point{};
-    bool moving=false, outside=false;
-} state;
+Gesture state;
 void cancel(HWND w){
     KillTimer(w,scrollTimer);
     bool repaint=state.moving;

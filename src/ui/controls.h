@@ -1,0 +1,53 @@
+#pragma once
+#include "../shell.h"
+
+struct Link { RECT r; int id; std::wstring value; };
+extern std::vector<Link> links;
+extern int movingTool,dropTool,maxScroll;
+int toolTarget(int,int);
+void toolAction(HWND,int);
+void pageClick(HWND,int,std::wstring);
+void drawPage(HWND,HDC);
+void drawChrome(HDC,HWND);
+void paintHeader(HWND,HDC);
+void paintContent(HWND,HDC,RECT);
+void drawNotice(HDC,int,int);
+
+struct MenuRow { int command; std::wstring name, shortcut; };
+int trackPopup(HWND,POINT,std::vector<MenuRow>,int,bool alignRight=false);
+int trackActions(HWND,POINT);
+void showMenu(HWND);
+void addressMenu(HWND,POINT);
+void customize(HWND,POINT,int);
+void pageMenu(HWND,POINT);
+void tabMenu(HWND,int,POINT);
+void overflowMenu(HWND,POINT);
+
+namespace library {
+enum Page { Downloads, Bookmarks, History };
+constexpr UINT ready=WM_APP+47;
+extern HWND pane,query;
+void show(HWND,Page);
+void hide();
+void complete();
+bool visible();
+bool keys(MSG&);
+void arrange();
+void filter();
+}
+
+namespace tooltip {
+constexpr UINT timer=24;
+void watch(HWND,int);
+void hide(HWND);
+void show(HWND,POINT,std::wstring);
+void fire(HWND);
+void relay(HWND,const MSG&);
+}
+
+LRESULT CALLBACK procedure(HWND,UINT,WPARAM,LPARAM);
+void runLoop(HWND);
+
+
+struct Prompt { LPCWSTR title; std::wstring value; };
+bool prompt(HWND,Prompt&);

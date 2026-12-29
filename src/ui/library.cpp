@@ -1,10 +1,10 @@
-#pragma once
+#include "controls.h"
+#include "../navigation.h"
 #include <shlobj.h>
 #include <process.h>
+#include <atomic>
 
 namespace library {
-enum Page { Downloads, Bookmarks, History };
-constexpr UINT ready=WM_APP+47;
 constexpr LPCWSTR names[]={L"Downloads",L"Bookmarks",L"History"};
 HWND owner, pane, query, list, buttons[7];
 HFONT small;
@@ -23,8 +23,17 @@ Files files;
 bool loading=false;
 std::vector<Entry> items;
 
-unsigned __stdcall scan(void* target){
-    auto data=std::make_unique<Files>();
+// The thread and pane each own a reference. A discarded completion message
+// never owns heap memory and cannot leak its payload on shutdown.
+struct ScanResult {
+    Files files;
+    std::atomic<bool> finished=false;
+};
+struct ScanJob { HWND target; std::shared_ptr<ScanResult> result; };
+std::shared_ptr<ScanResult> pending;
+unsigned __stdcall scan(void* arg){
+    std::unique_ptr<ScanJob> job(static_cast<ScanJob*>(arg));
+    auto data=&job->result->files;
     PWSTR path=nullptr;
     if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads,KF_FLAG_DEFAULT,nullptr,&path))){
         data->folder=path;
@@ -50,15 +59,25 @@ unsigned __stdcall scan(void* target){
         }else data->failed=GetLastError()!=ERROR_FILE_NOT_FOUND;
         std::sort(data->rows.begin(),data->rows.end(),[](auto& a,auto& b){return a.time>b.time;});
     }else data->failed=true;
-    if(PostMessage((HWND)target,ready,0,(LPARAM)data.get())) data.release();
+    job->result->finished.store(true);
+    PostMessage(job->target,ready,0,0);
     return 0;
 }
 void reload(){
     if(loading) return;
-    auto thread=_beginthreadex(nullptr,0,scan,owner,0,nullptr);
+    pending=std::make_shared<ScanResult>();
+    auto job=new ScanJob{owner,pending};
+    auto thread=_beginthreadex(nullptr,0,scan,job,0,nullptr);
     loading=thread!=0;
     if(thread) CloseHandle((HANDLE)thread);
-    else files.failed=true;
+    else {delete job;pending.reset();files.failed=true;}
+}
+void complete(){
+    if(!pending||!pending->finished.load()) return;
+    files=std::move(pending->files);
+    pending.reset();
+    loading=false;
+    if(visible()&&page==Downloads) filter();
 }
 void filter(){
     wchar_t text[512]{};
@@ -72,9 +91,8 @@ void filter(){
         for(auto& file:files.rows) add(file);
     }else if(page==Bookmarks){
         for(auto& url:marks()){
-            auto title=host(url);
-            for(auto& h:history) if(h.url==url){title=h.title;break;}
-            add({title,url,url});
+            auto site=findSite(url);
+            add({site?site->title:host(url),url,url});
         }
     }else for(auto& h:history) add({h.title,h.url,h.url});
     SendMessage(list,WM_SETREDRAW,FALSE,0);
@@ -82,8 +100,9 @@ void filter(){
     SendMessage(list,LB_SETCURSEL,0,0);
     SendMessage(list,LB_SETTOPINDEX,0,0);
     SendMessage(list,WM_SETREDRAW,TRUE,0);
-    InvalidateRect(list,nullptr,TRUE);
-    InvalidateRect(pane,nullptr,TRUE);
+    RedrawWindow(list,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME);
+    RECT caption{0,px(82),width,px(112)};
+    InvalidateRect(pane,&caption,FALSE);
     EnableWindow(buttons[4],!items.empty());
     EnableWindow(buttons[5],page==Downloads?!files.folder.empty():!items.empty());
 }
@@ -93,25 +112,32 @@ void arrange(){
     GetClientRect(owner,&r);
     int W=std::min(width,px(438)), Y=r.bottom>=px(375)?px(96):0;
     int H=r.bottom-Y, gap=px(12), col=(W-gap*2)/3;
-    MoveWindow(pane,width-W,Y,W,H,TRUE);
-    for(int i=0;i<3;i++) MoveWindow(buttons[i],gap+col*i,px(11),col-px(3),px(32),TRUE);
-    MoveWindow(query,px(18),px(56),W-px(88),px(22),TRUE);
-    MoveWindow(buttons[3],W-px(54),px(50),px(41),px(32),TRUE);
-    MoveWindow(list,gap,px(112),W-2*gap,std::max(px(30),H-px(162)),TRUE);
-    for(int i=0;i<3;i++) MoveWindow(buttons[4+i],gap+col*i,H-px(41),col-px(3),px(31),TRUE);
-    for(auto h:{query,list}) SendMessage(h,WM_SETFONT,(WPARAM)ui,TRUE);
-    SendMessage(list,LB_SETITEMHEIGHT,0,px(54));
-    DeleteObject(small);
-    small=typeface.create();
+    MoveWindow(pane,width-W,Y,W,H,FALSE);
+    for(int i=0;i<3;i++) MoveWindow(buttons[i],gap+col*i,px(11),col-px(3),px(32),FALSE);
+    MoveWindow(query,px(18),px(56),W-px(88),px(22),FALSE);
+    MoveWindow(buttons[3],W-px(54),px(50),px(41),px(32),FALSE);
+    MoveWindow(list,gap,px(112),W-2*gap,std::max(px(30),H-px(162)),FALSE);
+    for(int i=0;i<3;i++) MoveWindow(buttons[4+i],gap+col*i,H-px(41),col-px(3),px(31),FALSE);
+    if(!small||(HFONT)SendMessage(query,WM_GETFONT,0,0)!=ui){
+        for(auto h:{query,list}) SendMessage(h,WM_SETFONT,(WPARAM)ui,FALSE);
+        SendMessage(list,LB_SETITEMHEIGHT,0,px(54));
+        DeleteObject(small);
+        small=typeface.create();
+    }
+    RedrawWindow(pane,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
+bool changing=false;
 void selectPage(Page p){
+    changing=true;
     page=p;
     SetWindowText(buttons[4],p==Downloads?L"Show in folder":L"New tab");
     SetWindowText(buttons[5],p==Downloads?L"Open folder":L"Remove");
     SetWindowText(buttons[6],p==History?L"Clear history":L"Refresh");
     if(p==Downloads) reload();
     SetWindowText(query,L"");
+    changing=false;
     filter();
+    RedrawWindow(pane,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
     SetFocus(query);
 }
 void hide(){
@@ -124,10 +150,9 @@ void action(int id){
     if(id==6){
         if(page==History){
             if(MessageBox(pane,L"Clear all history, including sample sites?",L"History",MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
-            if(!db||sqlite3_exec(db,"DELETE FROM sites",nullptr,nullptr,nullptr)){
+            if(!clearHistory()){
                 MessageBox(pane,L"Could not clear history.",L"History",MB_ICONWARNING); return;
             }
-            history.clear();
         }else if(page==Downloads) reload();
         filter();
         return;
@@ -156,13 +181,7 @@ void action(int id){
             InvalidateRect(owner,nullptr,FALSE);
             refresh(owner);
         }else{
-            sqlite3_stmt* stmt=nullptr;
-            if(!db||sqlite3_prepare_v2(db,"DELETE FROM sites WHERE url=?",-1,&stmt,nullptr)) return;
-            sqlite3_bind_text16(stmt,1,value.c_str(),-1,nullptr);
-            int result=sqlite3_step(stmt);
-            sqlite3_finalize(stmt);
-            if(result!=101) return;
-            std::erase_if(history,[&](auto& h){return h.url==value;});
+            if(!deleteSite(value)) return;
         }
         filter();
         SendMessage(list,LB_SETCURSEL,std::min(index,int(items.size())-1),0);
@@ -218,7 +237,7 @@ void draw(const DRAWITEMSTRUCT& d){
 LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case WM_COMMAND:
-        if((HWND)lp==query&&HIWORD(wp)==EN_CHANGE) filter();
+        if(!changing&&(HWND)lp==query&&HIWORD(wp)==EN_CHANGE) filter();
         else if((HWND)lp==list&&HIWORD(wp)==LBN_DBLCLK) action(4);
         else if(LOWORD(wp)>=100&&LOWORD(wp)<=106&&HIWORD(wp)==BN_CLICKED) action(LOWORD(wp)-100);
         return 0;
@@ -229,6 +248,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         SetTextColor((HDC)wp,RGB(240,232,255));
         SetBkColor((HDC)wp,RGB(34,29,53));
         return (LRESULT)surface;
+    case WM_ERASEBKGND: return 1;
     case WM_PRINTCLIENT:
     case WM_PAINT:{
         PAINTSTRUCT ps{};
@@ -236,6 +256,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         int saved=SaveDC(h);
         RECT r;
         GetClientRect(w,&r);
+        FillRect(h,&r,bg);
         RECT box{px(12),px(50),r.right-px(60),px(82)};
         FillRect(h,&box,surface);
         std::wstring caption=page==Downloads?L"Windows Downloads":page==Bookmarks&&tabs[active].privateMode?L"Private bookmarks":names[page];
@@ -265,10 +286,10 @@ void show(HWND w,Page p){
         surface=CreateSolidBrush(RGB(34,29,53));
         WNDCLASS wc{};
         wc.lpfnWndProc=proc; wc.hInstance=GetModuleHandle(nullptr);
-        wc.hbrBackground=bg; wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
+        wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
         wc.lpszClassName=L"BrowserLibrary";
         RegisterClass(&wc);
-        pane=CreateWindowEx(WS_EX_CONTROLPARENT,wc.lpszClassName,L"Library",WS_CHILD|WS_CLIPCHILDREN,
+        pane=CreateWindowEx(WS_EX_CONTROLPARENT|WS_EX_COMPOSITED,wc.lpszClassName,L"Library",WS_CHILD|WS_CLIPCHILDREN,
                             0,0,0,0,w,nullptr,wc.hInstance,nullptr);
         auto child=[&](LPCWSTR type,LPCWSTR title,int id,DWORD style){
             return CreateWindow(type,title,WS_VISIBLE|WS_CHILD|WS_TABSTOP|style,0,0,0,0,pane,(HMENU)(INT_PTR)id,wc.hInstance,nullptr);
@@ -280,8 +301,9 @@ void show(HWND w,Page p){
         for(int i=0;i<7;i++) buttons[i]=child(L"BUTTON",i<3?names[i]:i==3?L"\u00D7":L"",100+i,BS_OWNERDRAW);
     }
     arrange();
-    SetWindowPos(pane,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
     selectPage(p);
+    SetWindowPos(pane,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+    SetFocus(query);
 }
 bool keys(MSG& m){
     if(m.message!=WM_KEYDOWN) return false;

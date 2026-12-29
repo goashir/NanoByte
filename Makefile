@@ -1,0 +1,27 @@
+CXX := g++.exe
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00
+LDLIBS := -lpsapi -lshell32 -lole32 -luuid -lcomdlg32 -ldwmapi -lgdiplus -lgdi32 -lcomctl32
+LDFLAGS := -static -s -municode
+ifeq ($(MODE),test)
+    CXXFLAGS += -DBROWSER_SMOKE_TEST
+    OUTPUT := build/test.exe
+else
+    LDFLAGS += -mwindows
+    OUTPUT := build/Browser.exe
+endif
+
+SOURCES := main.cpp $(wildcard src/*.cpp src/ui/*.cpp src/storage/*.cpp src/engine/*.cpp)
+OBJECTS := $(patsubst %.cpp,build/$(MODE)/%.o,$(SOURCES))
+$(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a
+	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS)
+
+build/$(MODE)/%.o: %.cpp Makefile
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+build/resource.o: Browser.rc Browser.manifest sites.sql
+	windres.exe Browser.rc -O coff -o $@
+
+build/libsqlite.a: sqlite.def
+	dlltool.exe -d sqlite.def -l $@
+
+-include $(OBJECTS:.o=.d)

@@ -1,10 +1,45 @@
-#pragma once
+#include "controls.h"
+#include "../navigation.h"
+#include "../drag.h"
+#include <psapi.h>
+INT_PTR CALLBACK promptProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_INITDIALOG){
+        auto p=(Prompt*)lp;
+        SetWindowLongPtr(w,GWLP_USERDATA,lp);
+        SetWindowText(w,p->title);
+        SetDlgItemText(w,101,p->value.c_str());
+        SendDlgItemMessage(w,101,EM_LIMITTEXT,42,0);
+        return TRUE;
+    }
+    if(msg==WM_COMMAND&&LOWORD(wp)==IDOK){
+        wchar_t value[50]{};
+        GetDlgItemText(w,101,value,50);
+        if(*value){ ((Prompt*)GetWindowLongPtr(w,GWLP_USERDATA))->value=value; EndDialog(w,IDOK); }
+        return TRUE;
+    }
+    if(msg==WM_COMMAND&&LOWORD(wp)==IDCANCEL){EndDialog(w,IDCANCEL);return TRUE;}
+    return FALSE;
+}
+bool prompt(HWND w,Prompt& p){
+    return DialogBoxParam(GetModuleHandle(nullptr),MAKEINTRESOURCE(100),w,promptProc,(LPARAM)&p)==IDOK;
+}
+void launchWindow(HWND w,std::wstring args,std::wstring name){
+    wchar_t exe[32768]{};
+    GetModuleFileName(nullptr,exe,std::size(exe));
+    if(name.empty()) name=profile;
+    std::wstring cmd=L"\""+std::wstring(exe)+L"\" "+args+L" --profile="+name;
+    STARTUPINFO si{}; si.cb=sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if(CreateProcess(exe,cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){
+        CloseHandle(pi.hProcess);CloseHandle(pi.hThread);
+    }else MessageBox(w,L"Could not open window.",L"Browser",MB_ICONWARNING);
+}
 constexpr LPCWSTR pages[]={L"home",L"newtab",L"settings",L"downloads",L"history",L"bookmarks",L"extensions",L"performance",L"profiles",L"sessionrestore",L"customize"};
 constexpr LPCWSTR pageNames[]={L"Home",L"New Tab",L"Settings",L"Downloads",L"History",L"Bookmarks",L"Extensions",L"Performance",L"Profiles",L"Session restore",L"Customize toolbar"};
 int internal(){
     auto& s=tabs[active].location;
-    if(s.empty()) return -1;
-    for(int i=0;i<11;i++) if(s==std::wstring(L"about:")+pages[i]) return i;
+    if(!s.starts_with(L"about:")) return -1;
+    for(int i=0;i<11;i++) if(std::wstring_view(s).substr(6)==pages[i]) return i;
     return -1;
 }
 void showInternal(HWND w){
@@ -42,7 +77,6 @@ std::vector<std::wstring> profiles(){
     return names;
 }
 int movingTool=-1,dropTool=-1;
-struct Link { RECT r; int id; std::wstring value; };
 std::vector<Link> links;
 int linkAt(int x,int y){
     for(auto& a:links) if(PtInRect(&a.r,{x,y})) return a.id;
@@ -58,7 +92,7 @@ int maxScroll=0;
 void drawPage(HWND w,HDC h){
     links.clear();
     int pageId=internal();
-    if(!header||(!bookmarksBar&&pageId<0)) return;
+    if((!header||!bookmarksBar)&&pageId<0) return;
     RECT client;GetClientRect(w,&client);
     int saved=SaveDC(h);
     SetBkMode(h,TRANSPARENT);
@@ -70,7 +104,7 @@ void drawPage(HWND w,HDC h){
     };
     SelectObject(h,ui);
     int y=px(96);
-    if(bookmarksBar){
+    if(bookmarksBar&&header){
         RECT bar{0,y,width,y+px(32)};
         SetDCBrushColor(h,RGB(40,35,57)); FillRect(h,&bar,brush);
         int x=px(14);
@@ -86,13 +120,13 @@ void drawPage(HWND w,HDC h){
         y=bar.bottom;
     }
     if(pageId>=0){
-        IntersectClipRect(h,0,y,width,client.bottom);
+        IntersectClipRect(h,0,header?y:0,width,client.bottom);
+        if(full) y=0; // the revealed toolbar overlays the existing page
         int x=std::max(px(22),(width-px(660))/2),right=width-x;
         int line=y+px(30)-scrollPage;
-        auto heading=typeface.create(14);
-        SelectObject(h,heading);
+        SelectObject(h,headingFont);
         text({x,line,right,line+px(40)},pageNames[pageId],RGB(241,234,255));
-        SelectObject(h,ui); DeleteObject(heading); line+=px(56);
+        SelectObject(h,ui); line+=px(56);
         auto link=[&](int id,std::wstring label,std::wstring value=L""){
             RECT r{x,line,right,line+px(38)};
             if(id>=0) links.push_back({r,id,value});
@@ -166,7 +200,7 @@ void pageClick(HWND w,int id,std::wstring value){
         launchWindow(w,L"--new",p.value);
     }else if(id==26) launchWindow(w,L"--new",value);
     else if(id==27) launchWindow(w,L"--restore");
-    else if(id==28){ if(MessageBox(w,L"Clear recently closed tabs?",L"Browser",MB_YESNO|MB_DEFBUTTON2)==IDYES){closed.clear();session::dirty=true;scrollPage=0;} }
+    else if(id==28){ if(MessageBox(w,L"Clear recently closed tabs?",L"Browser",MB_YESNO|MB_DEFBUTTON2)==IDYES){closed.clear();session::mark(w);scrollPage=0;} }
     else if(id>=100&&id<108){
         auto& state=status[order[id-100]];
         state=state==2?1:2;

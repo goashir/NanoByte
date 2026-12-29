@@ -1,7 +1,54 @@
-#pragma once
-constexpr LPCWSTR engines[]={L"Google",L"Bing",L"DuckDuckGo"};
+#include "navigation.h"
 
-bool bookmarksBar=false;
+namespace {
+bool ticking=false;
+void startLoading(HWND w){
+    auto& t=tabs[active];
+    auto now=GetTickCount64();
+    t.load.request=web::offlineEngine().navigate(t.location,t.privateMode,now);
+    if(t.load){
+        t.load.fraction=t.load.request->progress(now);
+        if(!ticking) ticking=SetTimer(w,loadingTimer,animations?30:100,nullptr)!=0;
+        if(!ticking) t.load={};
+    }
+    refresh(w);
+}
+}
+void tickLoads(HWND w,web::Time now){
+    bool pending=false;
+    Strip strip;
+    for(int i=0;i<count();++i){
+        auto& load=tabs[i].load;
+        if(!load) continue;
+        load.fraction=load.request->progress(now);
+        if(load.fraction>=1.f) load={};
+        else pending=true;
+        if(!header||IsIconic(w)) continue;
+        if(i==active){
+            RECT bar{0,px(91),addressEnd,px(96)};
+            InvalidateRect(w,&bar,FALSE);
+        }
+        if((animations||!load)&&i>=first&&i<first+strip.visible){
+            int left=strip.left+(i-first)*strip.step;
+            RECT icon{left,px(12),left+px(32),px(35)};
+            InvalidateRect(w,&icon,FALSE);
+        }
+    }
+    if(!pending){
+        KillTimer(w,loadingTimer);
+        ticking=false;
+    }
+}
+void stopLoading(HWND w){
+    tabs[active].load={};
+    tickLoads(w,GetTickCount64());
+    refresh(w);
+}
+void reloadPage(HWND w){
+    startLoading(w);
+    showInternal(w);
+}
+
 std::wstring encoded(std::wstring text){
     std::string bytes(text.size()*4,0);
     int n=WideCharToMultiByte(CP_UTF8,0,text.data(),text.size(),bytes.data(),bytes.size(),nullptr,nullptr);
@@ -21,8 +68,7 @@ std::wstring searchUrl(std::wstring q){
     }
     return urls[provider]+encoded(q);
 }
-void showInternal(HWND w);
-void navigate(HWND w,std::wstring url,bool record=true){
+void navigate(HWND w,std::wstring url,bool record){
     if(url.empty()||url.size()>32767) return;
     auto& t=tabs[active];
     if(record&&url!=t.location){
@@ -35,7 +81,7 @@ void navigate(HWND w,std::wstring url,bool record=true){
     t.googleSearch=false;
     activate(w,active);
     SetFocus(w);
-    showInternal(w);
+    reloadPage(w);
 }
 void travel(HWND w,bool reverse){
     auto& t=tabs[active];

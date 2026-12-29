@@ -1,5 +1,6 @@
-#pragma once
-struct MenuRow { int command; std::wstring name, shortcut; };
+#include "controls.h"
+#include "surface.h"
+
 const MenuRow actions[]={
     {1,L"New Tab",L"Ctrl+T"},
     {5,L"New Private Window",L"Ctrl+Shift+P"},
@@ -57,13 +58,26 @@ struct Layout {
 struct Popup {
     Layout layout;
     int hot=-1,pressed=-1,result=0;
-    bool done=false;
+    Surface buffer;
+    bool done=false,closing=false;
+    BYTE opacity=255;
+    ULONGLONG start=0;
+    explicit Popup(Layout model):layout(std::move(model)) {}
+
+    void step(HWND window){
+        auto elapsed=GetTickCount64()-start;
+        float t=std::min(1.f,float(elapsed)/(closing?85.f:115.f));
+        if(closing&&t>=1.f){ DestroyWindow(window); return; }
+        BYTE alpha=closing?BYTE(opacity*(1.f-t*t)):BYTE(255*(1.f-(1.f-t)*(1.f-t)));
+        if(!closing) opacity=alpha;
+        SetLayeredWindowAttributes(window,0,alpha,LWA_ALPHA);
+        if(t>=1.f) KillTimer(window,1);
+    }
     void paint(HDC target){
         using namespace Gdiplus;
         int W=layout.width,H=layout.height;
-        HDC h=CreateCompatibleDC(target);
-        HBITMAP buffer=CreateCompatibleBitmap(target,W,H);
-        auto old=SelectObject(h,buffer);
+        HDC h=buffer.acquire(target,W,H);
+        if(!h) return;
         {
             Graphics g(h);
             g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -129,9 +143,6 @@ struct Popup {
             }
         }
         BitBlt(target,0,0,W,H,h,0,0,SRCCOPY);
-        SelectObject(h,old);
-        DeleteObject(buffer);
-        DeleteDC(h);
     }
 };
 LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
@@ -140,6 +151,16 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     auto p=(Popup*)GetWindowLongPtr(window,GWLP_USERDATA);
     if(!p) return DefWindowProc(window,msg,wp,lp);
     switch(msg){
+    case WM_TIMER:
+        if(wp==1) p->step(window);
+        return 0;
+    case WM_NCHITTEST:
+        if(p->closing) return HTTRANSPARENT;
+        break;
+    case WM_NCDESTROY:
+        SetWindowLongPtr(window,GWLP_USERDATA,0);
+        if(p->closing) delete p;
+        break;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT:{
         PAINTSTRUCT ps;
@@ -170,7 +191,7 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     return DefWindowProc(window,msg,wp,lp);
 }
 }
-int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,bool alignRight=false){
+int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,bool alignRight){
     using namespace actionMenu;
     WNDCLASS wc{};
     wc.hInstance=GetModuleHandle(nullptr);
@@ -179,7 +200,9 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
     wc.lpfnWndProc=proc;
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
     RegisterClass(&wc);
-    Popup popup{Layout(std::move(entries),size)};
+    tooltip::hide(owner);
+    auto model=std::make_unique<Popup>(Layout(std::move(entries),size));
+    auto& popup=*model;
     auto& l=popup.layout;
     MONITORINFO mi{};
     mi.cbSize=sizeof(mi);
@@ -187,11 +210,25 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
     auto area=full?mi.rcMonitor:mi.rcWork;
     int x=std::max<int>(area.left,alignRight||anchor.x+l.width>area.right?anchor.x-l.width:anchor.x);
     int y=std::max<int>(area.top,std::min(anchor.y,area.bottom-l.height));
-    HWND window=CreateWindowEx(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,wc.lpszClassName,L"Menu",WS_POPUP,
+#ifdef BROWSER_SMOKE_TEST
+    x=y=-32000;
+#endif
+    DWORD ex=WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|(animations?WS_EX_LAYERED:0);
+    HWND window=CreateWindowEx(ex,wc.lpszClassName,L"Menu",WS_POPUP,
                                x,y,l.width,l.height,owner,nullptr,wc.hInstance,&popup);
     if(!window) return 0;
     auto region=CreateRoundRectRgn(0,0,l.width+1,l.height+1,px(16),px(16));
     if(!SetWindowRgn(window,region,FALSE)) DeleteObject(region);
+    bool fade=animations&&SetLayeredWindowAttributes(window,0,0,LWA_ALPHA);
+    if(!fade&&animations) SetWindowLongPtr(window,GWL_EXSTYLE,ex&~WS_EX_LAYERED);
+    if(fade){
+        popup.start=GetTickCount64();
+        popup.opacity=0;
+        if(!SetTimer(window,1,15,nullptr)){
+            fade=false;
+            SetLayeredWindowAttributes(window,0,255,LWA_ALPHA);
+        }
+    }
     ShowWindow(window,SW_SHOWNOACTIVATE);
     UpdateWindow(window);
     SetCapture(window);
@@ -209,8 +246,10 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
                 int dir=m.wParam==VK_UP?-1:1;
                 if(popup.hot<0&&dir<0) popup.hot=0;
                 int total=int(l.rows.size());
-                do popup.hot=(popup.hot+dir+total)%total;
-                while(!l.enabled(popup.hot));
+                for(int n=0;n<total;++n){
+                    popup.hot=(popup.hot+dir+total)%total;
+                    if(l.enabled(popup.hot)) break;
+                }
                 InvalidateRect(window,nullptr,FALSE);
             }
             continue;
@@ -218,12 +257,30 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
         DispatchMessage(&m);
     }
     if(GetCapture()==window) ReleaseCapture();
-    DestroyWindow(window);
+    int result=popup.result;
+    if(IsWindow(window)){
+        // Closing must not hold up the selected command. The transparent
+        // window owns the model until WM_NCDESTROY, including owner shutdown.
+        if(fade&&popup.opacity&&SetTimer(window,1,15,nullptr)){
+            SetWindowLongPtr(window,GWL_EXSTYLE,ex|WS_EX_TRANSPARENT);
+            popup.start=GetTickCount64();
+            model.release()->closing=true;
+        }else DestroyWindow(window);
+    }
     if(IsWindow(owner)) refresh(owner);
-    return popup.result;
+    return result;
 }
 
 
 int trackActions(HWND owner,POINT anchor){
     return trackPopup(owner,anchor,{std::begin(actions),std::end(actions)},302,true);
 }
+
+
+
+#ifdef BROWSER_SMOKE_TEST
+void paintTestMenu(HDC dc){
+    actionMenu::Popup popup{actionMenu::Layout({std::begin(actions),std::end(actions)},302)};
+    popup.paint(dc);
+}
+#endif

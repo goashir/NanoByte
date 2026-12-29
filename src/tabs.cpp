@@ -1,0 +1,130 @@
+#include "navigation.h"
+#include "drag.h"
+
+std::vector<Tab> tabs(1), closed;
+int active=0, first=0, pressed=-1;
+bool follow=true;
+// Freeze only the geometry. The tab vector always determines the packed order.
+int frozenCount=0;
+std::vector<Position> origins;
+float oldPlus=0, progress=1;
+ULONGLONG started=0;
+Position position(const Strip& s,int j){
+    float x=float(s.left+j*s.step), size=float(s.step);
+    int i=s.index(j);
+    if(progress>=1||i<0) return {x,size};
+    Position from=origins[i];
+    if(!from.size) from={x+size*.12f,size*.88f};
+    return {from.left+(x-from.left)*progress,from.size+(size-from.size)*progress};
+}
+float plusX(const Strip& s){ return oldPlus+(s.plus-oldPlus)*progress; }
+void snapshot(){
+    Strip s;
+    std::vector<Position> current(count());
+    for(int j=0;j<s.visible;++j)
+        if(s.index(j)>=0) current[s.index(j)]=position(s,j);
+    oldPlus=plusX(s);
+    origins.swap(current);
+}
+void animate(HWND w){
+    frozenCount=0;
+    follow=true;
+    origins.resize(count());
+    started=GetTickCount64();
+    progress=animations&&SetTimer(w,2,15,nullptr)?0.f:1.f;
+}
+bool overStrip(HWND w){
+    POINT p;
+    GetCursorPos(&p);
+    ScreenToClient(w,&p);
+    return header&&p.y>=0&&p.y<px(46)&&p.x>=0&&p.x<width-px(138);
+}
+void releaseSlots(HWND w){
+    if(!frozenCount) return;
+    snapshot();
+    animate(w);
+    hover=-1;
+    InvalidateRect(w,nullptr,FALSE);
+}
+void activate(HWND w,int index){
+    session::mark(w);
+    KillTimer(w,zoomTimer);
+    zoomExpanded=false;
+    dismiss(w);
+    // Closing the last visible tab can leave the old index outside tabs.
+    active=index;
+    if(mode){ mode=0; layout(w); }
+    syncing=true;
+    scrollPage=0;
+    for(auto& t:tabs) t.selected=false;
+    InvalidateRect(w,nullptr,FALSE);
+    follow=true;
+    reveal(w,true);
+    hover=-1;
+    auto value=tabs[active].address;
+    SetWindowText(edit,value.c_str());
+    syncing=false;
+    SetFocus(edit);
+    SendMessage(edit,EM_SETSEL,0,-1);
+    refresh(w);
+}
+void newTab(HWND w,bool reopen,bool priv){
+    if(reopen && closed.empty()) return;
+    saveAddress();
+    snapshot();
+    tabs.emplace_back().privateMode=priv||privateWindow;
+    if(reopen){
+        tabs.back()=std::move(closed.back());
+        closed.pop_back();
+    }
+    animate(w);
+    activate(w,count()-1);
+}
+void closeTab(HWND w,int index){
+    dismiss(w);
+    if(count()==1){ PostMessage(w,WM_CLOSE,0,0); return; }
+    saveAddress();
+    session::mark(w);
+    tabs[index].load={};
+    bool freeze=overStrip(w);
+    if(freeze){
+        if(!frozenCount){
+            frozenCount=count();
+            KillTimer(w,2);
+            progress=1;
+        }
+        TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,w,0};
+        TrackMouseEvent(&tracking);
+    }else{
+        snapshot();
+        origins.erase(origins.begin()+index);
+    }
+    if(!privateWindow&&!tabs[index].privateMode){
+        if(closed.size()==20) closed.erase(closed.begin());
+        closed.push_back(std::move(tabs[index]));
+    }
+    tabs.erase(tabs.begin()+index);
+    InvalidateRect(w,nullptr,FALSE);
+    if(!freeze) animate(w);
+    else first=std::min(first,count()-1);
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) privateMarks.clear();
+    if(index==active) activate(w,std::min(active,count()-1));
+    else {
+        if(index<active) --active;
+        hover=-1;
+        refresh(w);
+    }
+    if(freeze){
+        POINT p;
+        GetCursorPos(&p);
+        ScreenToClient(w,&p);
+        hover=hit(p.x,p.y);
+    }
+}
+void scrollTabs(HWND w,int amount){
+    frozenCount=0; progress=1; KillTimer(w,2);
+    Strip s;
+    first=std::clamp(first+amount,0,count()-s.visible);
+    hover=-1;
+    refresh(w);
+}

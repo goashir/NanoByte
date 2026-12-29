@@ -1,54 +1,7 @@
-#pragma once
-#include <psapi.h>
-struct Prompt { LPCWSTR title; std::wstring value; };
-INT_PTR CALLBACK promptProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
-    if(msg==WM_INITDIALOG){
-        auto p=(Prompt*)lp;
-        SetWindowLongPtr(w,GWLP_USERDATA,lp);
-        SetWindowText(w,p->title);
-        SetDlgItemText(w,101,p->value.c_str());
-        SendDlgItemMessage(w,101,EM_LIMITTEXT,42,0);
-        return TRUE;
-    }
-    if(msg==WM_COMMAND&&LOWORD(wp)==IDOK){
-        wchar_t value[50]{};
-        GetDlgItemText(w,101,value,50);
-        if(*value){ ((Prompt*)GetWindowLongPtr(w,GWLP_USERDATA))->value=value; EndDialog(w,IDOK); }
-        return TRUE;
-    }
-    if(msg==WM_COMMAND&&LOWORD(wp)==IDCANCEL){EndDialog(w,IDCANCEL);return TRUE;}
-    return FALSE;
-}
-bool prompt(HWND w,Prompt& p){
-    return DialogBoxParam(GetModuleHandle(nullptr),MAKEINTRESOURCE(100),w,promptProc,(LPARAM)&p)==IDOK;
-}
-void launchWindow(HWND w,std::wstring args,std::wstring name=L""){
-    wchar_t exe[32768]{};
-    GetModuleFileName(nullptr,exe,std::size(exe));
-    if(name.empty()) name=profile;
-    std::wstring cmd=L"\""+std::wstring(exe)+L"\" "+args+L" --profile="+name;
-    STARTUPINFO si{}; si.cb=sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if(CreateProcess(exe,cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){
-        CloseHandle(pi.hProcess);CloseHandle(pi.hThread);
-    }else MessageBox(w,L"Could not open window.",L"Browser",MB_ICONWARNING);
-}
-void preferences(HWND w){
-    applyTools(w,!privateWindow);
-    if(!privateWindow){
-        std::ofstream out(markFile().parent_path()/L"preferences.txt");
-        out<<engine<<' '<<bookmarksBar<<' '<<liveTitles;
-        for(int i:order) out<<' '<<i;
-    }
-}
-void readPreferences(){
-    std::ifstream in(markFile().parent_path()/L"preferences.txt");
-    int n;
-    if(in>>n>>bookmarksBar>>liveTitles) engine=std::clamp(n,0,2);
-    std::vector<int> values;
-    while(in>>n&&n>=0&&n<8&&std::find(values.begin(),values.end(),n)==values.end()) values.push_back(n);
-    if(values.size()==8) order=values;
-}
+#include "controls.h"
+#include "../navigation.h"
+#include "../drag.h"
+
 void recentMenu(HWND w,POINT p){
     std::vector<MenuRow> rows={{70,L"Restore Closed Window",L"Ctrl+Shift+N"}};
     for(int i=int(closed.size())-1;i>=0;--i)
@@ -60,7 +13,6 @@ void recentMenu(HWND w,POINT p){
         newTab(w,true);
     }
 }
-constexpr unsigned colors[]={0xffaf8aff,0xff51c8ff,0xff6eddb1,0xffffbd62,0xffff7e98,0xffcf84ec};
 void selectTabs(HWND w,int i,bool shift){
     if(shift){
         for(int k=0;k<count();++k) tabs[k].selected=k>=std::min(active,i)&&k<=std::max(active,i);
@@ -116,6 +68,7 @@ void tabMenu(HWND w,int i,POINT pt){
             auto& t=tabs[k];
             if(t.privateMode!=tabs[i].privateMode) continue;
             if((cmd==27&&!old.empty())?t.group==old:chosen(k)){
+                session::mark(w);
                 t.group=title; t.color=color;
             }
         }
@@ -150,4 +103,108 @@ void addressMenu(HWND w,POINT pt){
     if(id==25) copyText(w,cleanUrl(inputText()));
     if(id==26) SendMessage(edit,EM_SETSEL,0,-1);
     if(id>=27){engine=id-27;preferences(w);changeMode(w,3);}
+}
+
+
+void manageTools(HWND w,POINT p){
+    std::vector<MenuRow> rows={{-1,L"Extension Manager",L""},{0,L"",L""}};
+    for(int i=0;i<8;i++)
+        rows.push_back({100+i,toolNames[i],status[i]==2?L"Disable":status[i]?L"Enable":L"Add"});
+    int cmd=trackPopup(w,p,std::move(rows),245);
+    if(cmd>=100&&cmd<108){
+        int& state=status[cmd-100];
+        state=state==2?1:2;
+        applyTools(w,true);
+    }
+}
+void customize(HWND w,POINT p,int index){
+    if(index<0){manageTools(w,p);return;}
+    int tool=buttons[index];
+    int cmd=trackPopup(w,p,{
+        {-1,toolNames[tool],L""},{0,L"",L""},
+        {21,L"Manage Extension",L""},{22,L"Disable",L""},{23,L"Remove Extension",L""},
+        {0,L"",L""},{24,L"Bookmarks",L"Ctrl+B"},{25,L"History",L"Ctrl+H"},
+        {0,L"",L""},{26,L"Customize Toolbar...",L""}
+    },240);
+    if(cmd==21) manageTools(w,p);
+    if(cmd==26) openPage(w,10);
+    if(cmd==24) library::show(w,library::Bookmarks);
+    if(cmd==25) library::show(w,library::History);
+    if(cmd==22||cmd==23){
+        status[tool]=cmd==22?1:0;
+        applyTools(w,true);
+    }
+}
+void saveScreenshot(HWND w){
+    RECT r;
+    GetClientRect(w,&r);
+    int top=header?px(96):0;
+    int W=r.right,H=r.bottom-top;
+    if(W<=0||H<=0) return;
+    UpdateWindow(w);
+    Gdiplus::Bitmap image(W,H,PixelFormat32bppRGB);
+    bool ok=false;
+    {
+        Gdiplus::Graphics g(&image);
+        HDC src=GetDC(w),dst=g.GetHDC();
+        ok=BitBlt(dst,0,0,W,H,src,0,top,SRCCOPY);
+        g.ReleaseHDC(dst);
+        ReleaseDC(w,src);
+    }
+    wchar_t file[MAX_PATH]=L"Browser.png";
+    OPENFILENAME of{};
+    of.lStructSize=sizeof(of);
+    of.hwndOwner=w;
+    of.lpstrFile=file;
+    of.nMaxFile=MAX_PATH;
+    of.lpstrFilter=L"PNG image\0*.png\0\0";
+    of.lpstrDefExt=L"png";
+    of.Flags=OFN_OVERWRITEPROMPT|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST;
+    if(!GetSaveFileName(&of)) return;
+    const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+    if(!ok||image.Save(file,&png,nullptr)!=Gdiplus::Ok)
+        MessageBox(w,L"Could not save screenshot.",L"Screenshot",MB_ICONWARNING);
+}
+void pageMenu(HWND w,POINT p){
+    int cmd=trackPopup(w,p,{
+        {40,L"",L""},{0,L"",L""},
+        {-1,L"Save Page As...",L"Ctrl+S"},{-1,L"Select All",L"Ctrl+A"},
+        {0,L"",L""},{41,L"Take Screenshot",L""},
+        {-1,L"Move Section to Mini Window",L"Beta"},{0,L"",L""},
+        {-1,L"View Page Source",L"Ctrl+U"},{-1,L"Inspect",L"F12"},
+        {0,L"",L""},{-1,L"Translate This Page",L""},
+        {42,L"Downloads",L"Ctrl+J"},{43,L"Extensions",L"\u203A"}
+    },323);
+    if(cmd==40) toggleMark(w);
+    if(cmd==41) saveScreenshot(w);
+    if(cmd==42) library::show(w,library::Downloads);
+    if(cmd==43) manageTools(w,p);
+}
+
+
+void showMenu(HWND w){
+    POINT p{width-px(4),px(92)};
+    ClientToScreen(w,&p);
+    int command=trackActions(w,p);
+    if(command==13) library::show(w,library::History);
+    if(command==14) library::show(w,library::Bookmarks);
+    if(command==15) library::show(w,library::Downloads);
+    if(command==16) toggleMark(w);
+    if(command==1||command==2) newTab(w,command==2);
+    if(command==3) closeTab(w,active);
+    if(command==5) launchWindow(w,L"--private");
+    if(command==17) recentMenu(w,p);
+    if(command==18){SetFocus(edit);SendMessage(edit,EM_SETSEL,0,-1);changeMode(w,2);}
+    if(command==19) openPage(w,10);
+    if(command==20) openPage(w,0);
+    if(command==7&&std::none_of(tabs.begin(),tabs.end(),[](const Tab& t){
+        return !t.privateMode&&!t.address.empty();
+    })) MessageBox(w,L"No non-private addresses to export.",L"Export Data",MB_OK);
+    else if(command==6||command==7) transfer(w,command==6);
+    if(command==8) openPage(w,2);
+    if(command==9) openPage(w,9);
+    if(command==10) openPage(w,6);
+    if(command==11) MessageBox(w,L"Browser  /  Native Windows preview\nOffline tab and interface testing",L"About",MB_OK);
+    if(command==12) fullscreen(w);
+    if(command==4) PostMessage(w,WM_CLOSE,0,0);
 }

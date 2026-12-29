@@ -1,5 +1,7 @@
-#pragma once
-#include <sstream>
+#include "../shell.h"
+#include "sqlite.h"
+
+#include <utility>
 #include <iomanip>
 #include <process.h>
 namespace session {
@@ -12,6 +14,9 @@ HANDLE wake,thread;
 SRWLOCK lock=SRWLOCK_INIT;
 State queued;
 bool stopping=false, dirty=false, enabled=false;
+void mark(HWND w){
+    if(enabled&&!dirty) dirty=SetTimer(w,timer,400,nullptr)!=0;
+}
 long long id=0;
 std::filesystem::path path;
 std::wstring encode(const State& s){
@@ -36,13 +41,15 @@ bool decode(std::wstring text,State& s){
 }
 unsigned __stdcall writeLoop(void*){
     sqlite3* conn=nullptr;
-    if(sqlite3_open16(path.c_str(),&conn)) return 1;
+    if(sqlite3_open16(path.c_str(),&conn)){ if(conn) sqlite3_close(conn); return 1; }
     sqlite3_exec(conn,"PRAGMA busy_timeout=3000",nullptr,nullptr,nullptr);
     std::wstring last;
     for(;;){
         WaitForSingleObject(wake,INFINITE);
         AcquireSRWLockExclusive(&lock);
-        auto state=std::move(queued);
+        // A newer save may have replaced the snapshot between wait and lock.
+        if(queued.open.empty()){ ReleaseSRWLockExclusive(&lock); continue; }
+        auto state=std::exchange(queued,State{});
         bool done=stopping;
         ReleaseSRWLockExclusive(&lock);
         auto data=encode(state);
@@ -61,8 +68,21 @@ unsigned __stdcall writeLoop(void*){
     sqlite3_close(conn);
     return 0;
 }
-void save(HWND w,bool done=false){
+// Only fields in the on-disk format cross the worker boundary.
+Tab persisted(const Tab& t){
+    Tab out;
+    out.zoom=t.zoom;
+    out.muted=t.muted;
+    out.googleSearch=t.googleSearch;
+    out.color=t.color;
+    out.group=t.group;
+    out.address=t.address;
+    out.location=t.location;
+    return out;
+}
+void save(HWND w,bool done){
     if(!enabled) return;
+    KillTimer(w,timer);
     dirty=false;
     WINDOWPLACEMENT wp{};
     wp.length=sizeof(wp);
@@ -74,9 +94,9 @@ void save(HWND w,bool done=false){
     next.open.reserve(count());
     for(int i=0;i<count();++i) if(!tabs[i].privateMode){
         if(i==active) next.current=int(next.open.size());
-        next.open.push_back(tabs[i]);
+        next.open.push_back(persisted(tabs[i]));
     }
-    for(auto& t:closed) if(!t.privateMode) next.recent.push_back(t);
+    for(auto& t:closed) if(!t.privateMode) next.recent.push_back(persisted(t));
     if(next.open.empty()) next.open.emplace_back();
     AcquireSRWLockExclusive(&lock);
     queued=std::move(next);
@@ -109,7 +129,7 @@ int start(HWND w,bool restore,bool explicitRequest){
     if(privateWindow) return 0;
     path=markFile().parent_path()/L"sessions.sqlite";
     sqlite3* conn=nullptr;
-    if(sqlite3_open16(path.c_str(),&conn)) return 0;
+    if(sqlite3_open16(path.c_str(),&conn)){ if(conn) sqlite3_close(conn); return 0; }
     auto run=[&](std::string sql){return sqlite3_exec(conn,sql.c_str(),nullptr,nullptr,nullptr)==0;};
     if(!run("PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS windows(id INTEGER PRIMARY KEY,pid INTEGER,stamp INTEGER,data TEXT); BEGIN IMMEDIATE;")){
         sqlite3_close(conn);return 0;
@@ -134,7 +154,7 @@ int start(HWND w,bool restore,bool explicitRequest){
     wake=CreateEvent(nullptr,FALSE,FALSE,nullptr);
     if(wake) thread=(HANDLE)_beginthreadex(nullptr,0,writeLoop,nullptr,0,nullptr);
     enabled=thread!=nullptr;
-    if(enabled) SetTimer(w,22,400,nullptr);
+    if(!enabled&&wake){ CloseHandle(wake); wake=nullptr; }
     if(!found) return 0;
     tabs=std::move(state.open); closed=std::move(state.recent);
     activate(w,state.current);

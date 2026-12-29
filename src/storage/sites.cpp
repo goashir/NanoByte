@@ -1,21 +1,43 @@
-#pragma once
-#include <map>
+#include "sites.h"
+#include "sqlite.h"
+#include "../shell.h"
+#include <unordered_map>
 
-struct sqlite3;
-struct sqlite3_stmt;
-extern "C" {
-int sqlite3_open16(const void*,sqlite3**);
-int sqlite3_close(sqlite3*);
-int sqlite3_exec(sqlite3*,const char*,int(*)(void*,int,char**,char**),void*,char**);
-int sqlite3_prepare_v2(sqlite3*,const char*,int,sqlite3_stmt**,const char**);
-int sqlite3_bind_text16(sqlite3_stmt*,int,const void*,int,void(*)(void*));
-int sqlite3_step(sqlite3_stmt*);
-int sqlite3_finalize(sqlite3_stmt*);
-}
-
-struct Site { std::wstring title,url; };
 std::vector<Site> history;
 sqlite3* db=nullptr;
+namespace {
+std::unordered_map<std::wstring,size_t> byUrl;
+}
+void indexHistory(){
+    byUrl.clear();
+    byUrl.reserve(history.size());
+    for(size_t i=0;i<history.size();++i) byUrl.try_emplace(history[i].url,i);
+}
+const Site* findSite(const std::wstring& url){
+    auto it=byUrl.find(url);
+    return it==byUrl.end()?nullptr:&history[it->second];
+}
+void closeSites(){
+    if(db) sqlite3_close(db);
+    db=nullptr;
+}
+bool clearHistory(){
+    if(!db||sqlite3_exec(db,"DELETE FROM sites",nullptr,nullptr,nullptr)) return false;
+    history.clear();
+    indexHistory();
+    return true;
+}
+bool deleteSite(const std::wstring& url){
+    sqlite3_stmt* stmt=nullptr;
+    if(!db||sqlite3_prepare_v2(db,"DELETE FROM sites WHERE url=?",-1,&stmt,nullptr)) return false;
+    sqlite3_bind_text16(stmt,1,url.c_str(),-1,nullptr);
+    int result=sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if(result!=101) return false;
+    std::erase_if(history,[&](auto& h){return h.url==url;});
+    indexHistory();
+    return true;
+}
 std::wstring wide(const char* text){
     int n=MultiByteToWideChar(CP_UTF8,0,text,-1,nullptr,0);
     std::wstring s(n,0);
@@ -49,6 +71,7 @@ bool reloadHistory(){
             return 0;
         },&recent,nullptr)) return false;
     history.swap(recent);
+    indexHistory();
     return true;
 }
 void remember(const Site& item){
@@ -63,4 +86,5 @@ void remember(const Site& item){
     std::erase_if(history,[&](auto& h){return h.url==item.url;});
     history.insert(history.begin(),item);
     if(history.size()>1000) history.pop_back();
+    indexHistory();
 }

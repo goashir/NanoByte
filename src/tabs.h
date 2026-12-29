@@ -1,0 +1,29 @@
+#pragma once
+#include "engine/engine.h"
+#include <string>
+#include <vector>
+
+// Runtime-only work follows a moved tab. Duplicates and restored tabs start idle.
+struct Loading {
+    std::unique_ptr<web::Request> request;
+    float fraction=0;
+    Loading()=default;
+    Loading(Loading&&)=default;
+    Loading& operator=(Loading&&)=default;
+    Loading(const Loading&) {}
+    Loading& operator=(const Loading&){ request.reset(); fraction=0; return *this; }
+    explicit operator bool() const { return bool(request); }
+};
+struct Tab {
+    std::wstring address;
+    bool showSound=false, muted=false, privateMode=false, googleSearch=false;
+    int zoom=100;
+    bool selected=false;
+    int color=0;
+    std::wstring group,location;
+    std::vector<std::wstring> back,forward;
+    Loading load;
+};
+extern std::vector<Tab> tabs, closed;
+extern int active;
+inline int count(){ return int(tabs.size()); }
