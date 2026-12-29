@@ -140,7 +140,7 @@ void move(HWND w,int x,int y){
     if(!d.moving){
         if(abs(x-d.start.x)<px(5)&&abs(y-d.start.y)<px(5)) return;
         d.moving=true;
-        slots.clear();
+        frozenCount=0;
         follow=false;
         KillTimer(w,2);
         progress=1;

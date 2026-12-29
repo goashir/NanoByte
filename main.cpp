@@ -194,9 +194,9 @@ std::vector<Tab> tabs(1), closed;
 int active=0, first=0, pressed=-1;
 int count(){ return int(tabs.size()); }
 bool follow=true;
-// During pointer closes, keep empty slots until the pointer leaves the tab strip.
-std::vector<int> slots;
-int slotCount(){ return slots.empty()?count():int(slots.size()); }
+// Freeze only the geometry. The tab vector always determines the packed order.
+int frozenCount=0;
+int slotCount(){ return frozenCount?frozenCount:count(); }
 struct Strip {
     int available=std::max(px(100),width-px(225));
     bool overflow=slotCount()>available/px(96);
@@ -205,10 +205,10 @@ struct Strip {
     int step=std::min(px(225),(available-(overflow?px(56):0))/visible);
     int right=left+visible*step;
     int plus=right+(overflow?px(28):0);
-    int index(int j) const { return slots.empty()?first+j:slots[first+j]; }
+    int index(int j) const { return first+j<count()?first+j:-1; }
     Strip(){
         first=std::clamp(first,0,slotCount()-visible);
-        if(follow&&slots.empty()) first=std::clamp(first,active-visible+1,active);
+        if(follow&&!frozenCount) first=std::clamp(first,active-visible+1,active);
         follow=false;
     }
 };
@@ -234,7 +234,7 @@ void snapshot(){
     origins.swap(current);
 }
 void animate(HWND w){
-    slots.clear();
+    frozenCount=0;
     follow=true;
     origins.resize(count());
     started=GetTickCount64();
@@ -247,7 +247,7 @@ bool overStrip(HWND w){
     return header&&p.y>=0&&p.y<px(46)&&p.x>=0&&p.x<width-px(138);
 }
 void releaseSlots(HWND w){
-    if(slots.empty()) return;
+    if(!frozenCount) return;
     snapshot();
     animate(w);
     hover=-1;
@@ -260,7 +260,7 @@ void refresh(HWND w){
 }
 std::set<std::wstring> bookmarks, privateMarks;
 auto& marks(){ return tabs[active].privateMode?privateMarks:bookmarks; }
-// The outermost slot is the page action. A saved star always occupies slot two.
+// When present, the bookmark star stays at the right edge.
 enum class PageKind { Home, Google, Site };
 constexpr int goAction=30, globeAction=31, installAction=32, star=7;
 struct AddressIcons {
@@ -292,9 +292,11 @@ void placeAddress(){
     if(!edit||!addressEnd) return;
     icons.kind=pageKind();
     icons.saved=marks().contains(markAddress());
-    icons.primary=icons.kind==PageKind::Home?goAction:icons.kind==PageKind::Google?globeAction:
-                  icons.saved?installAction:star;
-    icons.secondary=icons.saved?star:icons.kind==PageKind::Site?installAction:-1;
+    int pageAction=icons.kind==PageKind::Home?goAction:
+                   icons.kind==PageKind::Google?globeAction:installAction;
+    bool showStar=icons.saved||icons.kind==PageKind::Site;
+    icons.primary=showStar?star:pageAction;
+    icons.secondary=showStar?pageAction:-1;
     icons.left=mode?98:GetWindowTextLength(edit)?45:20;
     int left=px(icons.left);
     int W=std::max(1,addressEnd-left-px(icons.secondary<0?37:61));
@@ -397,23 +399,20 @@ void newTab(HWND w,bool reopen=false,bool priv=false){
     animate(w);
     activate(w,count()-1);
 }
+int hit(int x,int y);
 void closeTab(HWND w,int index){
     dismiss(w);
     if(count()==1){ PostMessage(w,WM_CLOSE,0,0); return; }
     saveAddress();
     bool freeze=overStrip(w);
     if(freeze){
-        if(slots.empty()){
-            for(int i=0;i<count();++i) slots.push_back(i);
+        if(!frozenCount){
+            frozenCount=count();
             KillTimer(w,2);
             progress=1;
         }
         TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,w,0};
         TrackMouseEvent(&tracking);
-        for(int& i:slots){
-            if(i==index) i=-1;
-            else if(i>index) --i;
-        }
     }else{
         snapshot();
         origins.erase(origins.begin()+index);
@@ -424,12 +423,19 @@ void closeTab(HWND w,int index){
     }
     tabs.erase(tabs.begin()+index);
     if(!freeze) animate(w);
+    else first=std::min(first,count()-1);
     if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) privateMarks.clear();
     if(index==active) activate(w,std::min(active,count()-1));
     else {
         if(index<active) --active;
         hover=-1;
         refresh(w);
+    }
+    if(freeze){
+        POINT p;
+        GetCursorPos(&p);
+        ScreenToClient(w,&p);
+        hover=hit(p.x,p.y);
     }
 }
 constexpr int add=3, menu=4, prev=5, nextTab=6, back=8, forward=9, reload=10, selector=11, toolBase=12, tabBase=40;
@@ -461,7 +467,7 @@ int hit(int x,int y) {
     return -1;
 }
 void scrollTabs(HWND w,int amount){
-    slots.clear(); progress=1; KillTimer(w,2);
+    frozenCount=0; progress=1; KillTimer(w,2);
     Strip s;
     first=std::clamp(first+amount,0,count()-s.visible);
     hover=-1;
@@ -809,7 +815,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
-        slots.clear(); progress=1; KillTimer(w,2);
+        frozenCount=0; progress=1; KillTimer(w,2);
         follow=true; if(edit && wp!=SIZE_MINIMIZED){ layout(w); library::arrange(); } return 0;
     case WM_COMMAND:
         if(HIWORD(wp)==EN_SETFOCUS&&library::visible()) ShowWindow(library::pane,SW_HIDE);
@@ -905,7 +911,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_NCMOUSEMOVE:{
-        if(!slots.empty()){
+        if(frozenCount){
             if(!overStrip(w)) releaseSlots(w);
             else{
                 TRACKMOUSEEVENT t{sizeof(t),TME_NONCLIENT|TME_LEAVE,w,0};
@@ -915,7 +921,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     }
     case WM_NCMOUSELEAVE:
-        if(!slots.empty()&&!overStrip(w)) releaseSlots(w);
+        if(frozenCount&&!overStrip(w)) releaseSlots(w);
         break;
     case WM_MOUSEMOVE:
         if(drag::state.index>=0){
@@ -948,7 +954,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(p.x<0||p.x>=width||p.y<0||p.y>=px(104)) scheduleHide(w);
             else cancelHide(w);
         }
-        if(!slots.empty()&&!overStrip(w)) releaseSlots(w);
+        if(frozenCount&&!overStrip(w)) releaseSlots(w);
         int next=msg==WM_MOUSELEAVE?-1:hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
         if(next!=hover){
             hover=next;
