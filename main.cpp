@@ -4,11 +4,13 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <gdiplus.h>
+#include <dwmapi.h>
 
-constexpr COLORREF page=RGB(28,27,34), field=RGB(45,37,87), accent=RGB(177,111,255);
+constexpr COLORREF page=RGB(28,27,34), field=RGB(25,22,37);
 HBRUSH fieldBrush=CreateSolidBrush(field);
 HWND edit;
-HFONT ui, icons;
+HFONT ui;
 int dpi=96, width, addressEnd, hover=-1;
 
 int px(int n) { return MulDiv(n,dpi,96); }
@@ -19,8 +21,8 @@ void layout(HWND window) {
     RECT r;
     GetClientRect(window,&r);
     width=r.right;
-    addressEnd=width-px(width>=px(950)?340:164);
-    MoveWindow(edit,px(60),px(45),std::max(1,addressEnd-px(70)),px(19),TRUE);
+    addressEnd=width-px(width>=px(670)?139:56);
+    MoveWindow(edit,px(153),px(61),std::max(1,addressEnd-px(166)),px(21),TRUE);
     InvalidateRect(window,nullptr,FALSE);
 }
 void scale(HWND window) {
@@ -29,8 +31,6 @@ void scale(HWND window) {
     ui=font(14,L"Segoe UI");
     SendMessage(edit,WM_SETFONT,(WPARAM)ui,FALSE);
     DeleteObject(old);
-    DeleteObject(icons);
-    icons=font(14,L"Segoe MDL2 Assets");
     layout(window);
 }
 std::vector<std::wstring> tabs(1), closed;
@@ -41,13 +41,13 @@ struct Strip {
     int available=std::max(px(100),width-px(225));
     int visible=std::min(count(),available/px(100));
     int step=std::min(px(225),available/visible);
-    int plus=px(4)+visible*step;
+    int plus=px(8)+visible*step;
     Strip(){
         first=std::clamp(first,std::max(0,active-visible+1),std::min(active,count()-visible));
     }
 };
 void refresh(HWND w){
-    RECT r{0,0,width,px(72)};
+    RECT r{0,0,width,px(96)};
     InvalidateRect(w,&r,FALSE);
 }
 void saveAddress(){
@@ -90,12 +90,12 @@ void closeTab(HWND w,int index){
 constexpr int add=3, menu=4, tabBase=10;
 int hit(int x,int y) {
     if(x<0||x>=width||y<0) return -1;
-    if(y>=px(37)) return y<px(72)&&x>=width-px(34)?menu:-1;
+    if(y>=px(46)) return y<px(96)&&x>=width-px(45)?menu:-1;
     if(x>=width-px(138)) return (width-1-x)/px(46);
     Strip s;
     if(x>=s.plus) return x<s.plus+px(32)?add:-1;
-    if(x<px(4)) return -1;
-    int offset=x-px(4);
+    if(x<px(8)) return -1;
+    int offset=x-px(8);
     return tabBase+2*(first+offset/s.step)+(offset%s.step>=s.step-px(30));
 }
 void showMenu(HWND w){
@@ -105,7 +105,7 @@ void showMenu(HWND w){
     AppendMenu(m,0,3,L"Close tab\tCtrl+W");
     AppendMenu(m,MF_SEPARATOR,0,nullptr);
     AppendMenu(m,0,4,L"Exit\tAlt+F4");
-    POINT p{width-px(5),px(72)};
+    POINT p{width-px(5),px(96)};
     ClientToScreen(w,&p);
     int command=TrackPopupMenu(m,TPM_RIGHTALIGN|TPM_RETURNCMD,p.x,p.y,0,w,nullptr);
     DestroyMenu(m);
@@ -113,71 +113,142 @@ void showMenu(HWND w){
     if(command==3) closeTab(w,active);
     if(command==4) PostMessage(w,WM_CLOSE,0,0);
 }
-void paintHeader(HWND window,HDC dc) {
-    HDC h=CreateCompatibleDC(dc);
-    HBITMAP buffer=CreateCompatibleBitmap(dc,width,px(72));
-    auto previous=SelectObject(h,buffer);
-    SetBkMode(h,TRANSPARENT);
-    auto box=[&](int x,int y,int right,int bottom,COLORREF color,int radius=0,int stroke=0){
-        auto brush=CreateSolidBrush(color);
-        auto pen=CreatePen(PS_SOLID,px(stroke),stroke?accent:color);
-        auto b=SelectObject(h,brush), p=SelectObject(h,pen);
-        RoundRect(h,x,px(y),right,px(bottom),px(radius),px(radius));
-        SelectObject(h,b); SelectObject(h,p);
-        DeleteObject(brush); DeleteObject(pen);
+// All geometry below uses device-independent pixels.
+void drawChrome(HDC dc,HWND window){
+    using namespace Gdiplus;
+    Graphics g(dc);
+    float scale=dpi/96.f, W=width/scale, end=addressEnd/scale;
+    g.ScaleTransform(scale,scale);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+    LinearGradientBrush sky(PointF(0,0),PointF(W,0),Color(0xff211833),Color(0xff15131f));
+    g.FillRectangle(&sky,0.f,0.f,W,46.f);
+    auto pill=[&](float x,float y,float w,float h,float r,ARGB color,ARGB edge=0){
+        GraphicsPath p;
+        float d=2*r;
+        p.AddArc(x,y,d,d,180,90);
+        p.AddArc(x+w-d,y,d,d,270,90);
+        p.AddArc(x+w-d,y+h-d,d,d,0,90);
+        p.AddArc(x,y+h-d,d,d,90,90);
+        p.CloseFigure();
+        SolidBrush b(color);
+        g.FillPath(&b,&p);
+        if(edge){ Pen pen(Color(edge),1.2f); g.DrawPath(&pen,&p); }
     };
-    auto label=[&](int x,int y,LPCWSTR text,HFONT f,COLORREF color=RGB(229,219,255)){
-        SelectObject(h,f);
-        SetTextColor(h,color);
-        RECT r{x-px(40),px(y-12),x+px(40),px(y+12)};
-        DrawText(h,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    constexpr ARGB ink=0xffded8ed, muted=0xff948da8, lavender=0xffc7a6ff;
+    Pen pen(Color(ink),1.55f);
+    pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+    auto line=[&](float x,float y,float a,float b){g.DrawLine(&pen,x,y,a,b);};
+    auto cross=[&](float x,float y,float r){
+        line(x-r,y-r,x+r,y+r); line(x+r,y-r,x-r,y+r);
     };
-    box(0,0,width,37,RGB(34,20,58));
-    box(width-px(138),0,width,37,RGB(48,28,102));
-    box(width-px(46),0,width,37,RGB(81,39,161));
-    if(hover>=0 && hover<3)
-        box(width-px(46*(hover+1)),0,width-px(46*hover),37,hover?RGB(80,53,142):RGB(196,43,59));
-    label(width-px(23),19,L"\uE8BB",icons);
-    label(width-px(69),19,IsZoomed(window)?L"\uE923":L"\uE922",icons);
-    label(width-px(115),19,L"\uE921",icons);
     Strip s;
+    Font title(L"Segoe UI",13.5f,FontStyleRegular,UnitPixel);
+    StringFormat format;
+    format.SetLineAlignment(StringAlignmentCenter);
+    format.SetFormatFlags(StringFormatFlagsNoWrap);
+    format.SetTrimming(StringTrimmingEllipsisCharacter);
     for(int j=0;j<s.visible;++j){
         int i=first+j, id=tabBase+2*i;
-        int left=px(4)+j*s.step, right=left+s.step-px(3);
+        float x=(px(8)+j*s.step)/scale, w=s.step/scale-4;
         bool selected=i==active, hot=hover==id||hover==id+1;
         if(selected||hot)
-            box(left,4,right,34,selected?RGB(64,36,123):RGB(51,34,83),16,selected);
-        else box(right,11,right+px(1),27,RGB(72,52,101));
-        if(s.step>=px(128))
-            label(left+px(17),19,L"\uE774",icons,selected?RGB(211,174,255):RGB(161,141,196));
-        RECT title{left+px(s.step>=px(128)?31:7),px(4),right-px(26),px(34)};
-        SelectObject(h,ui);
-        SetTextColor(h,selected?RGB(255,255,255):RGB(203,193,222));
-        DrawText(h,L"New Tab",-1,&title,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-        if(hover==id+1) box(right-px(24),9,right-px(4),29,RGB(104,72,156),11);
-        label(right-px(14),19,L"\u00D7",ui);
+            pill(x,6,w,34,10,selected?0xff493472:0xff312944,selected?0xff8962cd:0);
+        else {pen.SetColor(0xff494057); line(x+w+2,15,x+w+2,31);}
+        float inset=10;
+        if(w>=120){
+            float cx=x+19;
+            LinearGradientBrush globe(PointF(cx-6,16),PointF(cx+6,30),Color(0xffe6c6ff),Color(0xff8653ff));
+            g.FillEllipse(&globe,cx-7,16.f,14.f,14.f);
+            pen.SetColor(0xfff0deff);
+            auto state=g.Save();
+            g.TranslateTransform(cx,23);
+            g.RotateTransform(-26);
+            g.DrawArc(&pen,-10.f,-3.f,20.f,6.f,-25.f,230.f);
+            g.Restore(state);
+            inset=36;
+        }
+        SolidBrush text(selected?0xffffffff:0xffc5bcd7);
+        g.DrawString(L"New Tab",-1,&title,RectF(x+inset,6,w-inset-29,34),&format,&text);
+        float close=x+w-16;
+        if(hover==id+1) pill(close-10,13,20,20,6,0x33ffffff);
+        pen.SetColor(selected?ink:muted);
+        cross(close,23,3.6f);
     }
-    if(hover==add) box(s.plus+px(2),5,s.plus+px(30),33,RGB(74,49,116),14);
-    label(s.plus+px(16),19,L"\uE710",icons,RGB(218,173,255));
+    float plus=s.plus/scale+16;
+    if(hover==add) pill(plus-15,8,30,30,9,0x25ffffff);
+    pen.SetColor(ink);
+    line(plus-6,23,plus+6,23); line(plus,17,plus,29);
+    if(hover>=0&&hover<3) pill(W-46*(hover+1)+2,4,42,37,8,hover?0x22ffffff:0xffc53651);
+    pen.SetWidth(1.25f);
+    cross(W-23,23,5);
+    line(W-120,23,W-110,23);
+    if(IsZoomed(window)){
+        g.DrawRectangle(&pen,W-75,20.f,9.f,9.f);
+        line(W-72,17,W-63,17); line(W-63,17,W-63,26);
+    }else g.DrawRectangle(&pen,W-74,18.f,10.f,10.f);
 
-    box(0,37,width,72,RGB(39,29,76));
-    box(px(4),40,addressEnd,68,field,21,GetFocus()==edit?2:0);
-    box(px(8),44,px(55),65,RGB(70,60,117),14);
-    label(px(22),54,L"\uE721",icons);
-    label(px(42),53,L"\u2304",ui);
-    label(addressEnd+px(19),54,L"\uE72B",icons,RGB(137,101,176));
-    label(addressEnd+px(51),54,L"\uE72A",icons,RGB(137,101,176));
-    label(addressEnd+px(83),54,L"\uE72C",icons,accent);
-    if(width>=px(950)){
-        LPCWSTR tools[]={L"\uE74E",L"\uE8F1",L"\uE734",L"\uE77B",L"\uEA18",L"\uE72E",L"\uE713"};
-        for(int i=0;i<7;++i) label(width-px(274-32*i),54,tools[i],icons,i==4?RGB(108,210,149):accent);
+    SolidBrush toolbar(0xff282339);
+    g.FillRectangle(&toolbar,0.f,46.f,W,50.f);
+    pen.SetColor(0xff443956); line(0,95,W,95);
+    pen.SetWidth(1.65f);
+    pen.SetColor(muted);
+    for(int dir:{-1,1}){
+        float x=42+dir*17;
+        line(x-6,71,x+6,71);
+        line(x+dir*6,71,x,65); line(x+dir*6,71,x,77);
     }
-    if(hover==menu) box(width-px(32),40,width-px(4),68,RGB(72,49,110),12);
-    label(width-px(18),54,L"\uE700",icons,accent);
-    BitBlt(dc,0,0,width,px(72),h,0,0,SRCCOPY);
+    g.DrawArc(&pen,86.f,64.f,14.f,14.f,-40.f,294.f);
+    line(99,62,99,67); line(94,67,99,67);
+    bool focus=GetFocus()==edit;
+    if(focus) pill(114,51, end-112,40,14,0x338f61ff);
+    pill(116,53,end-116,36,12,0xff191625,focus?0xffb58aff:0xff524663);
+    pen.SetColor(lavender);
+    g.DrawEllipse(&pen,129.f,64.f,11.f,11.f);
+    line(139,74,144,79);
+    if(width>=px(670)){
+        float x=W-112;
+        pen.SetColor(ink);
+        line(x,63,x,74); line(x-5,69,x,74); line(x+5,69,x,74);
+        line(x-7,76,x-7,79); line(x-7,79,x+7,79); line(x+7,79,x+7,76);
+        x+=36;
+        pen.SetColor(0xff85dec4);
+        line(x-7,66,x,63); line(x,63,x+7,66);
+        g.DrawBezier(&pen,x-7,66.f,x-7,74.f,x-6,76.f,x,80.f);
+        g.DrawBezier(&pen,x+7,66.f,x+7,74.f,x+6,76.f,x,80.f);
+        line(x-3,71,x-1,73); line(x-1,73,x+3,69);
+        pen.SetColor(0xff51475f); line(W-51,62,W-51,80);
+    }
+    if(hover==menu) pill(W-43,55,32,32,9,0x22ffffff);
+    pen.SetColor(ink);
+    for(int y:{66,71,76}) line(W-34,y,W-20,y);
+}
+void paintHeader(HWND window,HDC dc){
+    HDC h=CreateCompatibleDC(dc);
+    HBITMAP buffer=CreateCompatibleBitmap(dc,width,px(96));
+    auto previous=SelectObject(h,buffer);
+    drawChrome(h,window);
+    BitBlt(dc,0,0,width,px(96),h,0,0,SRCCOPY);
     SelectObject(h,previous);
     DeleteObject(buffer);
     DeleteDC(h);
+}
+
+LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
+    auto result=DefSubclassProc(w,msg,wp,lp);
+    if((msg==WM_PAINT||msg==WM_PRINTCLIENT)&&!GetWindowTextLength(w)){
+        HDC h=wp?(HDC)wp:GetDC(w);
+        auto old=SelectObject(h,ui);
+        RECT r;
+        GetClientRect(w,&r);
+        SetTextColor(h,RGB(177,168,198));
+        SetBkColor(h,field);
+        r.left+=px(3);
+        DrawText(h,L"Search or enter address",-1,&r,DT_SINGLELINE|DT_END_ELLIPSIS|DT_VCENTER);
+        SelectObject(h,old);
+        if(!wp) ReleaseDC(w,h);
+    }
+    return result;
 }
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg){
@@ -193,7 +264,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         edit=CreateWindowEx(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,
                             0,0,0,0,w,nullptr,GetModuleHandle(nullptr),nullptr);
         if(!edit) return -1;
-        SendMessage(edit,EM_SETCUEBANNER,TRUE,(LPARAM)L"Search with Google or enter address");
+        SetWindowSubclass(edit,addressProc,1,0);
         scale(w);
         return 0;
     case WM_GETMINMAXINFO:
@@ -207,6 +278,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_SIZE: if(edit && wp!=SIZE_MINIMIZED) layout(w); return 0;
     case WM_COMMAND:
+        if(HIWORD(wp)==EN_CHANGE){
+            static bool empty=true;
+            bool next=GetWindowTextLength(edit)==0;
+            if(next!=empty) InvalidateRect(edit,nullptr,FALSE);
+            empty=next;
+        }
         if(HIWORD(wp)==EN_SETFOCUS||HIWORD(wp)==EN_KILLFOCUS) refresh(w);
         return 0;
     case WM_CTLCOLOREDIT:
@@ -224,7 +301,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(p.y>=r.bottom-px(4)) return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
             if(left||right) return left?HTLEFT:HTRIGHT;
         }
-        return p.y<px(37)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
+        return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
     }
     case WM_MOUSEMOVE:
     case WM_MOUSELEAVE:{
@@ -233,7 +310,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             hover=next;
             TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};
             if(next>=0) TrackMouseEvent(&track);
-            RECT r{0,0,width,px(72)};
+            RECT r{0,0,width,px(96)};
             InvalidateRect(w,&r,FALSE);
         }
         return 0;
@@ -244,7 +321,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
         pressed=hit(x,y);
         if(pressed>=0) SetCapture(w);
-        else if(msg==WM_LBUTTONDOWN) SetFocus(y<px(72)&&x<addressEnd?edit:w);
+        else if(msg==WM_LBUTTONDOWN) SetFocus(y<px(96)&&x>=px(116)&&x<addressEnd?edit:w);
         return 0;
     }
     case WM_MBUTTONUP:
@@ -272,8 +349,8 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         PAINTSTRUCT ps;
         HDC dc=BeginPaint(w,&ps);
         RECT r=ps.rcPaint;
-        if(r.top<px(72)) paintHeader(w,dc);
-        r.top=std::max<int>(r.top,px(72));
+        if(r.top<px(96)) paintHeader(w,dc);
+        r.top=std::max<int>(r.top,px(96));
         if(r.bottom>r.top) FillRect(dc,&r,(HBRUSH)GetClassLongPtr(w,GCLP_HBRBACKGROUND));
         EndPaint(w,&ps);
         return 0;
@@ -284,6 +361,9 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
 }
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token;
+    if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok) return 3;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASS wc{};
     wc.hInstance=instance;
@@ -296,6 +376,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,
                         nullptr,nullptr,instance,nullptr);
     if(!w) return 2;
+    // Let DWM round restored windows and handle snapping/maximization.
+    const DWORD roundCorners=2; // DWMWCP_ROUND on Windows 11
+    DwmSetWindowAttribute(w,33,&roundCorners,sizeof(roundCorners));
     ShowWindow(w,show==SW_SHOWNORMAL?SW_MAXIMIZE:show);
     SetFocus(edit);
     MSG m;
@@ -327,6 +410,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         TranslateMessage(&m);
         DispatchMessage(&m);
     }
-    DeleteObject(ui); DeleteObject(icons); DeleteObject(fieldBrush);
+    DeleteObject(ui);  DeleteObject(fieldBrush);
+    Gdiplus::GdiplusShutdown(token);
     return 0;
 }
