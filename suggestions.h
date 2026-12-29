@@ -9,10 +9,13 @@ struct Result {
 std::vector<Result> results;
 int chosen=-1, topRow=0;
 bool dropdown=false, syncing=false;
+RECT lastResults{};
+void invalidateResults(HWND w);
 void dismiss(HWND w){
-    if(dropdown) InvalidateRect(w,nullptr,FALSE);
+    if(!dropdown) return;
     dropdown=false;
     chosen=-1;
+    invalidateResults(w);
 }
 bool contains(const std::wstring& text,const std::wstring& q){
     return q.empty()||FindStringOrdinal(FIND_FROMSTART,text.c_str(),-1,q.c_str(),-1,TRUE)>=0;
@@ -56,32 +59,30 @@ int heading(int i){
 void suggest(HWND w){
     auto q=inputText();
     if(!q.empty()&&SendMessage(edit,EM_GETSEL,0,0)==MAKELONG(0,int(q.size()))) q.clear();
-    results.clear();
-    chosen=-1;
-    topRow=0;
+    std::vector<Result> next;
     auto match=[&](auto& site){return contains(site.url,q)||contains(site.title,q);};
     if(mode==0){
         for(auto& url:marks()){
             Site item{host(url),url};
             for(auto& h:history) if(h.url==url){ item=h; break; }
-            if(match(item)) results.push_back({Saved,item});
+            if(match(item)) next.push_back({Saved,item});
         }
     }
     if(mode==0||mode==1){
         for(auto& h:history)
-            if(match(h)&&(mode||!marks().contains(h.url))) results.push_back({Visit,h});
+            if(match(h)&&(mode||!marks().contains(h.url))) next.push_back({Visit,h});
     }
     if(mode==2){
         for(int i=0;i<count();++i){
             if(i==active||tabs[i].privateMode!=tabs[active].privateMode) continue;
             auto& url=tabs[i].address;
             Site item{url.empty()?L"New Tab":host(url),url};
-            if(match(item)) results.push_back({OpenTab,item,i});
+            if(match(item)) next.push_back({OpenTab,item,i});
         }
     }
     if((mode==0||mode==3)&&!q.empty()){
-        results.insert(results.begin(),Result{Search,{q,q}});
-        int pos=std::min(7,int(results.size()));
+        next.insert(next.begin(),Result{Search,{q,q}});
+        int pos=std::min(7,int(next.size()));
         std::vector<std::wstring> phrases={q};
         for(auto& h:history){
             auto name=host(h.url);
@@ -91,10 +92,14 @@ void suggest(HWND w){
         for(auto suffix:{L" news",L" review",L" فارسی",L" قیمت"}) phrases.push_back(q+suffix);
         int limit=mode==3?int(phrases.size()):4;
         for(int i=1;i<limit;++i)
-            results.insert(results.begin()+pos+i-1,Result{Google,{phrases[i],phrases[i]}});
+            next.insert(next.begin()+pos+i-1,Result{Google,{phrases[i],phrases[i]}});
     }
-    dropdown=true;
-    InvalidateRect(w,nullptr,FALSE);
+    // Publish only the completed list, keeping the previous frame visible during filtering.
+    results.swap(next);
+    chosen=-1;
+    topRow=0;
+    dropdown=!results.empty();
+    invalidateResults(w);
 }
 int bottomRow(HWND w){
     RECT r;
@@ -103,6 +108,17 @@ int bottomRow(HWND w){
     while(end<int(results.size())&&end<topRow+10&&y+heading(end)+results[end].height()<=r.bottom-px(10))
         { y+=heading(end)+results[end].height(); ++end; }
     return end;
+}
+RECT resultBounds(HWND w){
+    if(!header||!dropdown) return {};
+    int end=bottomRow(w), height=px(12);
+    if(end<=topRow) return {};
+    for(int i=topRow;i<end;++i) height+=heading(i)+results[i].height();
+    return {px(8),px(96),addressEnd,px(96)+height};
+}
+void invalidateResults(HWND w){
+    RECT next=resultBounds(w),dirty{};
+    if(UnionRect(&dirty,&lastResults,&next)) InvalidateRect(w,&dirty,FALSE);
 }
 int rowAt(HWND w,int x,int y){
     if(!dropdown||x<px(8)||x>=addressEnd||y<px(100)) return -1;
@@ -120,7 +136,7 @@ void moveChoice(HWND w,int delta){
     chosen=chosen<0?(delta>0?0:int(results.size())-1):(chosen+delta+int(results.size()))%int(results.size());
     if(chosen<topRow) topRow=chosen;
     while(topRow<chosen&&chosen>=bottomRow(w)) ++topRow;
-    InvalidateRect(w,nullptr,FALSE);
+    invalidateResults(w);
 }
 void accept(HWND w){
     int index=dropdown?chosen:-1;
@@ -143,10 +159,10 @@ void accept(HWND w){
 }
 void drawResults(HWND w,HDC dc){
     using namespace Gdiplus;
-    int end=bottomRow(w), height=px(12);
-    for(int i=topRow;i<end;++i) height+=heading(i)+results[i].height();
-    if(results.empty()) height=px(52);
-    int W=addressEnd-px(8);
+    RECT bounds=resultBounds(w);
+    if(IsRectEmpty(&bounds)) return;
+    int end=bottomRow(w), height=bounds.bottom-bounds.top;
+    int W=bounds.right-bounds.left;
     HDC h=CreateCompatibleDC(dc);
     auto bm=CreateCompatibleBitmap(dc,W,height);
     auto old=SelectObject(h,bm);
@@ -181,7 +197,6 @@ void drawResults(HWND w,HDC dc){
             g.DrawString(text.c_str(),-1,&f,RectF(x,y,maxWidth,ht),&fmt,&brush);
         };
         int y=px(6);
-        if(results.empty()) label(L"No matches",title,0xffb7aecb,px(16),0,height,W-px(32));
         for(int i=topRow;i<end;++i){
             auto& r=results[i];
             int ht=r.height(),head=heading(i);
@@ -227,7 +242,7 @@ void drawResults(HWND w,HDC dc){
             y+=ht;
         }
     }
-    BitBlt(dc,px(8),px(96),W,height,h,0,0,SRCCOPY);
+    BitBlt(dc,bounds.left,bounds.top,W,height,h,0,0,SRCCOPY);
     SelectObject(h,old);
     DeleteObject(bm);
     DeleteDC(h);

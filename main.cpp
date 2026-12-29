@@ -825,7 +825,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(GET_WHEEL_DELTA_WPARAM(wp)>0) topRow=std::max(0,topRow-1);
             else if(bottomRow(w)<int(results.size())) ++topRow;
             chosen=-1;
-            InvalidateRect(w,nullptr,FALSE);
+            invalidateResults(w);
             return 0;
         }
         if(header&&p.y>=0&&p.y<px(46)){
@@ -858,7 +858,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(dropdown&&GET_Y_LPARAM(lp)>=px(96)){
             int row=rowAt(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
-            if(row!=chosen){ chosen=row; InvalidateRect(w,nullptr,FALSE); }
+            if(row!=chosen){ chosen=row; invalidateResults(w); }
             if(row>=0) return 0;
         }
         if(full&&!dropdown&&pressed<0){
@@ -988,9 +988,19 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(r.bottom>r.top){
             auto bg=(HBRUSH)GetClassLongPtr(w,GCLP_HBRBACKGROUND);
             if(noticeStart&&!header) paintNotice(dc,r,bg);
-            else FillRect(dc,&r,bg);
+            else {
+                // Keep the old list intact until the new offscreen bitmap is ready.
+                RECT next=resultBounds(w), overlap{};
+                if(IntersectRect(&overlap,&r,&next)){
+                    int saved=SaveDC(dc);
+                    ExcludeClipRect(dc,next.left,next.top,next.right,next.bottom);
+                    FillRect(dc,&r,bg);
+                    RestoreDC(dc,saved);
+                    drawResults(w,dc);
+                }else FillRect(dc,&r,bg);
+                lastResults=next;
+            }
         }
-        if(header&&dropdown) drawResults(w,dc);
         EndPaint(w,&ps);
         if(!IsRectEmpty(&ps.rcPaint)) firstFrameReady=true;
         return 0;
