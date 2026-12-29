@@ -21,8 +21,8 @@ void layout(HWND window) {
     RECT r;
     GetClientRect(window,&r);
     width=r.right;
-    addressEnd=width-px(width>=px(670)?139:56);
-    MoveWindow(edit,px(153),px(61),std::max(1,addressEnd-px(166)),px(21),TRUE);
+    addressEnd=width-px(width>=px(670)?247:164);
+    MoveWindow(edit,px(45),px(61),std::max(1,addressEnd-px(58)),px(21),TRUE);
     InvalidateRect(window,nullptr,FALSE);
 }
 void scale(HWND window) {
@@ -194,18 +194,18 @@ void drawChrome(HDC dc,HWND window){
     pen.SetWidth(1.65f);
     pen.SetColor(muted);
     for(int dir:{-1,1}){
-        float x=42+dir*17;
+        float x=end+39+dir*17;
         line(x-6,71,x+6,71);
         line(x+dir*6,71,x,65); line(x+dir*6,71,x,77);
     }
-    g.DrawArc(&pen,86.f,64.f,14.f,14.f,-40.f,294.f);
-    line(99,62,99,67); line(94,67,99,67);
+    g.DrawArc(&pen,end+83,64.f,14.f,14.f,-40.f,294.f);
+    line(end+96,62,end+96,67); line(end+91,67,end+96,67);
     bool focus=GetFocus()==edit;
-    if(focus) pill(114,51, end-112,40,14,0x338f61ff);
-    pill(116,53,end-116,36,12,0xff191625,focus?0xffb58aff:0xff524663);
+    if(focus) pill(6,51,end-4,40,14,0x338f61ff);
+    pill(8,53,end-8,36,12,0xff191625,focus?0xffb58aff:0xff524663);
     pen.SetColor(lavender);
-    g.DrawEllipse(&pen,129.f,64.f,11.f,11.f);
-    line(139,74,144,79);
+    g.DrawEllipse(&pen,21.f,64.f,11.f,11.f);
+    line(31,74,36,79);
     if(width>=px(670)){
         float x=W-112;
         pen.SetColor(ink);
@@ -321,7 +321,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
         pressed=hit(x,y);
         if(pressed>=0) SetCapture(w);
-        else if(msg==WM_LBUTTONDOWN) SetFocus(y<px(96)&&x>=px(116)&&x<addressEnd?edit:w);
+        else if(msg==WM_LBUTTONDOWN) SetFocus(y<px(96)&&x>=px(8)&&x<addressEnd?edit:w);
         return 0;
     }
     case WM_MBUTTONUP:
