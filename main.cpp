@@ -93,8 +93,68 @@ void scale(HWND window) {
 bool full=false, header=true, liveTitles=true;
 WINDOWPLACEMENT previousPlacement{};
 ULONGLONG noticeStart=0;
+constexpr UINT noticeTimer=1, hideTimer=3;
+bool hidePending=false;
+RECT noticeBounds(){
+    int left=(width-px(288))/2;
+    return {left,0,left+px(288),px(66)};
+}
+void stopNotice(HWND w){
+    KillTimer(w,noticeTimer);
+    noticeStart=0;
+}
+void cancelHide(HWND w){
+    if(hidePending) KillTimer(w,hideTimer);
+    hidePending=false;
+}
+void scheduleHide(HWND w){
+    if(full&&header&&!hidePending)
+        hidePending=SetTimer(w,hideTimer,180,nullptr)!=0;
+}
+void paintNotice(HDC dc,RECT dirty,HBRUSH background){
+    RECT area=noticeBounds(), overlap{};
+    if(!IntersectRect(&overlap,&area,&dirty)){
+        FillRect(dc,&dirty,background);
+        return;
+    }
+    // Never expose the cleared background between frames of the sliding notice.
+    int saved=SaveDC(dc);
+    ExcludeClipRect(dc,area.left,area.top,area.right,area.bottom);
+    FillRect(dc,&dirty,background);
+    RestoreDC(dc,saved);
+    int W=area.right-area.left,H=area.bottom;
+    auto mem=CreateCompatibleDC(dc);
+    auto bitmap=CreateCompatibleBitmap(dc,W,H);
+    auto old=SelectObject(mem,bitmap);
+    RECT bounds{0,0,W,H};
+    FillRect(mem,&bounds,background);
+    {
+        float t=std::clamp((float(GetTickCount64()-noticeStart)-1700)/400,0.f,1.f);
+        int y=px(18)-int(px(72)*t*t);
+        Gdiplus::Graphics g(mem);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::SolidBrush bg(0xff393248),fg(0xfff6f1ff);
+        int x=px(2);
+        Gdiplus::GraphicsPath path;
+        path.AddArc(x,y,px(44),px(44),90.f,180.f);
+        path.AddArc(x+px(240),y,px(44),px(44),270.f,180.f);
+        path.CloseFigure();
+        g.FillPath(&bg,&path);
+        Gdiplus::Font f(L"Segoe UI",float(px(15)),0,Gdiplus::UnitPixel);
+        Gdiplus::StringFormat fmt;
+        fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+        fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        g.DrawString(L"Press F11 to exit full screen",-1,&f,Gdiplus::RectF(x,y,px(284),px(44)),&fmt,&fg);
+    }
+    BitBlt(dc,area.left,0,W,H,mem,0,0,SRCCOPY);
+    SelectObject(mem,old);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
+}
 void reveal(HWND w,bool show){
+    cancelHide(w);
     if(!full||header==show) return;
+    if(show) stopNotice(w);
     header=show;
     hover=-1;
     if(!show) SetFocus(w);
@@ -109,17 +169,15 @@ void fullscreen(HWND w){
         MONITORINFO mi{};
         mi.cbSize=sizeof(mi);
         GetMonitorInfo(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&mi);
-        if(IsZoomed(w)) ShowWindow(w,SW_RESTORE);
         full=true;
         reveal(w,false);
         SetWindowLongPtr(w,GWL_STYLE,WS_VISIBLE|WS_POPUP|WS_CLIPCHILDREN);
         RECT r=mi.rcMonitor;
         SetWindowPos(w,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED);
         noticeStart=GetTickCount64();
-        SetTimer(w,1,16,nullptr);
+        if(!SetTimer(w,noticeTimer,1700,nullptr)) noticeStart=0;
     }else{
-        KillTimer(w,1);
-        noticeStart=0;
+        stopNotice(w);
         reveal(w,true);
         full=false;
         SetWindowLongPtr(w,GWL_STYLE,WS_VISIBLE|WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN);
@@ -614,6 +672,7 @@ void paintHeader(HWND window,HDC dc){
 }
 
 LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
+    if(msg==WM_MOUSEMOVE&&full) cancelHide(GetParent(w));
     if(msg==WM_MOUSEWHEEL||msg==WM_MOUSEHWHEEL)
         return SendMessage(GetParent(w),msg,wp,lp);
     if(msg==WM_LBUTTONUP) suggest(GetParent(w));
@@ -648,7 +707,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return TRUE;
     }
     case WM_NCCALCSIZE:
-        if(wp && IsZoomed(w)){
+        if(wp && !full && IsZoomed(w)){
             MONITORINFO mi{};
             mi.cbSize=sizeof(mi);
             GetMonitorInfo(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&mi);
@@ -713,12 +772,23 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             refresh(w);
             return 0;
         }
-        if(wp==1){
-            if(GetTickCount64()-noticeStart>=2100){
-                noticeStart=0;
-                KillTimer(w,1);
-            }
-            refresh(w);
+        if(wp==noticeTimer){
+            if(!noticeStart||header||!full) return 0;
+            auto elapsed=GetTickCount64()-noticeStart;
+            if(elapsed>=2100) stopNotice(w);
+            else SetTimer(w,noticeTimer,elapsed<1700?UINT(1700-elapsed):16,nullptr);
+            RECT area=noticeBounds();
+            InvalidateRect(w,&area,FALSE);
+            return 0;
+        }
+        if(wp==hideTimer){
+            if(!hidePending) return 0;
+            cancelHide(w);
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(w,&p);
+            if(full&&!dropdown&&pressed<0&&GetCapture()!=w&&
+               (p.x<0||p.x>=width||p.y<0||p.y>=px(104))) reveal(w,false);
             return 0;
         }
         break;
@@ -764,12 +834,15 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(full&&!dropdown&&pressed<0){
             int y=GET_Y_LPARAM(lp);
-            if(y<px(8)&&!header){
+            RECT area=noticeBounds();
+            POINT point{GET_X_LPARAM(lp),y};
+            if(y<px(104)) cancelHide(w);
+            if(!header&&(y<px(8)||(noticeStart&&PtInRect(&area,point)))){
                 reveal(w,true);
                 TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};
                 TrackMouseEvent(&track);
             }
-            if(y>=px(96)) reveal(w,false);
+            if(y>=px(104)) scheduleHide(w);
         }
         [[fallthrough]];
     case WM_MOUSELEAVE:{
@@ -777,7 +850,8 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(w,&p);
-            if(p.x<0||p.x>=width||p.y>=px(96)) reveal(w,false);
+            if(p.x<0||p.x>=width||p.y<0||p.y>=px(104)) scheduleHide(w);
+            else cancelHide(w);
         }
         if(!slots.empty()&&!overStrip(w)) releaseSlots(w);
         int next=msg==WM_MOUSELEAVE?-1:hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
@@ -861,24 +935,10 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(r.top<px(96)) paintHeader(w,dc);
             r.top=std::max<int>(r.top,px(96));
         }
-        if(r.bottom>r.top) FillRect(dc,&r,(HBRUSH)GetClassLongPtr(w,GCLP_HBRBACKGROUND));
-        if(noticeStart&&!header){
-            float t=std::clamp((float(GetTickCount64()-noticeStart)-1700)/400,0.f,1.f);
-            int y=px(18)-int(px(72)*t*t);
-            Gdiplus::Graphics g(dc);
-            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            Gdiplus::SolidBrush bg(0xff393248),fg(0xfff6f1ff);
-            int x=(width-px(284))/2;
-            Gdiplus::GraphicsPath path;
-            path.AddArc(x,y,px(44),px(44),90.f,180.f);
-            path.AddArc(x+px(240),y,px(44),px(44),270.f,180.f);
-            path.CloseFigure();
-            g.FillPath(&bg,&path);
-            Gdiplus::Font f(L"Segoe UI",float(px(15)),0,Gdiplus::UnitPixel);
-            Gdiplus::StringFormat fmt;
-            fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
-            fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-            g.DrawString(L"Press F11 to exit full screen",-1,&f,Gdiplus::RectF(x,y,px(284),px(44)),&fmt,&fg);
+        if(r.bottom>r.top){
+            auto bg=(HBRUSH)GetClassLongPtr(w,GCLP_HBRBACKGROUND);
+            if(noticeStart&&!header) paintNotice(dc,r,bg);
+            else FillRect(dc,&r,bg);
         }
         if(header&&dropdown) drawResults(w,dc);
         EndPaint(w,&ps);
