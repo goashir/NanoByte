@@ -246,6 +246,7 @@ void drawPage(HWND w,HDC h){
             if(group(3,L"Library")) for(int i:{5,4,3,9}) link(i,pageNames[i]);
             if(group(4,L"System")){
                 link(40,L"Work offline",L"",L"Use cached copies and pause downloads in this window");
+                link(45,L"HTTP transport",L"",net::backend()==net::Backend::Curl?L"libcurl  /  Schannel  /  Default":L"WinHTTP  /  Windows");
                 link(41,L"Proxy",L"",net::proxy().empty()?L"Windows system settings":net::proxy());
                 auto cache=net::stats(tabs[active].privateMode);
                 link(43,L"Clear HTTP cache",L"",std::to_wstring(cache.entries)+L" items   /   "+
@@ -392,6 +393,14 @@ void pageClick(HWND w,int id,std::wstring value){
             net::configure(net::offline(),p.value);
         }else if(choice) net::configure(net::offline(),choice==1?L"":L"direct");
     }
+    else if(id==45){
+        POINT pt;GetCursorPos(&pt);
+        int choice=trackPopup(w,pt,{{1,L"libcurl + Schannel",L"Default"},{2,L"WinHTTP",L""}},270);
+        auto backend=choice==1?net::Backend::Curl:net::Backend::WinHttp;
+        if(choice&&backend!=net::backend()&&MessageBox(w,
+            L"Switching resets cookies and the HTTP cache for all tabs in this window. Active downloads will reconnect. Continue?",
+            L"HTTP transport",MB_YESNO|MB_ICONQUESTION)==IDYES)net::setBackend(backend);
+    }
     else if(id==42) net::clear(tabs[active].privateMode);
     else if(id==43) net::clearCache(tabs[active].privateMode);
     else if(id==44){
@@ -444,7 +453,7 @@ void pageClick(HWND w,int id,std::wstring value){
         std::rotate(closed.begin()+(id-200),closed.begin()+(id-199),closed.end());
         newTab(w,true);
     }
-    if(id==40||id==41)session::save(w);
+    if(id==40||id==41||id==45)session::save(w);
     if((id>=21&&id<=23)||(id>=100&&id<108)) preferences(w);
     InvalidateRect(w,nullptr,FALSE);
 }

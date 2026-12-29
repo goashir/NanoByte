@@ -1,6 +1,9 @@
 CXX := g++.exe
+DEPS := build/deps/install
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00
+CXXFLAGS += -DCURL_STATICLIB -I$(DEPS)/include
 LDLIBS := -luserenv -ladvapi32 -lcrypt32 -lwinhttp -lpsapi -lshell32 -lole32 -luuid -lcomdlg32 -ldwmapi -lgdiplus -lgdi32 -lcomctl32
+LDLIBS += -lnormaliz -lbcrypt -lsecur32 -lws2_32 -liphlpapi -lshlwapi
 LDFLAGS := -static -s -municode
 ifeq ($(MODE),test)
     CXXFLAGS += -DBROWSER_SMOKE_TEST
@@ -12,13 +15,13 @@ endif
 
 SOURCES := main.cpp $(wildcard src/*.cpp src/ui/*.cpp src/storage/*.cpp src/engine/*.cpp)
 OBJECTS := $(patsubst %.cpp,build/$(MODE)/%.o,$(SOURCES))
-$(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a
+$(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a $(DEPS)/lib/libcurl.a $(DEPS)/lib/libzs.a
 	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 build/$(MODE)/%.o: %.cpp Makefile
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-build/resource.o: Browser.rc Browser.manifest sites.sql
+build/resource.o: Browser.rc Browser.manifest sites.sql THIRD_PARTY.txt
 	windres.exe Browser.rc -O coff -o $@
 
 build/libsqlite.a: sqlite.def

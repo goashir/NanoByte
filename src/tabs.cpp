@@ -74,7 +74,7 @@ void sleepTab(HWND w,int i){
     if(i==active) return;
     auto& t=tabs[i];
     t.load={};
-    if(t.response)t.response->cancel=true;
+    if(t.response)t.response->cancel.request_stop();
     t.response.reset();
     t.worker.reset();
     t.permissions.clear();
@@ -145,7 +145,7 @@ void closeTab(HWND w,int index){
     saveAddress();
     session::mark(w);
     tabs[index].load={};
-    if(tabs[index].response)tabs[index].response->cancel=true;
+    if(tabs[index].response)tabs[index].response->cancel.request_stop();
     tabs[index].response.reset();
     tabs[index].worker.reset();
     browser().events.emit({EventType::Stopped,tabs[index].uid});

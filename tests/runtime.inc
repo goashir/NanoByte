@@ -1,3 +1,7 @@
+if(options==L"--live-https"||options.starts_with(L"--network=")){
+    if(net::backend()!=net::Backend::Curl)return 180;
+    if(_wgetenv(L"NANOBYTE_TEST_WINHTTP"))net::setBackend(net::Backend::WinHttp);
+}
 if(options==L"--live-https"){
     bool ok=downloads::checkHttps();
     DestroyWindow(w);return ok?0:170;
@@ -23,9 +27,30 @@ if(options.starts_with(L"--network=")){
     net::configure(false,L"direct");
     if(!downloads::checkTransfer(base+L"/file")) return 165;
     if(!downloads::checkTransfer(base+L"/changed")) return 166;
+    if(!downloads::checkTransfer(base+L"/drop",downloads::TransferCheck::Disconnect))return 190;
+    if(!get(L"/loop").empty())return 191;
     if(get(L"/nostore")!=L"1"||get(L"/nostore")!=L"2")return 167;
     if(get(L"/renew")!=L"ok"||get(L"/renew")!=L"ok"||get(L"/renew")!=L"ok")return 171;
     if(get(L"/conflict")!=L"1"||get(L"/conflict")!=L"2")return 172;
+    if(get(L"/gzip")!=L"uncompressed")return 181;
+    if(get(L"/big").size()!=65536)return 182;
+    {
+        net::Response transfer;
+        if(!transfer.open(base+L"/big",false,L"",true))return 183;
+        // Fill the reader's buffer. Another request must still complete.
+        Sleep(80);
+        if(get(L"/parallel")!=L"ok")return 184;
+        char buffer[7651];
+        size_t total=0;
+        for(;;){
+            DWORD n=0;
+            if(!transfer.read(buffer,sizeof(buffer),n))return 185;
+            if(!n)break;
+            for(DWORD i=0;i<n;++i)if((unsigned char)buffer[i]!=(total+i)%251)return 186;
+            total+=n;
+        }
+        if(total!=251*8192)return 187;
+    }
     net::trimCaches();
     for(int i=0;i<32;++i)if(get(L"/lru/"+std::to_wstring(i))!=L"1")return 173;
     if(get(L"/lru/0")!=L"1"||get(L"/lru/32")!=L"1"||get(L"/lru/0")!=L"1"||get(L"/lru/1")!=L"2")return 174;
@@ -46,6 +71,9 @@ if(options.starts_with(L"--network=")){
         if(tls.open(std::wstring(L"https://127.0.0.1:")+port+L"/",false)||
             !tls.error.starts_with(L"TLS"))return 169;
     }
+    if(get(L"/set")!=L"ok"||get(L"/cookie")!=L"present")return 188;
+    if(!downloads::checkTransfer(base+L"/switch",downloads::TransferCheck::Switch))return 192;
+    if(get(L"/cookie")!=L"none")return 189;
     DestroyWindow(w);return 0;
 }
 if(options==L"--runtime"){

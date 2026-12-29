@@ -1,5 +1,6 @@
 1 24 "Browser.manifest"
 2 RCDATA "sites.sql"
+3 RCDATA "THIRD_PARTY.txt"
 #include <windows.h>
 100 DIALOGEX 0,0,220,63
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU

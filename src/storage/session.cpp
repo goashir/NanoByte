@@ -9,6 +9,7 @@ namespace session {
 struct State {
     Identity window=0;
     bool offline=false;
+    bool winHttp=false;
     std::wstring proxy;
     RECT rect{};
     int maximized=0, current=0;
@@ -45,6 +46,7 @@ std::wstring encode(const State& s){
     out<<L"ids1 "<<s.window<<' ';
     for(auto list:{&s.open,&s.recent}) for(auto& t:*list) out<<t.uid<<' ';
     out<<L"network1 "<<s.offline<<' '<<std::quoted(s.proxy);
+    out<<L" transport1 "<<s.winHttp;
     return out.str();
 }
 bool decode(std::wstring text,State& s){
@@ -72,6 +74,7 @@ bool decode(std::wstring text,State& s){
             if(!(in>>item.uid)||!item.uid||!seen.insert(item.uid).second) item.uid=newIdentity();
     }
     if(in>>extension&&extension==L"network1") in>>s.offline>>std::quoted(s.proxy);
+    if(in>>extension&&extension==L"transport1") in>>s.winHttp;
     return int(s.open.size())==n&&s.current>=0&&s.current<n;
 }
 unsigned Writer::run(){
@@ -134,6 +137,7 @@ void Writer::save(HWND w,bool done){
     State next;
     next.window=browser().uid;
     next.offline=net::offline();
+    next.winHttp=net::backend()==net::Backend::WinHttp;
     next.proxy=net::proxy();
     next.rect=wp.rcNormalPosition;
     next.maximized=wp.showCmd==SW_SHOWMAXIMIZED||(wp.flags&WPF_RESTORETOMAXIMIZED);
@@ -205,6 +209,7 @@ int start(HWND w,bool restore,bool explicitRequest){
     if(!found)return 0;
     for(auto& t:state.open) t.sleeping=!t.location.empty()&&!t.location.starts_with(L"about:");
     if(state.window) browser().uid=state.window;
+    net::setBackend(state.winHttp?net::Backend::WinHttp:net::Backend::Curl);
     net::configure(state.offline,state.proxy);
     tabs=std::move(state.open); closed=std::move(state.recent);
     activate(w,state.current);

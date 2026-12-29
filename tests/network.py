@@ -1,5 +1,6 @@
 """Run after ./build.ps1 -TestBuild. Uses only loopback and an isolated profile."""
 import collections
+import gzip
 import http.server
 import os
 from pathlib import Path
@@ -37,10 +38,18 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if path == '/redirect':
             status = 302
             headers['Location'] = '/target'
-        elif path == '/target':
+        elif path == '/loop':
+            status = 302
+            headers['Location'] = '/loop'
+        elif path in ('/target', '/set'):
             headers['Set-Cookie'] = 'demo=1; Path=/; HttpOnly'
         elif path == '/cookie':
             data = b'present' if 'demo=1' in self.headers.get('Cookie', '') else b'none'
+        elif path == '/gzip':
+            headers['Content-Encoding'] = 'gzip'
+            data = gzip.compress(b'uncompressed')
+        elif path == '/big':
+            data = bytes(range(251)) * 8192
         elif path == '/renew':
             headers['ETag'] = '"fresh"'
             if self.headers.get('If-None-Match') == '"fresh"':
@@ -61,13 +70,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         elif path in ('/cache', '/nostore'):
             headers['Cache-Control'] = 'public, max-age=120' if path == '/cache' else 'no-store'
             data = str(hits[path]).encode()
-        elif path in ('/file', '/changed'):
+        elif path in ('/file', '/changed', '/drop', '/switch'):
             data = b'X' * 262144
             headers['ETag'] = '"one"'
             if self.headers.get('Range'):
                 start = int(self.headers['Range'][6:-1])
                 ranges[path] = (start, self.headers.get('If-Range'))
-                if path == '/file':
+                if path != '/changed':
                     status = 206
                     headers['Content-Range'] = f'bytes {start}-262143/262144'
                     data = data[start:]
@@ -86,10 +95,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if path == '/conflict':
             self.send_header('Cache-Control', 'no-store')
         self.end_headers()
+        if path == '/drop' and not self.headers.get('Range'):
+            self.close_connection = True
+            data = data[:16384]
         try:
             for i in range(0, len(data), 4096):
                 self.wfile.write(data[i:i+4096])
-                if path in ('/file', '/changed'):
+                if path in ('/file', '/changed', '/switch', '/drop'):
                     time.sleep(.012)
         except ConnectionError:
             pass
@@ -121,13 +133,22 @@ if __name__ == '__main__':
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
-        subprocess.run(['build/test.exe', f'--network={server.server_port}'],
-                       env=dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4())),
-                       startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=45)
-        assert len(connections) < 3, 'Expected connection reuse'
-        assert not hits['/offline'] and hits['/cache'] == 1
-        assert hits['/renew'] == 2 and hits['/conflict'] == 2
-        for path in ('/file', '/changed'):
-            start, validator = ranges[path]
-            assert 0 < start < 262144 and validator == '"one"'
-        print('Network checks passed', ranges)
+        for backend in ('libcurl', 'WinHTTP'):
+            hits.clear()
+            ranges.clear()
+            connections.clear()
+            env = dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()))
+            env.pop('NANOBYTE_TEST_WINHTTP', None)
+            if backend == 'WinHTTP':
+                env['NANOBYTE_TEST_WINHTTP'] = '1'
+            subprocess.run(['build/test.exe', f'--network={server.server_port}'],
+                           env=env, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
+                           check=True, timeout=45)
+            assert len(connections) < 3, 'Expected connection reuse'
+            assert not hits['/offline'] and hits['/cache'] == 1
+            assert hits['/renew'] == 2 and hits['/conflict'] == 2
+            assert 1 < hits['/loop'] <= 9
+            for path in ('/file', '/changed', '/drop', '/switch'):
+                start, validator = ranges[path]
+                assert 0 < start < 262144 and validator == '"one"'
+            print(backend, 'network checks passed', ranges)

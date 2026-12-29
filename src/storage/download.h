@@ -4,7 +4,8 @@ namespace downloads {
 #ifdef BROWSER_SMOKE_TEST
 bool checkDownload();
 bool checkHttps();
-bool checkTransfer(std::wstring);
+enum class TransferCheck { Pause, Disconnect, Switch };
+bool checkTransfer(std::wstring,TransferCheck mode=TransferCheck::Pause);
 #endif
 struct Row {
     Identity id;

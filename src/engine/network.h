@@ -1,32 +1,48 @@
 #pragma once
 #include <windows.h>
-#include <winhttp.h>
+#include <array>
 #include <atomic>
 #include <memory>
+#include <stop_token>
 #include <string>
 namespace net {
-struct Handle {
-    HINTERNET h=nullptr;
-    ~Handle(){if(h) WinHttpCloseHandle(h);}
-    Handle()=default;
-    Handle(const Handle&)=delete;
+enum class Backend { Curl, WinHttp };
+Backend backend();
+void setBackend(Backend);
+enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Count };
+struct Metadata {
+    DWORD status=0;
+    std::wstring finalUrl;
+    std::array<std::wstring,size_t(Header::Count)> fields;
+    const std::wstring& header(Header key) const {return fields[size_t(key)];}
+};
+struct Response;
+struct Stream {
+    virtual ~Stream()=default;
+    virtual bool read(Response&,char*,DWORD,DWORD&)=0;
 };
 struct Session {
-    Handle pool;
-    std::atomic<bool> stopped=false;
-    explicit Session(const std::wstring&);
+    std::atomic<unsigned long long> epoch=0;
+    virtual void interrupt(){++epoch;}
+    virtual ~Session()=default;
+    virtual std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool)=0;
 };
-struct Response {
+struct Response : Metadata {
     std::shared_ptr<Session> session;
-    Handle connection,request;
-    DWORD status=0;
-    std::wstring finalUrl,error;
-    std::wstring header(DWORD code) const;
+    std::unique_ptr<Stream> stream;
+    std::wstring error;
+    std::stop_token stop;
+    unsigned long long epoch=0;
+    explicit Response(std::stop_token token={}):stop(token){}
+    Response(const Response&)=delete;
+    Response& operator=(const Response&)=delete;
+    bool interrupted() const {return stop.stop_requested()||(session&&epoch!=session->epoch);}
     bool open(std::wstring url,bool priv,const std::wstring& headers=L"",bool download=false,const unsigned long long* expected=nullptr);
     bool read(char* buffer,DWORD capacity,DWORD& bytes);
 };
 struct Page {
-    std::atomic<bool> done=false,cancel=false;
+    std::atomic<bool> done=false;
+    std::stop_source cancel;
     std::atomic<unsigned> percent=0;
     std::wstring title,body,url;
     std::string bytes;

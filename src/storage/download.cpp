@@ -88,20 +88,20 @@ Phase transfer(Task& t,std::stop_token stop){
     // Never finalize from an offset alone. A prior connection could have failed
     // before EOF, or a previous disk write could have been partial.
     bool resume=offset&&offset<t.total&&strongValidator(t.validator);
-    net::Response r;
+    net::Response r(stop);
     std::wstring headers=L"Accept-Encoding: identity\r\n";
     if(resume)headers+=L"Range: bytes="+std::to_wstring(offset)+L"-\r\nIf-Range: "+t.validator+L"\r\n";
-    if(!r.open(t.url,false,headers,true))return fail(r.error);
-    auto etag=r.header(WINHTTP_QUERY_ETAG);
-    auto length=r.header(WINHTTP_QUERY_CONTENT_LENGTH);
+    if(!r.open(t.url,false,headers,true))return r.interrupted()?Paused:fail(r.error);
+    auto etag=r.header(net::Header::ETag);
+    auto length=r.header(net::Header::Length);
     if(length.find_first_not_of(L"0123456789")!=length.npos)return fail(L"Invalid content length");
-    auto encoding=r.header(WINHTTP_QUERY_CONTENT_ENCODING);
+    auto encoding=r.header(net::Header::Encoding);
     if(!encoding.empty()&&_wcsicmp(encoding.c_str(),L"identity"))return fail(L"Unexpected content encoding");
     Bytes size=wcstoull(length.c_str(),nullptr,10);
     if(size>0x7fffffffffffffffULL)return fail(L"File too large");
     if(r.status==206){
         if(!resume||r.finalUrl!=t.finalUrl||etag!=t.validator||
-           !rangeMatches(r.header(WINHTTP_QUERY_CONTENT_RANGE),offset,t.total,size)){
+           !rangeMatches(r.header(net::Header::Range),offset,t.total,size)){
             t.validator.clear();return fail(L"Invalid range. Retry to restart");
         }
     }else if(r.status==200){
@@ -115,13 +115,11 @@ Phase transfer(Task& t,std::stop_token stop){
     Bytes sent=0,rate=0;
     char data[65536];
     while(!stop.stop_requested()){
-        if(r.session->stopped||net::offline())return Paused;
         DWORD read=0,written=0;
-        // Yield partial buffers promptly even for slow servers.
-        DWORD available=0;
-        if(!WinHttpQueryDataAvailable(r.request.h,&available))return fail(L"Network read failed");
-        if(stop.stop_requested())return Paused;
-        if(!r.read(data,std::min<DWORD>(sizeof(data),std::max<DWORD>(1,available)),read))return fail(r.error);
+        if(!r.read(data,sizeof(data),read)){
+            if(r.interrupted())return Paused;
+            return fail(r.error);
+        }
         if(stop.stop_requested())return Paused;
         if(!read){
             if(!length.empty()&&t.bytes!=t.total)return fail(L"Incomplete response");
@@ -422,7 +420,7 @@ bool checkHttps(){
     actual.close();std::filesystem::remove(task.target);
     return ok;
 }
-bool checkTransfer(std::wstring url){
+bool checkTransfer(std::wstring url,TransferCheck mode){
     auto& queue=manager().tasks;
     auto t=std::make_unique<Task>();
     auto path=markFile().parent_path()/L"sample.download";
@@ -435,13 +433,18 @@ bool checkTransfer(std::wstring url){
         if(queue.front()->bytes>=4096)break;
         Sleep(10);
     }
-    control(id,false);
-    for(int i=0;i<300&&!queue.empty()&&queue.front()->phase==Active;i++){Sleep(10);poll();}
-    if(queue.empty()||queue.front()->phase!=Paused||!queue.front()->bytes)return false;
-    if(!park()||pending())return false;
-    restore();
-    if(queue.empty()||queue.front()->phase!=Paused||!queue.front()->bytes)return false;
-    control(queue.front()->id,false);
+    if(!queue.front()->bytes)return false;
+    if(mode==TransferCheck::Switch){
+        net::setBackend(net::backend()==net::Backend::Curl?net::Backend::WinHttp:net::Backend::Curl);
+    }else if(mode==TransferCheck::Pause){
+        control(id,false);
+        for(int i=0;i<300&&!queue.empty()&&queue.front()->phase==Active;i++){Sleep(10);poll();}
+        if(queue.empty()||queue.front()->phase!=Paused||!queue.front()->bytes)return false;
+        if(!park()||pending())return false;
+        restore();
+        if(queue.empty()||queue.front()->phase!=Paused||!queue.front()->bytes)return false;
+        control(queue.front()->id,false);
+    }
     for(int i=0;i<1000&&pending();i++){poll();Sleep(10);}
     std::ifstream input(path,std::ios::binary);
     std::string data((std::istreambuf_iterator<char>(input)),{});
