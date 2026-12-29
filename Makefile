@@ -1,6 +1,6 @@
 CXX := g++.exe
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00
-LDLIBS := -lcrypt32 -lwinhttp -lpsapi -lshell32 -lole32 -luuid -lcomdlg32 -ldwmapi -lgdiplus -lgdi32 -lcomctl32
+LDLIBS := -luserenv -ladvapi32 -lcrypt32 -lwinhttp -lpsapi -lshell32 -lole32 -luuid -lcomdlg32 -ldwmapi -lgdiplus -lgdi32 -lcomctl32
 LDFLAGS := -static -s -municode
 ifeq ($(MODE),test)
     CXXFLAGS += -DBROWSER_SMOKE_TEST

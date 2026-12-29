@@ -59,7 +59,7 @@ bool launch(HWND w,const Tab& tab,POINT p){
     std::copy(tab.address.begin(),tab.address.end(),data->address);
     wchar_t exe[32768]{};
     GetModuleFileName(nullptr,exe,std::size(exe));
-    std::wstring cmd=L"\""+std::wstring(exe)+L"\" --detached="+std::to_wstring((UINT_PTR)h)+L" --profile="+profile;
+    std::wstring cmd=L"\""+std::wstring(exe)+L"\" --detached="+std::to_wstring((UINT_PTR)h)+L" --profile="+browser().profile;
     STARTUPINFOEX si{};
     si.StartupInfo.cb=sizeof(si);
     SIZE_T size=0;
@@ -120,7 +120,7 @@ void detach(HWND w,int index,POINT point){
         if(index<active) --active;
         refresh(w);
     }
-    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();net::clear(true);}
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {browser().privateMarks.clear();clearPrivateTree();net::clear(true);}
 }
 }
 namespace drag {

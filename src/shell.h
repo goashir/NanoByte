@@ -49,8 +49,7 @@ struct Typography {
     }
 };
 extern Typography typeface;
-extern std::wstring profile;
-extern std::filesystem::path profileRoot;
+std::filesystem::path profileRoot();
 extern bool privateWindow,overflow,bookmarksBar,full,header,liveTitles;
 inline constexpr bool animations=true;
 extern WINDOWPLACEMENT previousPlacement;
@@ -72,8 +71,7 @@ struct AddressIcons {
 };
 extern AddressIcons icons;
 extern bool zoomExpanded;
-extern std::set<std::wstring> bookmarks,privateMarks;
-inline auto& marks(){ return tabs[active].privateMode?privateMarks:bookmarks; }
+inline auto& marks(){ return tabs[active].privateMode?browser().privateMarks:browser().bookmarks; }
 constexpr int add=3, menu=4, prev=5, nextTab=6, back=8, forward=9, reload=10, selector=11, toolBase=12, tabBase=40;
 constexpr unsigned colors[]={0xffaf8aff,0xff51c8ff,0xff6eddb1,0xffffbd62,0xffff7e98,0xffcf84ec};
 extern int first,pressed,frozenCount;
@@ -156,7 +154,7 @@ void launchWindow(HWND,std::wstring,std::wstring name=L"");
 void selectTabs(HWND,int,bool);
 
 namespace session {
-    extern bool enabled;
+    bool enabled();
     constexpr UINT timer=22;
     void mark(HWND);
     void save(HWND,bool done=false);

@@ -41,6 +41,23 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             headers['Set-Cookie'] = 'demo=1; Path=/; HttpOnly'
         elif path == '/cookie':
             data = b'present' if 'demo=1' in self.headers.get('Cookie', '') else b'none'
+        elif path == '/renew':
+            headers['ETag'] = '"fresh"'
+            if self.headers.get('If-None-Match') == '"fresh"':
+                status = 304
+                headers['Cache-Control'] = 'public, max-age=120'
+                data = b''
+            else:
+                headers['Cache-Control'] = 'public, max-age=0'
+        elif path == '/conflict':
+            headers['Cache-Control'] = 'public, max-age=60'
+            data = str(hits[path]).encode()
+        elif path.startswith('/lru/'):
+            headers['Cache-Control'] = 'public, max-age=120'
+            data = str(hits[path]).encode()
+        elif path.startswith('/budget/'):
+            headers['Cache-Control'] = 'public, max-age=120'
+            data = b'Z' * 65536
         elif path in ('/cache', '/nostore'):
             headers['Cache-Control'] = 'public, max-age=120' if path == '/cache' else 'no-store'
             data = str(hits[path]).encode()
@@ -66,11 +83,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         for key, value in headers.items():
             self.send_header(key, value)
+        if path == '/conflict':
+            self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         try:
             for i in range(0, len(data), 4096):
                 self.wfile.write(data[i:i+4096])
-                if len(data) > 4096:
+                if path in ('/file', '/changed'):
                     time.sleep(.012)
         except ConnectionError:
             pass
@@ -107,6 +126,7 @@ if __name__ == '__main__':
                        startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=45)
         assert len(connections) < 3, 'Expected connection reuse'
         assert not hits['/offline'] and hits['/cache'] == 1
+        assert hits['/renew'] == 2 and hits['/conflict'] == 2
         for path in ('/file', '/changed'):
             start, validator = ranges[path]
             assert 0 < start < 262144 and validator == '"one"'

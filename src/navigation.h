@@ -8,6 +8,7 @@ void travel(HWND,bool);
 void reloadPage(HWND);
 void stopLoading(HWND);
 void maintainEngines(HWND);
+void scheduleEngines(HWND,web::Time now=GetTickCount64());
 constexpr UINT loadingTimer=23;
 void tickLoads(HWND,web::Time);
 std::wstring cleanUrl(std::wstring);

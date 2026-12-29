@@ -14,15 +14,25 @@ struct State {
     int maximized=0, current=0;
     std::vector<Tab> open,recent;
 };
-HANDLE wake,thread;
-SRWLOCK lock=SRWLOCK_INIT;
-State queued;
-bool stopping=false, dirty=false, enabled=false;
+struct Writer {
+    HANDLE wake=nullptr,thread=nullptr;
+    SRWLOCK lock=SRWLOCK_INIT;
+    State queued;
+    bool stopping=false,dirty=false;
+    long long id=0;
+    std::filesystem::path path;
+    unsigned run();
+    void save(HWND,bool);
+    ~Writer(){
+        if(thread)CloseHandle(thread);
+        if(wake)CloseHandle(wake);
+    }
+};
+bool enabled(){return browser().writer!=nullptr;}
 void mark(HWND w){
-    if(enabled&&!dirty) dirty=SetTimer(w,timer,60000,nullptr)!=0;
+    if(auto& writer=browser().writer;writer&&!writer->dirty)
+        writer->dirty=SetTimer(w,timer,60000,nullptr)!=0;
 }
-long long id=0;
-std::filesystem::path path;
 std::wstring encode(const State& s){
     std::wostringstream out;
     auto r=s.rect;
@@ -44,7 +54,8 @@ bool decode(std::wstring text,State& s){
     if(!(in>>r.left>>r.top>>r.right>>r.bottom>>s.maximized>>s.current>>n)||n<1||n>50000) return false;
     Tab t;
     while(in>>t.zoom>>t.muted>>t.googleSearch>>t.color>>std::quoted(t.group)>>std::quoted(t.address)>>std::quoted(t.location)){
-        if(t.color<0||t.color>=6||t.zoom<30||t.zoom>300) return false;
+        if(t.color<0||t.color>=6||t.zoom<30||t.zoom>300||
+           t.address.size()>32767||t.location.size()>32767||t.group.size()>42||s.recent.size()>=20)return false;
         t.uid=newIdentity();
         (int(s.open.size())<n?s.open:s.recent).push_back(t);
     }
@@ -63,7 +74,7 @@ bool decode(std::wstring text,State& s){
     if(in>>extension&&extension==L"network1") in>>s.offline>>std::quoted(s.proxy);
     return int(s.open.size())==n&&s.current>=0&&s.current<n;
 }
-unsigned __stdcall writeLoop(void*){
+unsigned Writer::run(){
     sqlite3* conn=nullptr;
     if(sqlite3_open16(path.c_str(),&conn)){ if(conn) sqlite3_close(conn); return 1; }
     sqlite3_exec(conn,"PRAGMA busy_timeout=3000; PRAGMA cache_size=-1024;",nullptr,nullptr,nullptr);
@@ -108,7 +119,12 @@ Tab persisted(const Tab& t){
     return out;
 }
 void save(HWND w,bool done){
-    if(!enabled) return;
+    if(auto writer=browser().writer){
+        writer->save(w,done);
+        if(done)browser().writer.reset();
+    }
+}
+void Writer::save(HWND w,bool done){
     KillTimer(w,timer);
     dirty=false;
     WINDOWPLACEMENT wp{};
@@ -134,9 +150,7 @@ void save(HWND w,bool done){
     ReleaseSRWLockExclusive(&lock);
     SetEvent(wake);
     if(done){
-        enabled=false;
         WaitForSingleObject(thread,INFINITE);
-        CloseHandle(thread); CloseHandle(wake);
     }
 }
 struct Candidate { long long key=0; std::wstring data; };
@@ -157,6 +171,9 @@ int available(void* ptr,int,char** row,char**){
 }
 int start(HWND w,bool restore,bool explicitRequest){
     if(privateWindow) return 0;
+    auto writer=std::make_shared<Writer>();
+    auto& path=writer->path;
+    auto& id=writer->id;
     path=markFile().parent_path()/L"sessions.sqlite";
     sqlite3* conn=nullptr;
     if(sqlite3_open16(path.c_str(),&conn)){ if(conn) sqlite3_close(conn); return 0; }
@@ -176,16 +193,16 @@ int start(HWND w,bool restore,bool explicitRequest){
         ok=run("UPDATE windows SET pid="+pid+" WHERE id="+std::to_string(id));
     }else{
         ok=run("INSERT INTO windows(pid,stamp) VALUES("+pid+",0)");
-        sqlite3_exec(conn,"SELECT last_insert_rowid()",[](void*,int,char** row,char**){id=atoll(row[0]);return 0;},nullptr,nullptr);
+        if(ok)ok=sqlite3_exec(conn,"SELECT last_insert_rowid()",[](void* dst,int,char** row,char**){*static_cast<long long*>(dst)=atoll(row[0]);return 0;},&id,nullptr)==0&&id>0;
     }
     if(ok) ok=run("DELETE FROM windows WHERE pid=0 AND id NOT IN (SELECT id FROM windows WHERE pid=0 ORDER BY stamp DESC LIMIT 20); COMMIT");
     sqlite3_close(conn);
     if(!ok) return 0;
-    wake=CreateEvent(nullptr,FALSE,FALSE,nullptr);
-    if(wake) thread=(HANDLE)_beginthreadex(nullptr,0,writeLoop,nullptr,0,nullptr);
-    enabled=thread!=nullptr;
-    if(!enabled&&wake){ CloseHandle(wake); wake=nullptr; }
-    if(!found) return 0;
+    writer->wake=CreateEvent(nullptr,FALSE,FALSE,nullptr);
+    if(writer->wake)writer->thread=(HANDLE)_beginthreadex(nullptr,0,
+        [](void* data)->unsigned{return static_cast<Writer*>(data)->run();},writer.get(),0,nullptr);
+    if(writer->thread)browser().writer=writer;
+    if(!found)return 0;
     for(auto& t:state.open) t.sleeping=!t.location.empty()&&!t.location.starts_with(L"about:");
     if(state.window) browser().uid=state.window;
     net::configure(state.offline,state.proxy);

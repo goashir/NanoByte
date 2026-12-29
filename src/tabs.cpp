@@ -79,14 +79,14 @@ void sleepTab(HWND w,int i){
     t.worker.reset();
     t.permissions.clear();
     t.sleeping=true;
-    browser().emit({EventType::Stopped,t.uid});
+    browser().events.emit({EventType::Sleeping,t.uid});
     std::vector<unsigned>().swap(t.preview);
     t.back.shrink_to_fit(); t.forward.shrink_to_fit();
     refresh(w);
 }
 void activate(HWND w,int index){
     permissions::dismiss();
-    static unsigned long long serial=0;
+    auto& serial=browser().activity;
     tabs[index].used=++serial;
     bool waking=tabs[index].sleeping;
     tabs[index].sleeping=false;
@@ -98,7 +98,7 @@ void activate(HWND w,int index){
     }
     if(!std::is_partitioned(tabs.begin(),tabs.end(),[](auto& t){return t.pinned;})){
         std::stable_partition(tabs.begin(),tabs.end(),[](auto& t){return t.pinned;});
-        index=int(std::find_if(tabs.begin(),tabs.end(),[](auto& t){return t.used==serial;})-tabs.begin());
+        index=int(std::find_if(tabs.begin(),tabs.end(),[serial](auto& t){return t.used==serial;})-tabs.begin());
         progress=1;
     }
     mapTabs();
@@ -108,6 +108,7 @@ void activate(HWND w,int index){
     dismiss(w);
     // Closing the last visible tab can leave the old index outside tabs.
     active=index;
+    browser().events.emit({EventType::Activated,tabs[index].uid});
     if(mode){ mode=0; layout(w); }
     syncing=true;
     scrollPage=0;
@@ -147,7 +148,7 @@ void closeTab(HWND w,int index){
     if(tabs[index].response)tabs[index].response->cancel=true;
     tabs[index].response.reset();
     tabs[index].worker.reset();
-    browser().emit({EventType::Stopped,tabs[index].uid});
+    browser().events.emit({EventType::Stopped,tabs[index].uid});
     std::vector<unsigned>().swap(tabs[index].preview);
     bool freeze=stripMap.empty()&&overStrip(w);
     if(freeze){
@@ -179,7 +180,7 @@ void closeTab(HWND w,int index){
     InvalidateRect(w,nullptr,FALSE);
     if(!freeze) animate(w);
     else first=std::min(first,count()-1);
-    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {privateMarks.clear();clearPrivateTree();net::clear(true);}
+    if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {browser().privateMarks.clear();clearPrivateTree();net::clear(true);}
     if(index==active) activate(w,mostRecent(std::min(active,count()-1)));
     else {
         if(index<active) --active;

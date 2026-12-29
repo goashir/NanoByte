@@ -1,29 +1,33 @@
 #include "../shell.h"
 
-std::wstring profile=L"Default";
-std::filesystem::path profileRoot;
 bool validProfile(const std::wstring& name){
     return !name.empty()&&name.size()<=42&&std::all_of(name.begin(),name.end(),[](wchar_t c){
         return iswalnum(c)||c=='_'||c=='-';
     });
 }
-std::set<std::wstring> bookmarks, privateMarks;
-std::filesystem::path markFile(){
+std::filesystem::path profileRoot(){
 #ifdef BROWSER_SMOKE_TEST
     auto root=_wgetenv(L"BROWSER_TEST_ID");
 #else
     auto root=_wgetenv(L"LOCALAPPDATA");
 #endif
     if(!root) return {};
-    profileRoot=std::filesystem::path(root)/L"BrowserShell";
+    auto path=std::filesystem::path(root)/L"BrowserShell";
 #ifdef BROWSER_SMOKE_TEST
-    profileRoot=std::filesystem::path(L"build")/L"qa"/profileRoot;
+    path=std::filesystem::path(L"build")/L"qa"/path;
 #endif
-    return (profile==L"Default"?profileRoot:profileRoot/L"Profiles"/profile)/L"bookmarks.txt";
+    return path;
+}
+std::filesystem::path markFile(){
+    auto root=profileRoot();
+    if(root.empty())return {};
+    auto& name=browser().profile;
+    return (name==L"Default"?root:root/L"Profiles"/name)/L"bookmarks.txt";
 }
 void loadMarks(){
     std::ifstream file(markFile(),std::ios::binary);
     if(!file) return;
+    auto& bookmarks=browser().bookmarks;
     bookmarks.clear();
     std::string line;
     while(std::getline(file,line)){
@@ -50,7 +54,7 @@ void saveMarks(HWND w){
     std::filesystem::create_directories(path.parent_path(),ec);
     if(!ec){
         auto temp=path;
-        temp+=L".tmp";
+        temp+=L"."+std::to_wstring(browser().uid)+L".tmp";
         std::ofstream out(temp,std::ios::binary);
         for(auto& item:list){
             std::string bytes(item.size()*4,0);
@@ -58,7 +62,8 @@ void saveMarks(HWND w){
             out.write(bytes.data(),n)<<'\n';
         }
         out.close();
-        if(out&&MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING)) return;
+        if(out&&MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return;
+        DeleteFile(temp.c_str());
     }
     MessageBox(w,L"Bookmark changes are only available in this session.",L"Bookmarks",MB_ICONWARNING);
 }

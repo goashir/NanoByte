@@ -1,6 +1,7 @@
 #include "about.h"
 #include "../navigation.h"
 #include "surface.h"
+#include "../storage/lru.h"
 
 std::vector<Result> results;
 int chosen=-1, topRow=0;
@@ -22,14 +23,16 @@ std::wstring host(std::wstring url){
     if(url.starts_with(L"www.")) url.erase(0,4);
     return url.substr(0,url.find(L'/'));
 }
-std::map<std::wstring,std::unique_ptr<Gdiplus::Bitmap>> favicons;
+static auto& iconCache(){
+    static LruCache<std::unique_ptr<Gdiplus::Bitmap>> icons(128,600*1024);
+    return icons;
+}
 Gdiplus::Bitmap* favicon(std::wstring name){
     using namespace Gdiplus;
     if(name.empty()||name.size()>180||name.find(L'.')==name.npos||
        name.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")!=name.npos) return nullptr;
-    if(auto it=favicons.find(name);it!=favicons.end()) return it->second.get();
-    if(favicons.size()>=128) favicons.clear();
-    auto& cached=favicons[name];
+    if(auto cached=iconCache().find(name))return cached->get();
+    std::unique_ptr<Bitmap> cached;
     for(auto ext:{L".png",L".ico"}){
         auto path=markFile().parent_path()/L"favicons"/(name+ext);
         std::error_code ec;
@@ -42,7 +45,9 @@ Gdiplus::Bitmap* favicon(std::wstring name){
         g.DrawImage(&image,0,0,32,32);
         break;
     }
-    return cached.get();
+    auto cost=cached?32*32*4:0;
+    iconCache().put(name,std::move(cached),cost);
+    return iconCache().find(name)->get();
 }
 int section(int i){
     if(results[i].source==Search) return 0;
@@ -80,7 +85,7 @@ void suggest(HWND w){
         }
     }
     if(!about&&(scope==0||scope==1)){
-        for(auto& h:history)
+        for(auto& h:browser().history.rows)
             if(match(h)&&(scope||!marks().contains(h.url))) next.push_back({Visit,h});
     }
     if(scope==0) std::stable_sort(next.begin(),next.end(),[](auto& a,auto& b){return a.site.score>b.site.score;});
@@ -99,7 +104,7 @@ void suggest(HWND w){
         next.insert(next.begin(),Result{Search,{q,q}});
         int pos=std::min(7,int(next.size()));
         std::vector<std::wstring> phrases={q};
-        for(auto& h:history){
+        for(auto& h:browser().history.rows){
             auto name=host(h.url);
             if(contains(name,q)&&std::find(phrases.begin(),phrases.end(),name)==phrases.end()) phrases.push_back(name);
             if(phrases.size()>=3) break;
@@ -335,4 +340,4 @@ void drawResults(HWND w,HDC dc){
     RestoreDC(h,saved);
     BitBlt(dc,bounds.left,bounds.top,W,height,h,0,0,SRCCOPY);
 }
-void releaseIcons(){ favicons.clear(); }
+void releaseIcons(){ iconCache().clear(); }

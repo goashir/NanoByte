@@ -25,7 +25,7 @@ std::vector<HWND> peers(HWND w){
 }
 bool send(HWND w,HWND target,Request cmd,std::wstring data){
     if(!peer(target)) return false;
-    data=profile+L"\n"+data;
+    data=browser().profile+L"\n"+data;
     COPYDATASTRUCT msg{cmd,DWORD(data.size()*sizeof(wchar_t)),data.data()};
     DWORD_PTR ok=0;
     return SendMessageTimeout(target,WM_COPYDATA,(WPARAM)w,(LPARAM)&msg,SMTO_ABORTIFHUNG,cmd==Transfer?1500:100,&ok)&&ok;
@@ -48,8 +48,8 @@ bool move(HWND w,int index,HWND target){
 LRESULT peerMessage(HWND w,HWND sender,const COPYDATASTRUCT* msg){
     if(!msg||!msg->lpData||msg->cbData%2||msg->cbData>4194304||!peer(sender)) return 0;
     std::wstring data((wchar_t*)msg->lpData,msg->cbData/2);
-    if(!data.starts_with(profile+L"\n")) return 0;
-    std::wistringstream in(data.substr(profile.size()+1));
+    if(!data.starts_with(browser().profile+L"\n")) return 0;
+    std::wistringstream in(data.substr(browser().profile.size()+1));
     bool priv=false;
     if(!(in>>priv)||priv!=privateWindow) return 0;
     int index;

@@ -320,7 +320,7 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
         RestoreDC(dc,state);
         return;
     }
-    if(auto p=tabs[active].response;p&&p->done&&!overlay){
+    if(auto p=tabs[active].response;p&&p->done&&p->bytes.empty()&&!overlay){
         links.clear();
         FillRect(dc,&dirty,bg);
         RECT client;GetClientRect(w,&client);

@@ -123,7 +123,7 @@ void choose(int id){
     if(id<4||index>=size()) return;
     auto& decision=requests()[index];
     decision.answer=1+id%2;
-    browser().emit({EventType::Permission,tabs[active].uid,decision.kind});
+    browser().events.emit({EventType::Permission,tabs[active].uid,decision.kind});
     refresh(GetWindow(panel,GW_OWNER));
     if(!pending()){dismiss();return;}
     InvalidateRect(panel,nullptr,FALSE);

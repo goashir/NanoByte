@@ -1,5 +1,10 @@
 #pragma once
 #include "engine/engine.h"
+#include "events.h"
+#include "storage/sites.h"
+#include <set>
+namespace downloads {struct Manager;}
+namespace session {struct Writer;}
 #include "engine/worker.h"
 namespace net { struct Page; }
 #include <string>
@@ -21,7 +26,6 @@ struct PermissionDecision {
     int kind;
     int answer=0; // 0 pending, 1 yes, 2 no
 };
-using Identity=std::uint64_t;
 Identity newIdentity();
 struct WorkerSlot : std::shared_ptr<web::Worker> {
     using Base=std::shared_ptr<web::Worker>;
@@ -47,22 +51,26 @@ struct Tab {
     std::vector<std::wstring> back,forward;
     Loading load;
     bool pinned=false,sleeping=false,collapsed=false;
-    unsigned long long used=0,cpuTicks=0;
+    unsigned long long used=0,cpuTicks=0,backgroundSince=0;
     std::vector<unsigned> preview;
     bool sameGroup(const Tab& other) const {
         return !group.empty()&&group==other.group&&privateMode==other.privateMode;
     }
 };
-enum class EventType { Started, Ready, Stopped, Crashed, Permission, Pressure, Download };
-struct BrowserEvent { EventType type; Identity tab; int value=0; };
 struct WindowState {
     Identity uid=newIdentity();
     std::vector<Tab> open=std::vector<Tab>(1), recent;
     int current=0;
     bool ticking=false;
-    using Observer=void(*)(BrowserEvent);
-    std::vector<Observer> observers;
-    void emit(BrowserEvent e) const { for(auto observer:observers) observer(e); }
+    int timerPeriod=0;
+    unsigned long long activity=0;
+    bool closing=false;
+    Events events;
+    std::shared_ptr<downloads::Manager> transfers;
+    std::shared_ptr<session::Writer> writer;
+    HistoryStore history;
+    std::wstring profile=L"Default";
+    std::set<std::wstring> bookmarks,privateMarks;
 };
 WindowState& browser();
 // Temporary aliases for UI code as ownership moves to WindowState.

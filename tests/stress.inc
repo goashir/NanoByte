@@ -5,8 +5,8 @@ if(options==L"--stress"){
     out<<"cycle,gdi,user,handles,private_bytes,working_set,render_p50_us,render_p95_us,filter_p50_us\n";
     for(int i=0;i<1000;i++){
         auto url=L"https://example"+std::to_wstring(i)+L".test";
-        history.push_back({L"Website "+std::to_wstring(i),url});
-        if(i%2==0) bookmarks.insert(url);
+        browser().history.rows.push_back({L"Website "+std::to_wstring(i),url});
+        if(i%2==0) browser().bookmarks.insert(url);
     }
     indexHistory();
     tabs.resize(100);

@@ -6,6 +6,7 @@
 #include <wincrypt.h>
 #include <iomanip>
 #include <atomic>
+#include <utility>
 
 namespace downloads {
 namespace {
@@ -34,8 +35,18 @@ struct Task {
         discard();
     }
 };
-std::vector<std::unique_ptr<Task>> queue;
-bool dirty=false;
+}
+
+struct Manager {
+    std::vector<std::unique_ptr<Task>> tasks;
+    bool dirty=false;
+};
+namespace {
+Manager& manager(){
+    auto& transfers=browser().transfers;
+    if(!transfers)transfers=std::make_shared<Manager>();
+    return *transfers;
+}
 std::wstring sizeText(Bytes n){
     wchar_t b[48];
     auto unit=n>=(1ull<<30)?30:n>=1048576?20:n>=1024?10:0;
@@ -54,11 +65,15 @@ bool commit(Task& t){
     if(!ok||t.cancel||!MoveFile(t.part.c_str(),t.target.c_str()))return false;
     t.part.clear();return true;
 }
+bool strongValidator(std::wstring_view value){
+    return value.size()>=2&&value.size()<=1024&&value.front()==L'"'&&value.back()==L'"'&&
+        std::all_of(value.begin()+1,value.end()-1,[](wchar_t c){
+            return c>=0x21&&c<=0xff&&c!=0x7f&&c!=L'"';
+        });
+}
 bool rangeMatches(const std::wstring& header,Bytes offset,Bytes expected,Bytes length){
-    Bytes first=0,last=0,full=0;
-    wchar_t tail=0;
-    return swscanf(header.c_str(),L"bytes %llu-%llu/%llu%lc",&first,&last,&full,&tail)==3&&
-        first==offset&&full==expected&&first<full&&last==full-1&&length==full-first;
+    if(offset>=expected||length!=expected-offset)return false;
+    return header==L"bytes "+std::to_wstring(offset)+L"-"+std::to_wstring(expected-1)+L"/"+std::to_wstring(expected);
 }
 Phase transfer(Task& t,std::stop_token stop){
     auto fail=[&](std::wstring text){t.error=std::move(text);return Failed;};
@@ -70,18 +85,20 @@ Phase transfer(Task& t,std::stop_token stop){
         t.bytes=0;t.total=0;
     }
     auto offset=t.bytes.load();
-    if(offset&&offset==t.total){
-        if(commit(t))return Finished;
-        t.discard();return fail(L"Cannot finalize download");
-    }
-    bool resume=offset&&t.total&&!t.validator.empty()&&t.validator.starts_with(L"\"");
+    // Never finalize from an offset alone. A prior connection could have failed
+    // before EOF, or a previous disk write could have been partial.
+    bool resume=offset&&offset<t.total&&strongValidator(t.validator);
     net::Response r;
     std::wstring headers=L"Accept-Encoding: identity\r\n";
     if(resume)headers+=L"Range: bytes="+std::to_wstring(offset)+L"-\r\nIf-Range: "+t.validator+L"\r\n";
     if(!r.open(t.url,false,headers,true))return fail(r.error);
     auto etag=r.header(WINHTTP_QUERY_ETAG);
     auto length=r.header(WINHTTP_QUERY_CONTENT_LENGTH);
+    if(length.find_first_not_of(L"0123456789")!=length.npos)return fail(L"Invalid content length");
+    auto encoding=r.header(WINHTTP_QUERY_CONTENT_ENCODING);
+    if(!encoding.empty()&&_wcsicmp(encoding.c_str(),L"identity"))return fail(L"Unexpected content encoding");
     Bytes size=wcstoull(length.c_str(),nullptr,10);
+    if(size>0x7fffffffffffffffULL)return fail(L"File too large");
     if(r.status==206){
         if(!resume||r.finalUrl!=t.finalUrl||etag!=t.validator||
            !rangeMatches(r.header(WINHTTP_QUERY_CONTENT_RANGE),offset,t.total,size)){
@@ -98,15 +115,20 @@ Phase transfer(Task& t,std::stop_token stop){
     Bytes sent=0,rate=0;
     char data[65536];
     while(!stop.stop_requested()){
+        if(r.session->stopped||net::offline())return Paused;
         DWORD read=0,written=0;
-        if(!r.read(data,sizeof(data),read))return fail(r.error);
+        // Yield partial buffers promptly even for slow servers.
+        DWORD available=0;
+        if(!WinHttpQueryDataAvailable(r.request.h,&available))return fail(L"Network read failed");
+        if(stop.stop_requested())return Paused;
+        if(!r.read(data,std::min<DWORD>(sizeof(data),std::max<DWORD>(1,available)),read))return fail(r.error);
         if(stop.stop_requested())return Paused;
         if(!read){
-            if(t.total&&t.bytes!=t.total)return fail(L"Incomplete response");
+            if(!length.empty()&&t.bytes!=t.total)return fail(L"Incomplete response");
             if(commit(t))return Finished;
             t.discard();return fail(L"Cannot mark or save file");
         }
-        if((t.total&&read>t.total-t.bytes)||!WriteFile(t.file,data,read,&written,nullptr)||written!=read){
+        if((!length.empty()&&(t.bytes>t.total||read>t.total-t.bytes))||!WriteFile(t.file,data,read,&written,nullptr)||written!=read){
             t.validator.clear();return fail(L"Write failed. Check free space");
         }
         t.bytes+=read;
@@ -148,8 +170,18 @@ Row describe(Task& t){
     return {t.id,name,detail,action,percent};
 }
 }
-bool pending(){return !queue.empty();}
+bool pending(){return browser().transfers&&!manager().tasks.empty();}
+bool stopping(){
+    if(!pending())return false;
+    bool busy=false;
+    for(auto& task:manager().tasks)if(task->phase==Active){
+        task->thread.request_stop();
+        busy=true;
+    }
+    return busy;
+}
 void options(HWND w,Identity id,POINT point){
+    auto& queue=manager().tasks;
     if(!id)return;
     auto action=trackPopup(w,point,{{1,L"Move to front",L""},{2,L"Unlimited speed",L""},
         {3,L"Limit to 256 KiB/s",L""},{4,L"Limit to 1 MiB/s",L""},{5,L"Limit to 5 MiB/s",L""},
@@ -163,7 +195,7 @@ void options(HWND w,Identity id,POINT point){
     for(auto i=queue.begin();i!=queue.end();++i)if((*i)->id==id){
         if(action==1)std::rotate(queue.begin(),i,i+1);
         else (*i)->cap=action==3?262144:action==4?1048576:action==5?5242880:0;
-        dirty=true;return;
+        manager().dirty=true;return;
     }
 }
 namespace {
@@ -181,8 +213,9 @@ std::wstring fingerprint(HANDLE file){
 }
 }
 bool park(){
+    auto& queue=manager().tasks;
     if(!pending())return true;
-    if(privateWindow||!session::enabled)return false;
+    if(privateWindow||!session::enabled())return false;
     for(auto& t:queue)t->thread.request_stop();
     for(auto& t:queue)if(t->thread.joinable()){
         t->thread.join();
@@ -195,7 +228,7 @@ bool park(){
         t->phase=Paused;
         std::wstring stamp;
         if(t->file!=INVALID_HANDLE_VALUE){
-            FlushFileBuffers(t->file);
+            if(!FlushFileBuffers(t->file))return false;
             CloseHandle(t->file);
             t->file=CreateFile(t->part.c_str(),GENERIC_WRITE|FILE_READ_ATTRIBUTES,0,nullptr,OPEN_EXISTING,
                                FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
@@ -212,13 +245,17 @@ bool park(){
     std::ofstream file(std::filesystem::path(tmp),std::ios::binary);
     file.write((char*)blob.pbData,blob.cbData);file.close();
     LocalFree(blob.pbData);
-    if(!file||!MoveFileEx(tmp.c_str(),manifest().c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return false;
+    if(!file||!MoveFileEx(tmp.c_str(),manifest().c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
+        DeleteFile(tmp.c_str());
+        return false;
+    }
     for(auto& t:queue)t->part.clear();
     queue.clear();
     return true;
 }
 void restore(){
-    if(privateWindow||!session::enabled)return;
+    auto& queue=manager().tasks;
+    if(privateWindow||!session::enabled())return;
     auto path=manifest();
     std::ifstream file(path,std::ios::binary|std::ios::ate);
     if(!file||file.tellg()<=0||file.tellg()>8*1024*1024)return;
@@ -253,20 +290,27 @@ void restore(){
     }
     DeleteFile(path.c_str());
 }
-void shutdown(){for(auto& t:queue)t->thread.request_stop();queue.clear();}
+void shutdown(){
+    if(!pending())return;
+    for(auto& t:manager().tasks)t->thread.request_stop();
+    browser().transfers.reset();
+}
 std::vector<Row> rows(){
+    auto& queue=manager().tasks;
     std::vector<Row> result;
     for(auto& t:queue)result.push_back(describe(*t));
     return result;
 }
 Row row(Identity id){
+    auto& queue=manager().tasks;
     for(auto& t:queue)if(t->id==id)return describe(*t);
     return {};
 }
 void control(Identity id,bool cancel){
+    auto& queue=manager().tasks;
     for(auto& item:queue)if(item->id==id){
         auto& t=*item;
-        dirty=true;
+        manager().dirty=true;
         if(cancel)t.cancel=true;
         if(t.phase==Active){t.held=true;t.thread.request_stop();}
         else if(cancel)t.phase=Canceled;
@@ -278,8 +322,10 @@ void control(Identity id,bool cancel){
     }
 }
 bool poll(){
+    auto& queue=manager().tasks;
+    if(queue.empty())return std::exchange(manager().dirty,false);
     auto now=GetTickCount64();
-    bool off=net::offline();
+    bool off=net::offline()||browser().closing;
     int activeCount=0;
     for(auto& item:queue){
         auto& t=*item;
@@ -305,20 +351,23 @@ bool poll(){
                 t.phase=Queued;t.next=now+(1000ull<<t.retries++);
             }
         }
-        dirty=true;
+        manager().dirty=true;
     }
-    std::erase_if(queue,[](auto& t){
+    std::vector<BrowserEvent> completed;
+    std::erase_if(queue,[&](auto& t){
         if(t->phase!=Finished&&t->phase!=Canceled)return false;
-        browser().emit({EventType::Download,t->owner,t->phase==Finished?1:2});
+        completed.push_back({EventType::Download,t->owner,t->phase==Finished?1:2});
         return true;
     });
     if(!off)for(auto& t:queue){
         if(activeCount>=concurrency)break;
-        if(t->phase==Queued&&t->next<=now){start(*t);++activeCount;dirty=true;}
+        if(t->phase==Queued&&t->next<=now){start(*t);++activeCount;manager().dirty=true;}
     }
-    bool changed=dirty;dirty=false;return changed;
+    for(auto e:completed)browser().events.emit(e);
+    return std::exchange(manager().dirty,false);
 }
 std::wstring status(){
+    auto& queue=manager().tasks;
     if(net::offline())return L"Offline   /   Transfers suspended";
     if(queue.empty())return {};
     Bytes rate=0;int active=0;
@@ -326,7 +375,8 @@ std::wstring status(){
     return std::to_wstring(active)+L" active   /   "+std::to_wstring(queue.size())+L" tasks   /   "+sizeText(rate)+L"/s";
 }
 void begin(HWND w){
-    if(tabs[active].privateMode||queue.size()>=32){
+    auto& queue=manager().tasks;
+    if(browser().closing||tabs[active].privateMode||queue.size()>=32){
         MessageBox(w,L"Use a regular tab with fewer than 32 queued tasks.",L"Downloads",MB_OK);return;
     }
     auto value=tabs[active].location;
@@ -334,7 +384,7 @@ void begin(HWND w){
     Prompt p{L"Download HTTP / HTTPS URL",net::valid(value)?value:L"https://"};
     if(!prompt(w,p))return;
     if(!net::valid(p.value)){MessageBox(w,L"Enter a valid HTTP or HTTPS address.",L"Downloads",MB_OK);return;}
-    if(p.value.starts_with(L"http://")&&MessageBox(w,L"This link uses unencrypted HTTP. Download anyway?",L"Downloads",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return;
+    if(!_wcsnicmp(p.value.c_str(),L"http://",7)&&MessageBox(w,L"This link uses unencrypted HTTP. Download anyway?",L"Downloads",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return;
     PWSTR folder=nullptr;
     if(FAILED(SHGetKnownFolderPath(FOLDERID_Downloads,KF_FLAG_CREATE,nullptr,&folder))){
         MessageBox(w,L"Cannot open the Downloads folder.",L"Downloads",MB_OK);return;
@@ -347,15 +397,33 @@ void begin(HWND w){
     task->target=std::filesystem::path(folder)/(L"NB-"+std::to_wstring(task->id%1000000)+L"-"+name+L".download");
     CoTaskMemFree(folder);
     task->owner=tabs[active].uid;task->url=p.value;
-    queue.push_back(std::move(task));dirty=true;
+    queue.push_back(std::move(task));manager().dirty=true;
     poll();
 }
 #ifdef BROWSER_SMOKE_TEST
 bool checkDownload(){
-    return !net::valid(L"file:///tmp")&&rangeMatches(L"bytes 5-9/10",5,10,5)&&
+    return strongValidator(L"\"v1\"")&&!strongValidator(L"W/\"weak\"")&&!strongValidator(L"\"unterminated")&&
+        !net::valid(L"file:///tmp")&&rangeMatches(L"bytes 5-9/10",5,10,5)&&
         !rangeMatches(L"bytes 0-9/10",5,10,10)&&!rangeMatches(L"bytes 5-9/11",5,10,5);
 }
+bool checkHttps(){
+    Task task;
+    task.target=markFile().parent_path()/L"intro.png.download";
+    task.url=L"https://raw.githubusercontent.com/goashir/NanoByte/7afc56480788c3e73c7d294e3786750625e06c23/intro.png";
+    auto phase=transfer(task,{});
+    if(phase!=Finished){
+        std::wofstream("build/https.log")<<task.error;
+        return false;
+    }
+    std::ifstream actual(task.target,std::ios::binary),expected("intro.png",std::ios::binary);
+    bool ok=task.bytes>0&&actual&&expected&&std::equal(std::istreambuf_iterator<char>(actual),{},
+            std::istreambuf_iterator<char>(expected),std::istreambuf_iterator<char>());
+    std::wofstream("build/https.log")<<task.bytes<<L" bytes. Matches local file: "<<ok;
+    actual.close();std::filesystem::remove(task.target);
+    return ok;
+}
 bool checkTransfer(std::wstring url){
+    auto& queue=manager().tasks;
     auto t=std::make_unique<Task>();
     auto path=markFile().parent_path()/L"sample.download";
     t->target=path;t->url=url;

@@ -157,7 +157,7 @@
         return 0;
     }
 if(options.starts_with(L"--private")){
-        if(!privateWindow||session::enabled||!tabs[0].privateMode) return 41;
+        if(!privateWindow||session::enabled()||!tabs[0].privateMode) return 41;
         newTab(w);
         navigate(w,L"https://private.invalid/");
         if(!tabs.back().privateMode) return 42;
@@ -246,13 +246,13 @@ if(options.starts_with(L"--private")){
         SetWindowText(edit,L"about:settings");
         accept(w);
         if(internal()!=2) return 36;
-        if(!privateWindow&&session::enabled){
+        if(!privateWindow&&session::enabled()){
             auto path=markFile().parent_path()/L"sites.sqlite";
             if(path.wstring().find(L"test-profile")==std::wstring::npos&&path.wstring().find(L"qa")==std::wstring::npos) return 37;
         }
         DestroyWindow(w);return 0;
     }
-    if(!session::enabled) return 31;
+    if(!session::enabled()) return 31;
     SetWindowPos(w,nullptr,20,20,850,590,SWP_NOACTIVATE);
     navigate(w,L"https://a.test");
     newTab(w);navigate(w,L"about:settings");

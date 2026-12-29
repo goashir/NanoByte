@@ -25,6 +25,7 @@ void overflowMenu(HWND,POINT);
 
 namespace library {
 void tickDownloads();
+void downloaded(BrowserEvent);
 void recolor();
 void simulate(HWND);
 enum Page { Downloads, Bookmarks, History };

@@ -22,7 +22,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
     auto nameAt=options.find(L"--profile=");
     if(nameAt!=options.npos){
         auto name=options.substr(nameAt+10);
-        if(validProfile(name)) profile=name;
+        if(validProfile(name)) browser().profile=name;
     }
     if(!windows::receive(args)) return 4;
     privateWindow=options.starts_with(L"--private")||tabs[0].privateMode;
@@ -40,7 +40,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
                         nullptr,nullptr,instance,nullptr);
     if(!w) return 2;
     std::wstring caption=privateWindow?L"NanoByte  /  Private":L"NanoByte";
-    if(profile!=L"Default") caption+=L"  /  "+profile;
+    if(browser().profile!=L"Default") caption+=L"  /  "+browser().profile;
     SetWindowText(w,caption.c_str());
     // Let DWM round restored windows and handle snapping/maximization.
     const DWORD roundCorners=2; // DWMWCP_ROUND on Windows 11
@@ -93,7 +93,7 @@ static int runBrowser(HINSTANCE instance,PWSTR args,int show){
         windows::incoming=nullptr;
     }
     if(restored&&internal()>=3&&internal()<=5) showInternal(w);
-    if(!privateWindow&&!session::enabled) MessageBox(w,L"Session storage unavailable. Changes may not be restored.",L"NanoByte",MB_ICONWARNING);
+    if(!privateWindow&&!session::enabled()) MessageBox(w,L"Session storage unavailable. Changes may not be restored.",L"NanoByte",MB_ICONWARNING);
     session::save(w);
     int result=0;
 #ifdef BROWSER_SMOKE_TEST
@@ -114,6 +114,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
     HRESULT ole=OleInitialize(nullptr);
     int result=runBrowser(instance,args,show);
     UnregisterClass(L"BrowserShell",instance);
+    tabs.clear();closed.clear();
     downloads::shutdown();
     net::shutdown();
     closeSites();

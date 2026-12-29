@@ -111,9 +111,12 @@ void updateActions(){
     SetWindowText(buttons[5],task.id?L"Cancel task":L"Open folder");
     EnableWindow(buttons[5],task.id||!files.folder.empty());
 }
+void downloaded(BrowserEvent e){
+    if(e.value==1&&visible()&&page==Downloads)reload();
+}
 void tickDownloads(){
     if(!downloads::poll())return;
-    if(visible()&&page==Downloads){reload();filter();}
+    if(visible()&&page==Downloads)filter();
 }
 void filter(){
     auto selected=selectedTask();
@@ -135,7 +138,7 @@ void filter(){
         }
     }else{
         std::wstring day;
-        for(auto& h:history){
+        for(auto& h:browser().history.rows){
             if(!contains(h.title,term)&&!contains(h.url,term)) continue;
             if(h.day!=day){day=h.day; items.push_back({day,L"",L""});}
             items.push_back({h.title,h.url,h.url});
@@ -329,7 +332,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     case WM_TIMER:
         if(wp==82){
             tickDownloads();
-            if(downloads::pending()){
+            if(downloads::pending()&&visible()&&!IsIconic(owner)){
                 RECT line{0,px(83),width,px(110)};
                 InvalidateRect(w,&line,FALSE);
                 InvalidateRect(list,nullptr,FALSE);

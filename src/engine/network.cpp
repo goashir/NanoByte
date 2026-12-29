@@ -5,22 +5,26 @@
 #include <mutex>
 #include <thread>
 #include <condition_variable>
-#include <list>
+#include "../storage/lru.h"
+#include <optional>
 #include <cwctype>
 namespace net {
 namespace {
 struct Cached {
-    std::wstring key,title,body,etag;
+    std::wstring title,etag;
+    std::string bytes;
     ULONGLONG until;
 };
 struct Context {
     std::shared_ptr<Session> session;
-    std::list<Cached> cache;
+    LruCache<Cached> cache{32,1u<<20};
+    unsigned long long generation=0;
 };
 struct Work {
     std::weak_ptr<Page> page;
     std::wstring url;
     bool priv;
+    unsigned long long generation;
 };
 struct Service {
     std::mutex guard;
@@ -44,19 +48,35 @@ std::wstring reason(DWORD code){
     }
 }
 bool split(const std::wstring& url,URL_COMPONENTS& u){
-    if(url.empty()||url.size()>32767||url.find_first_of(L"\r\n\t\\")!=url.npos) return false;
+    if(url.empty()||url.size()>32767||url.find(wchar_t(0))!=url.npos||url.find_first_of(L"\r\n\t\\")!=url.npos) return false;
     u.dwStructSize=sizeof(u);
     u.dwHostNameLength=u.dwUrlPathLength=u.dwExtraInfoLength=u.dwUserNameLength=u.dwPasswordLength=DWORD(-1);
     return WinHttpCrackUrl(url.c_str(),0,0,&u)&&u.dwHostNameLength&&!u.dwUserNameLength&&!u.dwPasswordLength&&
            (u.nScheme==INTERNET_SCHEME_HTTP||u.nScheme==INTERNET_SCHEME_HTTPS);
 }
 std::wstring lower(std::wstring s){for(auto& c:s)c=towlower(c);return s;}
-std::wstring decode(const std::string& data){
-    if(data.empty()) return {};
-    int len=MultiByteToWideChar(CP_UTF8,0,data.data(),int(data.size()),nullptr,0);
-    std::wstring out(len,0);
-    MultiByteToWideChar(CP_UTF8,0,data.data(),int(data.size()),out.data(),len);
-    return out;
+// Only accept unambiguous public max-age responses. No heuristic caching.
+std::optional<ULONGLONG> expiry(std::wstring cc,const std::wstring& age){
+    std::optional<DWORD> ttl;
+    bool shared=false;
+    for(size_t from=0;from<cc.size();){
+        auto end=cc.find(L',',from);
+        auto directive=cc.substr(from,end-from);
+        auto first=directive.find_first_not_of(L" \t");
+        if(first==directive.npos)return {};
+        directive=directive.substr(first,directive.find_last_not_of(L" \t")-first+1);
+        if(directive==L"public")shared=true;
+        else if(directive.starts_with(L"max-age=")){
+            auto seconds=directive.substr(8);
+            if(ttl||seconds.empty()||seconds.find_first_not_of(L"0123456789")!=seconds.npos)return {};
+            ttl=std::min(3600ul,wcstoul(seconds.c_str(),nullptr,10));
+        }else if(directive!=L"immutable")return {};
+        if(end==cc.npos)break;
+        from=end+1;
+    }
+    if(!ttl||!shared||age.find_first_not_of(L"0123456789")!=age.npos)return {};
+    auto elapsed=wcstoul(age.c_str(),nullptr,10);
+    return GetTickCount64()+(*ttl>elapsed?*ttl-elapsed:0)*1000ull;
 }
 }
 bool valid(const std::wstring& url){URL_COMPONENTS u{};return split(url,u);}
@@ -73,36 +93,70 @@ void clear(bool priv){
     auto& s=service();std::lock_guard lock(s.guard);
     auto& c=s.contexts[priv];
     if(c.session)c.session->stopped=true;
-    c={};
+    c.session.reset();c.cache.clear();++c.generation;
 }
 void configure(bool off,const std::wstring& address){
     auto& s=service();std::lock_guard lock(s.guard);
+    if(s.disconnected!=off)for(auto& ctx:s.contexts)++ctx.generation;
     s.disconnected=off;
     if(address==s.proxy)return;
     s.proxy=address;
     for(auto& c:s.contexts){
         if(c.session)c.session->stopped=true;
-        c.session.reset();
+        c.session.reset();c.cache.clear();++c.generation;
     }
 }
-std::wstring Response::header(DWORD code) const {
-    DWORD n=0;
-    WinHttpQueryHeaders(request.h,code,nullptr,nullptr,&n,nullptr);
-    if(!n||n>65536)return {};
-    std::wstring out(n/2,0);
-    if(!WinHttpQueryHeaders(request.h,code,nullptr,out.data(),&n,nullptr))return {};
-    out.resize(n/2);return out;
+CacheStats stats(bool priv){
+    auto& s=service();std::lock_guard lock(s.guard);
+    auto& cache=s.contexts[priv].cache;
+    return {cache.size(),cache.bytes()};
 }
-bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool download){
+void clearCache(bool priv){
+    auto& s=service();std::lock_guard lock(s.guard);
+    auto& c=s.contexts[priv];
+    c.cache.clear();++c.generation;
+}
+void trimCaches(){
+    auto& s=service();std::lock_guard lock(s.guard);
+    for(auto& c:s.contexts)c.cache.clear();
+}
+std::wstring Response::header(DWORD code) const {
+    DWORD index=0;
+    std::wstring result;
+    for(;;){
+        DWORD n=0,probe=index;
+        WinHttpQueryHeaders(request.h,code,nullptr,nullptr,&n,&probe);
+        if(!n)return result;
+        if(n>65536||result.size()+n/2>32768)return {};
+        std::wstring out(n/2,0);
+        auto before=index;
+        if(!WinHttpQueryHeaders(request.h,code,nullptr,out.data(),&n,&index))return {};
+        if(!result.empty())result+=L",";
+        result.append(out.data(),n/2);
+        if(code!=WINHTTP_QUERY_CACHE_CONTROL||index<=before)return result;
+    }
+}
+bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool download,const unsigned long long* expected){
     URL_COMPONENTS u{};
     if(!split(url,u)){error=L"Invalid HTTP or HTTPS address";return false;}
     auto& s=service();
     {
-        std::lock_guard lock(s.guard);
+        std::unique_lock lock(s.guard);
         if(s.disconnected){error=L"Offline";return false;}
-        auto& current=s.contexts[priv].session;
-        if(!current)current=std::make_shared<Session>(s.proxy);
-        session=current;
+        auto& ctx=s.contexts[priv];
+        if(expected&&*expected!=ctx.generation){error=L"Session changed";return false;}
+        session=ctx.session;
+        if(!session){
+            auto address=s.proxy;
+            auto generation=ctx.generation;
+            lock.unlock();
+            auto candidate=std::make_shared<Session>(address);
+            lock.lock();
+            if(generation!=ctx.generation){error=L"Session changed";return false;}
+            if(!ctx.session&&candidate->pool.h)ctx.session=std::move(candidate);
+            if(!ctx.session){error=L"Cannot initialize network session";return false;}
+            session=ctx.session;
+        }
     }
     auto fail=[&]{error=reason(GetLastError());return false;};
     if(!session->pool.h){error=L"Cannot initialize proxy or session";return false;}
@@ -137,42 +191,60 @@ bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool 
 }
 bool Response::read(char* buffer,DWORD capacity,DWORD& bytes){
     if(session->stopped||offline()){error=L"Session changed";return false;}
-    if(WinHttpReadData(request.h,buffer,capacity,&bytes))return true;
+    if(WinHttpReadData(request.h,buffer,capacity,&bytes)){
+        if(session->stopped||offline()){error=L"Session changed";return false;}
+        return true;
+    }
     error=reason(GetLastError());return false;
 }
 namespace {
-void receive(Page& page,const std::wstring& url,bool priv){
+void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation){
     auto& s=service();
     auto& ctx=s.contexts[priv];
+    page.url=url;
     Cached old{};
     {
         std::lock_guard lock(s.guard);
-        auto& cache=ctx.cache;
-        for(auto it=cache.begin();it!=cache.end();++it) if(it->key==url){
-            cache.splice(cache.begin(),cache,it);
-            old=cache.front();
-            if(s.disconnected||old.until>GetTickCount64()){
-                page.title=(s.disconnected?L"Offline copy   /   ":L"Cache   /   ")+old.title;
-                page.body=old.body;
+        if(generation!=ctx.generation){page.title=L"Session changed";return;}
+        if(auto item=ctx.cache.find(url)){
+            if(s.disconnected||item->until>GetTickCount64()){
+                page.title=(s.disconnected?L"Offline copy   /   ":L"Cache   /   ")+item->title;
+                page.bytes=item->bytes;
                 return;
             }
-            break;
+            if(!item->etag.empty())old=*item;
         }
     }
     Response r;
     page.percent=8;
-    if(!r.open(url,priv,old.etag.empty()?L"":L"If-None-Match: "+old.etag+L"\r\n")){
+    if(!r.open(url,priv,old.etag.empty()?L"":L"If-None-Match: "+old.etag+L"\r\n",false,&generation)){
         page.title=r.error;return;
     }
     page.url=r.finalUrl;
     auto type=lower(r.header(WINHTTP_QUERY_CONTENT_TYPE));
     page.title=L"HTTP "+std::to_wstring(r.status)+L"   /   "+type;
-    if(r.status==304&&!old.etag.empty()){
-        page.body=old.body;page.title=L"Revalidated   /   "+old.title;return;
-    }
-    if(r.status==200){
+    auto cc=lower(r.header(WINHTTP_QUERY_CACHE_CONTROL));
+    auto until=expiry(cc,r.header(WINHTTP_QUERY_AGE));
+    bool eligible=r.finalUrl==url&&r.header(WINHTTP_QUERY_SET_COOKIE).empty()&&
+                  r.header(WINHTTP_QUERY_VARY).empty();
+    auto etag=r.header(WINHTTP_QUERY_ETAG);
+    if(etag.size()>1024||etag.find_first_of(L"\r\n")!=etag.npos)etag.clear();
+    auto store=[&](Cached entry){
+        auto cost=entry.bytes.size()+(entry.title.size()+entry.etag.size())*sizeof(wchar_t);
         std::lock_guard lock(s.guard);
-        ctx.cache.remove_if([&](auto& e){return e.key==url;});
+        if(ctx.generation==generation&&ctx.session==r.session&&!page.cancel)
+            ctx.cache.put(url,std::move(entry),cost);
+    };
+    if(r.status==304&&eligible&&!old.etag.empty()&&(etag.empty()||etag==old.etag)){
+        page.bytes=old.bytes;page.title=L"Revalidated   /   "+old.title;
+        if(until){old.until=*until;store(std::move(old));return;}
+        if(cc.empty())return;
+    }
+    if(r.status==200||r.status==304||r.status==404||r.status==410){
+        std::lock_guard lock(s.guard);
+        if(ctx.generation!=generation||page.cancel)return;
+        ctx.cache.erase(url);
+        if(r.status==304)return;
     }
     if(!type.starts_with(L"text/")&&type.find(L"json")==type.npos&&type.find(L"xml")==type.npos){
         page.body=L"Binary response. Use Ctrl+J and Download URL to save this file.";return;
@@ -190,20 +262,9 @@ void receive(Page& page,const std::wstring& url,bool priv){
     }
     bool truncated=body.size()>limit;
     if(truncated)body.resize(limit);
-    page.body=decode(body);
-    if(truncated){page.body+=L"\n\n[Preview limited to 64 KiB]";return;}
-    auto cc=lower(r.header(WINHTTP_QUERY_CACHE_CONTROL));
-    auto at=cc.find(L"max-age=");
-    if(r.status!=200||r.finalUrl!=url||at==cc.npos||cc.find(L"public")==cc.npos||
-       cc.find(L"no-store")!=cc.npos||cc.find(L"no-cache")!=cc.npos||cc.find(L"private")!=cc.npos||
-       cc.find(L"must-revalidate")!=cc.npos||!r.header(WINHTTP_QUERY_SET_COOKIE).empty()||
-       !r.header(WINHTTP_QUERY_VARY).empty())return;
-    auto ttl=std::min(3600ul,wcstoul(cc.c_str()+at+8,nullptr,10));
-    auto age=wcstoul(r.header(WINHTTP_QUERY_AGE).c_str(),nullptr,10);
-    std::lock_guard lock(s.guard);
-    if(ctx.session!=r.session||page.cancel)return;
-    ctx.cache.push_front({url,page.title,page.body,r.header(WINHTTP_QUERY_ETAG),GetTickCount64()+(ttl>age?ttl-age:0)*1000});
-    if(ctx.cache.size()>32)ctx.cache.pop_back();
+    page.bytes=std::move(body);
+    page.truncated=truncated;
+    if(!truncated&&eligible&&until&&r.status==200)store({page.title,etag,page.bytes,*until});
 }
 void run(std::stop_token stop){
     auto& s=service();
@@ -213,13 +274,13 @@ void run(std::stop_token stop){
         auto work=std::move(s.queue.front());s.queue.pop_front();
         lock.unlock();
         if(auto page=work.page.lock();page&&!page->cancel){
-            try{receive(*page,work.url,work.priv);}catch(...){page->title=L"Network request failed";}
+            try{receive(*page,work.url,work.priv,work.generation);}catch(...){page->title=L"Network request failed";}
             page->done=true;
         }
     }
 }
 }
-std::shared_ptr<Page> fetch(std::wstring url,bool priv){
+bool external(std::wstring url){
     auto protocol=url.find(L"://");
     if(protocol==url.npos)url=L"https://"+url;
     else if(lower(url.substr(0,protocol))!=L"http"&&lower(url.substr(0,protocol))!=L"https")return {};
@@ -231,6 +292,12 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv){
 #ifdef BROWSER_SMOKE_TEST
     if(name!=L"127.0.0.1"&&name!=L"localhost")return {};
 #endif
+    return true;
+}
+std::shared_ptr<Page> fetch(std::wstring url,bool priv){
+    if(!external(url))return {};
+    if(url.find(L"://")==url.npos)url=L"https://"+url;
+    if(auto pos=url.find(L'#');pos!=url.npos)url.resize(pos);
     auto& s=service();
     auto page=std::make_shared<Page>();
     std::lock_guard lock(s.guard);
@@ -238,7 +305,7 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv){
         if(s.threads.empty())for(int i=0;i<3;i++)s.threads.emplace_back(run);
     }catch(...){page->title=L"Network service unavailable";page->done=true;return page;}
     std::erase_if(s.queue,[](auto& w){return w.page.expired();});
-    s.queue.push_back({page,std::move(url),priv});
+    s.queue.push_back({page,std::move(url),priv,s.contexts[priv].generation});
     s.signal.notify_one();
     return page;
 }

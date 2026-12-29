@@ -30,7 +30,7 @@ bool prompt(HWND w,Prompt& p){
 void launchWindow(HWND w,std::wstring args,std::wstring name){
     wchar_t exe[32768]{};
     GetModuleFileName(nullptr,exe,std::size(exe));
-    if(name.empty()) name=profile;
+    if(name.empty()) name=browser().profile;
     std::wstring cmd=L"\""+std::wstring(exe)+L"\" "+args+L" --profile="+name;
     STARTUPINFO si{}; si.cb=sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -72,7 +72,7 @@ void overflowMenu(HWND w,POINT p){
 std::vector<std::wstring> profiles(){
     std::vector<std::wstring> names={L"Default"};
     std::error_code ec;
-    for(auto& d:std::filesystem::directory_iterator(profileRoot/L"Profiles",ec))
+    for(auto& d:std::filesystem::directory_iterator(profileRoot()/L"Profiles",ec))
         if(!d.is_symlink(ec)&&d.is_directory(ec)&&validProfile(d.path().filename().wstring())) names.push_back(d.path().filename().wstring());
     return names;
 }
@@ -247,6 +247,10 @@ void drawPage(HWND w,HDC h){
             if(group(4,L"System")){
                 link(40,L"Work offline",L"",L"Use cached copies and pause downloads in this window");
                 link(41,L"Proxy",L"",net::proxy().empty()?L"Windows system settings":net::proxy());
+                auto cache=net::stats(tabs[active].privateMode);
+                link(43,L"Clear HTTP cache",L"",std::to_wstring(cache.entries)+L" items   /   "+
+                     std::to_wstring((cache.bytes+1023)/1024)+L" KiB   /   Keep cookies");
+                link(44,L"Local storage",L"",L"View history, bookmarks and session database sizes");
                 link(42,L"Clear session data",L"",L"Clear cookies and HTTP cache for this browsing mode");
                 for(int i:{11,6,7}) link(i,pageNames[i]);
             }
@@ -312,6 +316,9 @@ void drawPage(HWND w,HDC h){
             link(-1,L"Working set     /     "+std::to_wstring(mem.WorkingSetSize/1048576)+L" MB");
             link(-1,L"Open tabs     /     "+std::to_wstring(count()));
             link(-1,L"GDI objects     /     "+std::to_wstring(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)));
+            auto http=net::stats(tabs[active].privateMode);
+            link(-1,L"HTTP cache     /     "+std::to_wstring(http.entries)+L" items     /     "+
+                     std::to_wstring((http.bytes+1023)/1024)+L" KiB");
             link(24,L"Refresh");
             section(L"Tab tasks");
             for(int i=0;i<count();i++){
@@ -323,7 +330,14 @@ void drawPage(HWND w,HDC h){
                 for(auto& u:t.forward) add(u);
                 bytes+=(t.back.capacity()+t.forward.capacity())*sizeof(std::wstring);
                 std::wstring title=t.privateMode?L"Private tab":t.address.empty()?L"New tab":t.address;
-                link(1000+i,title,L"",std::wstring(t.crashed?L"Crashed   ":t.sleeping?L"Sleeping   ":t.worker?L"PID "+std::to_wstring(t.worker->pid())+L" / "+std::to_wstring(t.worker->committed()/1024)+L" KiB private   ":L"")+L"UI CPU "+std::to_wstring(t.cpuTicks/10000)+L" ms   /   Estimated tab data "+std::to_wstring((bytes+1023)/1024)+L" KiB");
+                std::wstring state=t.crashed?L"Crashed   ":t.sleeping?L"Sleeping   ":L"";
+                if(t.worker){
+                    state=L"AppContainer   /   PID "+std::to_wstring(t.worker->pid())+L"   /   "+
+                          std::to_wstring(t.worker->committed()/1024)+L" KiB private   ";
+                    if(auto limit=t.worker->cpuLimit())state+=L"/   CPU cap "+std::to_wstring(limit)+L"%   ";
+                }
+                link(1000+i,title,L"",state+L"UI CPU "+std::to_wstring(t.cpuTicks/10000)+
+                     L" ms   /   Estimated tab data "+std::to_wstring((bytes+1023)/1024)+L" KiB");
             }
         }else if(pageId==11){
             link(35,L"Simulate all requests",L"",L"Reset the demo and show the permission panel");
@@ -334,7 +348,7 @@ void drawPage(HWND w,HDC h){
             link(39,L"maps.test",L"",L"Location");
         }else if(pageId==8){
             link(25,L"+ Create profile");
-            for(auto& name:profiles()) link(26,name+(name==profile?L"    /    Current":L"    /    Open"),name);
+            for(auto& name:profiles()) link(26,name+(name==browser().profile?L"    /    Current":L"    /    Open"),name);
         }else{
             link(27,L"Restore last closed window     Ctrl+Shift+N");
             if(!closed.empty()) link(28,L"Clear recently closed tabs");
@@ -379,6 +393,21 @@ void pageClick(HWND w,int id,std::wstring value){
         }else if(choice) net::configure(net::offline(),choice==1?L"":L"direct");
     }
     else if(id==42) net::clear(tabs[active].privateMode);
+    else if(id==43) net::clearCache(tabs[active].privateMode);
+    else if(id==44){
+        auto root=markFile().parent_path();
+        auto size=[&](LPCWSTR name){
+            std::error_code ec;
+            auto n=std::filesystem::file_size(root/name,ec);
+            return ec?std::uintmax_t(0):n;
+        };
+        auto kib=[](auto value){return std::to_wstring((value+1023)/1024)+L" KiB";};
+        auto info=L"History    "+kib(size(L"sites.sqlite"))+
+            L"\nSessions    "+kib(size(L"sessions.sqlite"))+
+            L"\nBookmarks    "+kib(size(L"bookmarks.txt")+size(L"bookmarks.tree"))+
+            L"\n\nProfile files only. Downloads are stored separately.";
+        MessageBox(w,info.c_str(),L"Local storage",MB_OK);
+    }
     else if(id==35) permissions::simulate(w);
     else if(id==36){
         if(tabs[active].permissions.empty()) permissions::simulate(w);
@@ -400,7 +429,7 @@ void pageClick(HWND w,int id,std::wstring value){
             MessageBox(w,L"Choose a different profile name.",L"Profiles",MB_OK);return;
         }
         std::error_code ec;
-        if(!std::filesystem::create_directories(profileRoot/L"Profiles"/p.value,ec)){
+        if(!std::filesystem::create_directories(profileRoot()/L"Profiles"/p.value,ec)){
             MessageBox(w,L"Profile already exists or could not be created.",L"Profiles",MB_OK);return;
         }
         launchWindow(w,L"--new",p.value);

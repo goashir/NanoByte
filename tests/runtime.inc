@@ -1,3 +1,7 @@
+if(options==L"--live-https"){
+    bool ok=downloads::checkHttps();
+    DestroyWindow(w);return ok?0:170;
+}
 if(options.starts_with(L"--network=")){
     auto base=L"http://127.0.0.1:"+options.substr(10);
     net::configure(false,L"direct");
@@ -5,7 +9,7 @@ if(options.starts_with(L"--network=")){
         auto page=net::fetch(base+path,priv);
         if(!page)return std::wstring();
         for(int i=0;i<500&&!page->done;i++)Sleep(10);
-        return page->done?page->body:std::wstring();
+        return page->done?std::wstring(page->bytes.begin(),page->bytes.end()):std::wstring();
     };
     navigate(w,base+L"/preview");
     for(int i=0;i<500&&tabs[active].load;i++){Sleep(10);tickLoads(w,GetTickCount64());}
@@ -20,6 +24,19 @@ if(options.starts_with(L"--network=")){
     if(!downloads::checkTransfer(base+L"/file")) return 165;
     if(!downloads::checkTransfer(base+L"/changed")) return 166;
     if(get(L"/nostore")!=L"1"||get(L"/nostore")!=L"2")return 167;
+    if(get(L"/renew")!=L"ok"||get(L"/renew")!=L"ok"||get(L"/renew")!=L"ok")return 171;
+    if(get(L"/conflict")!=L"1"||get(L"/conflict")!=L"2")return 172;
+    net::trimCaches();
+    for(int i=0;i<32;++i)if(get(L"/lru/"+std::to_wstring(i))!=L"1")return 173;
+    if(get(L"/lru/0")!=L"1"||get(L"/lru/32")!=L"1"||get(L"/lru/0")!=L"1"||get(L"/lru/1")!=L"2")return 174;
+    if(net::stats(false).entries!=32||net::stats(true).entries)return 175;
+    for(int i=0;i<17;++i)if(get(L"/budget/"+std::to_wstring(i)).size()!=65536)return 176;
+    auto cache=net::stats(false);
+    if(cache.bytes>1048576||cache.entries>=17||cache.entries==0)return 177;
+    net::clearCache(false);
+    if(net::stats(false).bytes||get(L"/cookie")!=L"present")return 178;
+    net::clear(false);
+    if(net::stats(false).bytes||get(L"/cookie")!=L"none")return 179;
     net::configure(false,L"127.0.0.1:"+options.substr(10));
     net::Response proxyTest;
     if(!proxyTest.open(L"http://demo.invalid/proxy",false)||proxyTest.status!=201)return 168;
@@ -33,16 +50,48 @@ if(options.starts_with(L"--network=")){
 }
 if(options==L"--runtime"){
     if(!downloads::checkDownload()) return 153;
+    Events bus;
+    int seen=0;
+    Events::Token self=0;
+    self=bus.subscribe(EventType::Ready,[&](BrowserEvent){
+        ++seen;bus.unsubscribe(self);
+        bus.subscribe(EventType::Ready,[&](BrowserEvent){seen+=10;});
+    });
+    bus.emit({EventType::Started,0});
+    bus.emit({EventType::Ready,0});
+    bus.emit({EventType::Ready,0});
+    if(seen!=11)return 154;
     auto window=browser().uid;
     auto firstId=tabs[0].uid;
     static int crashes=0;
-    browser().observers.push_back([](BrowserEvent event){
-        if(event.type==EventType::Crashed) ++crashes;
+    browser().events.subscribe(EventType::Crashed,[](BrowserEvent){
+        ++crashes;
     });
     navigate(w,L"https://first.test/");
     newTab(w);
     navigate(w,L"https://second.test/");
     if(!tabs[0].worker||!tabs[1].worker||tabs[1].uid==firstId) return 141;
+    auto checkToken=[](DWORD pid){
+        auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+        HANDLE token=nullptr;
+        DWORD isolated=0,n=0;
+        bool ok=process&&OpenProcessToken(process,TOKEN_QUERY,&token)&&
+            GetTokenInformation(token,TokenIsAppContainer,&isolated,sizeof(isolated),&n)&&isolated;
+        if(token)CloseHandle(token);
+        if(process)CloseHandle(process);
+        return ok;
+    };
+    if(!checkToken(tabs[0].worker->pid())||!checkToken(tabs[1].worker->pid()))return 155;
+    auto priority=[](web::Worker& worker){
+        auto h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,worker.pid());
+        auto value=GetPriorityClass(h);
+        CloseHandle(h);return value;
+    };
+    if(priority(*tabs[0].worker)!=BELOW_NORMAL_PRIORITY_CLASS)return 158;
+    if(tabs[0].worker->cpuLimit()!=2)return 180;
+    tabs[0].worker->background(false);
+    if(priority(*tabs[0].worker)!=NORMAL_PRIORITY_CLASS||tabs[0].worker->cpuLimit())return 159;
+    tabs[0].worker->background(true);
     auto killed=OpenProcess(PROCESS_TERMINATE|SYNCHRONIZE,FALSE,tabs[1].worker->pid());
     if(!killed||!TerminateProcess(killed,17)||WaitForSingleObject(killed,3000)!=WAIT_OBJECT_0) return 142;
     CloseHandle(killed);
@@ -50,6 +99,14 @@ if(options==L"--runtime"){
     if(!tabs[1].crashed||!tabs[0].worker->alive()||crashes!=1) return 143;
     reloadPage(w);
     if(tabs[1].crashed||!tabs[1].worker||!tabs[1].worker->alive()) return 144;
+    tabs[0].load={};
+    tabs[0].pinned=true;
+    scheduleEngines(w,GetTickCount64()+301000);
+    if(!tabs[0].worker||!tabs[1].worker)return 156;
+    tabs[0].pinned=false;
+    scheduleEngines(w,GetTickCount64()+301000);
+    if(!tabs[0].sleeping||tabs[0].worker||!tabs[1].worker)return 157;
+    activate(w,0);activate(w,1);
     for(int i=0;i<7;++i){newTab(w);navigate(w,L"https://other.test/");}
     if(!tabs[0].sleeping||tabs[0].worker) return 145;
     activate(w,0);

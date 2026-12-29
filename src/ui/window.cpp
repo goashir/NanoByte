@@ -1,5 +1,6 @@
 #include "permissions.h"
 #include "../storage/download.h"
+#include "../engine/network.h"
 #include "controls.h"
 #include "surface.h"
 #include "../navigation.h"
@@ -73,7 +74,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_COPYDATA: return peerMessage(w,(HWND)wp,(COPYDATASTRUCT*)lp);
     case WM_CLOSE:
-        if(count()>1&&MessageBox(w,(L"Close all "+std::to_wstring(count())+L" tabs?").c_str(),L"Close window",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return 0;
+        if(!browser().closing&&count()>1&&MessageBox(w,(L"Close all "+std::to_wstring(count())+L" tabs?").c_str(),L"Close window",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return 0;
+        if(downloads::stopping()){
+            browser().closing=true;
+            if(!SetTimer(w,83,100,nullptr))browser().closing=false;
+            return 0;
+        }
+        browser().closing=false;
         if(downloads::pending()&&!downloads::park()&&
            MessageBox(w,L"Cannot save the queue. Cancel unfinished downloads and close?",L"Downloads",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return 0;
         break;
@@ -93,8 +100,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         SetWindowSubclass(edit,addressProc,1,0);
         scale(w);
         SetTimer(w,81,1000,nullptr);
-        browser().observers.push_back([](BrowserEvent event){
-            if(event.type!=EventType::Permission) return;
+        auto& events=browser().events;
+        events.subscribe(EventType::Pressure,[](BrowserEvent){
+            releaseIcons();net::trimCaches();releaseHistoryCache();
+        });
+        events.subscribe(EventType::Download,library::downloaded);
+        for(auto type:{EventType::Started,EventType::Activated})
+            events.subscribe(type,[w](BrowserEvent){scheduleEngines(w);});
+        events.subscribe(EventType::Permission,[](BrowserEvent event){
             for(auto& t:tabs) if(t.uid==event.tab&&t.worker){
                 for(auto& p:t.permissions) if(p.kind==event.value&&p.answer)
                     t.worker->answer(p.kind,p.answer==1);
@@ -120,13 +133,17 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
+        if(firstFrameReady)scheduleEngines(w);
         permissions::dismiss();
         session::mark(w);
         frozenCount=0; progress=1; KillTimer(w,2);
         follow=true; if(edit && wp!=SIZE_MINIMIZED){ layout(w); library::arrange(); } return 0;
     case WM_COMMAND:
         if(HIWORD(wp)==EN_SETFOCUS) permissions::dismiss();
-        if(HIWORD(wp)==EN_SETFOCUS&&library::visible()) ShowWindow(library::pane,SW_HIDE);
+        if(HIWORD(wp)==EN_SETFOCUS&&library::visible()){
+            KillTimer(library::pane,82);
+            ShowWindow(library::pane,SW_HIDE);
+        }
         if(HIWORD(wp)==EN_CHANGE){
             if(!syncing){
                 tabs[active].googleSearch=false;
@@ -148,6 +165,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         SetBkColor((HDC)wp,field);
         return (LRESULT)fieldBrush;
     case WM_ACTIVATE:
+        if(firstFrameReady)scheduleEngines(w);
         if(LOWORD(wp)==WA_INACTIVE) permissions::dismiss();
         tooltip::hide(w);
         if(LOWORD(wp)!=WA_INACTIVE&&firstFrameReady&&IsWindowEnabled(w)&&(!lp||GetWindow((HWND)lp,GW_OWNER)!=w)){
@@ -173,6 +191,11 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MOVE: permissions::dismiss();session::mark(w); break;
     case WM_TIMER:
+        if(wp==83){
+            library::tickDownloads();
+            if(!downloads::stopping()){KillTimer(w,83);PostMessage(w,WM_CLOSE,0,0);}
+            return 0;
+        }
         if(wp==81){ library::tickDownloads();maintainEngines(w);return 0; }
         if(wp==toolDrag::timer){toolDrag::tick(w);return 0;}
         if(wp==session::timer){session::save(w);return 0;}
@@ -466,7 +489,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_ENDSESSION: if(wp) session::save(w,true); return 0;
-    case WM_DESTROY: releasePageFont(); tooltip::hide(w); session::save(w,true); PostQuitMessage(0); return 0;
+    case WM_DESTROY:
+        browser().events.clear();
+        releasePageFont();tooltip::hide(w);
+        session::save(w,true);
+        PostQuitMessage(0);
+        return 0;
     }
     return DefWindowProc(w,msg,wp,lp);
 }

@@ -3,6 +3,7 @@
 namespace downloads {
 #ifdef BROWSER_SMOKE_TEST
 bool checkDownload();
+bool checkHttps();
 bool checkTransfer(std::wstring);
 #endif
 struct Row {
@@ -15,6 +16,7 @@ Row row(Identity);
 void begin(HWND);
 void control(Identity,bool cancel);
 bool pending();
+bool stopping();
 bool poll();
 std::wstring status();
 void options(HWND,Identity,POINT);

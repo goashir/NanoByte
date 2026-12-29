@@ -47,13 +47,15 @@ void sync(){
 void save(HWND w){
     saveMarks(w);
     if(!tabs[active].privateMode){
-        auto temp=path();temp+=L".tmp";
+        auto temp=path();temp+=L"."+std::to_wstring(browser().uid)+L".tmp";
         std::wofstream file(temp,std::ios::binary);
         file.imbue(std::locale(std::locale::classic(),new std::codecvt_utf8_utf16<wchar_t>));
         for(auto& n:nodes()) file<<n.id<<' '<<n.parent<<' '<<n.kind<<' '<<std::quoted(n.name)<<' '<<std::quoted(n.url)<<'\n';
         file.close();
-        if(!file||!MoveFileExW(temp.c_str(),path().c_str(),MOVEFILE_REPLACE_EXISTING))
+        if(!file||!MoveFileExW(temp.c_str(),path().c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
+            DeleteFile(temp.c_str());
             MessageBox(w,L"Could not save bookmark folders.",L"Bookmarks",MB_OK);
+        }
     }
     refresh(w);InvalidateRect(w,nullptr,FALSE);
 }

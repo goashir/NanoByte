@@ -1,6 +1,7 @@
 #include "ui/permissions.h"
 #include "navigation.h"
 #include <psapi.h>
+#include <tuple>
 #include "engine/network.h"
 
 namespace {
@@ -25,9 +26,12 @@ void trim(HWND w,bool reserve){
         if(i!=active&&(t.worker||t.preview.capacity())) victims.push_back(i);
     }
     bool pressure=total>=(448ull<<20);
-    if(pressure){ releaseIcons(); browser().emit({EventType::Pressure,0}); }
+    if(pressure)browser().events.emit({EventType::Pressure,0});
     if(!pressure&&live+reserve<=6&&cache<=(8ull<<20)) return;
-    std::sort(victims.begin(),victims.end(),[](int a,int b){return tabs[a].used<tabs[b].used;});
+    auto rank=[](const Tab& t){return std::tuple(t.pinned||t.showSound,bool(t.load),t.used);};
+    std::sort(victims.begin(),victims.end(),[&](int a,int b){
+        return rank(tabs[a])<rank(tabs[b]);
+    });
     for(int i:victims){
         auto& t=tabs[i];
         if(pressure||cache>(8ull<<20)){
@@ -49,31 +53,64 @@ void startLoading(HWND w){
     if(!t.location.empty()&&!t.location.starts_with(L"about:")){
         t.load.started=now;
         trim(w,true);
-        t.worker=web::launch(t.uid,t.location);
+        const bool network=net::external(t.location);
+        t.worker=web::launch(t.uid,t.location,network);
         if(!t.worker){
             t.load={};t.crashed=true;
-            browser().emit({EventType::Crashed,t.uid});
+            browser().events.emit({EventType::Crashed,t.uid});
             InvalidateRect(w,nullptr,FALSE);
             return;
         }
-        browser().emit({EventType::Started,t.uid});
-        t.response=net::fetch(t.location,t.privateMode);
+        if(network)t.response=net::fetch(t.location,t.privateMode);
         t.load.request=t.worker;
         t.load.fraction=.04f;
-        if(!ticking) ticking=SetTimer(w,loadingTimer,animations?30:100,nullptr)!=0;
-        if(!ticking){release(t);t.crashed=true;}
+        if(!ticking){
+            browser().timerPeriod=IsIconic(w)?250:30;
+            ticking=SetTimer(w,loadingTimer,browser().timerPeriod,nullptr)!=0;
+        }
+        if(!ticking){release(t);t.crashed=true;browser().events.emit({EventType::Crashed,t.uid});}
+        else browser().events.emit({EventType::Started,t.uid});
     }
     refresh(w);
 }
+}
+void scheduleEngines(HWND w,web::Time now){
+    bool hidden=IsIconic(w);
+    bool background=hidden||GetForegroundWindow()!=w;
+    bool foregroundLoad=false,anyLoad=false;
+    for(int i=0;i<count();++i){
+        auto& t=tabs[i];
+        if(!t.worker)continue;
+        bool inactive=i!=active;
+        t.worker->background(inactive||background);
+        if(!inactive)t.backgroundSince=0;
+        else if(!t.backgroundSince)t.backgroundSince=now;
+        else if(now>=t.backgroundSince+300000&&!t.pinned&&!t.showSound&&!t.load){
+            sleepTab(w,i);
+            continue;
+        }
+        anyLoad|=bool(t.load);
+        foregroundLoad|=!inactive&&bool(t.load);
+    }
+    if(browser().ticking&&!anyLoad){
+        KillTimer(w,loadingTimer);
+        browser().ticking=false;
+        browser().timerPeriod=0;
+    }
+    if(browser().ticking&&anyLoad){
+        auto delay=hidden?250:(!foregroundLoad||background)?100:30;
+        if(browser().timerPeriod!=delay&&SetTimer(w,loadingTimer,delay,nullptr))browser().timerPeriod=delay;
+    }
 }
 void maintainEngines(HWND w){
     for(auto& t:tabs) if(t.worker&&!t.worker->alive()){
         release(t);
         t.crashed=true;
         if(t.uid==tabs[active].uid) permissions::dismiss();
-        browser().emit({EventType::Crashed,t.uid});
+        browser().events.emit({EventType::Crashed,t.uid});
         InvalidateRect(w,nullptr,FALSE);
     }
+    scheduleEngines(w);
     trim(w,false);
 }
 void tickLoads(HWND w,web::Time now){
@@ -91,6 +128,21 @@ void tickLoads(HWND w,web::Time now){
         if(t.response){
             auto& p=*t.response;
             load.fraction=p.done?1.f:std::max(.04f,p.percent/100.f);
+            if(p.done&&!p.bytes.empty()){
+                if(!p.submitted){
+                    p.submitted=t.worker->submit(p.bytes);
+                    if(p.submitted)load.started=now;
+                }
+                if(t.worker->collect(p.body)){
+                    std::string().swap(p.bytes);
+                    if(p.truncated)p.body+=L"\n\n[Preview limited to 64 KiB]";
+                }else if(!p.submitted||now-load.started>5000){
+                    release(t);t.crashed=true;
+                    browser().events.emit({EventType::Crashed,t.uid});
+                    InvalidateRect(w,nullptr,FALSE);
+                    continue;
+                }else load.fraction=.98f;
+            }
             if(!p.done&&now-load.started>60000){
                 p.cancel=true;
                 t.response=std::make_shared<net::Page>();
@@ -101,14 +153,14 @@ void tickLoads(HWND w,web::Time now){
         }
         if(!t.response&&now-load.started>15000&&load.fraction<1){
             release(t);t.crashed=true;
-            browser().emit({EventType::Crashed,t.uid});
+            browser().events.emit({EventType::Crashed,t.uid});
             InvalidateRect(w,nullptr,FALSE);
             continue;
         }
         if(load.fraction>=1.f){
             load={};
             if(t.response&&i==active) InvalidateRect(w,nullptr,FALSE);
-            browser().emit({EventType::Ready,t.uid});
+            browser().events.emit({EventType::Ready,t.uid});
         }
         else pending=true;
         if(!header||IsIconic(w)) continue;
@@ -126,12 +178,13 @@ void tickLoads(HWND w,web::Time now){
     if(!pending){
         KillTimer(w,loadingTimer);
         browser().ticking=false;
+        browser().timerPeriod=0;
     }
 }
 void stopLoading(HWND w){
     release(tabs[active]);
     permissions::dismiss();
-    browser().emit({EventType::Stopped,tabs[active].uid});
+    browser().events.emit({EventType::Stopped,tabs[active].uid});
     tickLoads(w,GetTickCount64());
     refresh(w);
 }
