@@ -328,9 +328,9 @@ void paintHeader(HWND w,HDC dc){
     BitBlt(dc,0,0,width,px(96),h,0,0,SRCCOPY);
 }
 
-// Only the dimensions belong to a tab. Draw into the same shared back
-// buffer as internal pages so switching tabs never presents a blank frame.
-static void drawPreview(HWND w,HDC dc,const net::Page& page){
+// Index every few wrapped lines using the same font and wrapping flags as
+// painting. Keep character offsets per tab and share the viewport bitmap.
+static void drawPreview(HWND w,HDC dc,net::Page& page){
     RECT client;GetClientRect(w,&client);
     int top=header?px(bookmarksBar?128:96):0;
     IntersectClipRect(dc,0,top,width,client.bottom);
@@ -339,9 +339,30 @@ static void drawPreview(HWND w,HDC dc,const net::Page& page){
     auto& view=tabs[active].viewport;
     constexpr UINT format=DT_NOPREFIX|DT_WORDBREAK|DT_EDITCONTROL;
     if(view.measuredWidth!=width||view.measuredDpi!=dpi){
-        RECT measured{0,0,width-2*px(26),0};
-        DrawText(dc,page.body.c_str(),-1,&measured,format|DT_CALCRECT);
-        view.textHeight=measured.bottom;
+        view.blocks.clear();
+        view.textHeight=0;
+        TEXTMETRIC metrics{};
+        GetTextMetrics(dc,&metrics);
+        int saved=SaveDC(dc);
+        IntersectClipRect(dc,0,0,0,0);
+        const int length=int(page.body.size());
+        for(int first=0;first<length;){
+            RECT block{0,0,width-2*px(26),metrics.tmHeight*8};
+            DRAWTEXTPARAMS params{};
+            params.cbSize=sizeof(params);
+            int height=DrawTextEx(dc,page.body.data()+first,length-first,&block,format,&params);
+            if(height<=0||!params.uiLengthDrawn||params.uiLengthDrawn>UINT(length-first)){
+                view.blocks.clear();
+                RECT measured{0,0,width-2*px(26),0};
+                DrawText(dc,page.body.c_str(),-1,&measured,format|DT_CALCRECT);
+                view.textHeight=measured.bottom;
+                break;
+            }
+            view.blocks.push_back({view.textHeight,first});
+            view.textHeight+=height;
+            first+=params.uiLengthDrawn;
+        }
+        RestoreDC(dc,saved);
         view.measuredWidth=width;
         view.measuredDpi=dpi;
     }
@@ -350,12 +371,28 @@ static void drawPreview(HWND w,HDC dc,const net::Page& page){
     view.offset=std::min(view.offset,view.limit);
     RECT area{px(26),start-view.offset,width-px(26),client.bottom};
     SetTextColor(dc,appearance::color(RGB(199,166,255)));
-    auto title=page.title+L"    "+page.url;
-    DrawText(dc,title.c_str(),-1,&area,DT_NOPREFIX|DT_SINGLELINE|DT_END_ELLIPSIS);
+    if(area.top+px(38)>top){
+        auto title=page.title+L"    "+page.url;
+        DrawText(dc,title.c_str(),-1,&area,DT_NOPREFIX|DT_SINGLELINE|DT_END_ELLIPSIS);
+    }
     area.top+=px(38);
     area.bottom=area.top+view.textHeight+px(10);
     SetTextColor(dc,appearance::color(RGB(228,225,238)));
-    DrawText(dc,page.body.c_str(),-1,&area,format);
+    if(view.blocks.empty()){
+        DrawText(dc,page.body.c_str(),-1,&area,format);
+        return;
+    }
+    RECT clip{};
+    if(GetClipBox(dc,&clip)==NULLREGION)return;
+    auto after=[&](int y){
+        return std::upper_bound(view.blocks.begin(),view.blocks.end(),y-area.top,
+                                [](int line,const auto& block){return line<block.top;});
+    };
+    auto begin=after(clip.top),end=after(clip.bottom);
+    if(begin!=view.blocks.begin())--begin;
+    int last=end==view.blocks.end()?int(page.body.size()):end->first;
+    area.top+=begin->top;
+    if(last>begin->first)DrawText(dc,page.body.data()+begin->first,last-begin->first,&area,format);
 }
 
 // Keep the full-screen notice on top of the current content. In an empty

@@ -39,6 +39,7 @@ void scale(HWND window) {
     typeface.update();
     resetPageFont();
     ui=typeface.create(2);
+    for(auto& tab:tabs)tab.viewport.measuredWidth=0;
     SendMessage(edit,WM_SETFONT,(WPARAM)ui,FALSE);
     DeleteObject(old);
     DeleteObject(headingFont);

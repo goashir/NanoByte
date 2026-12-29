@@ -76,6 +76,8 @@ void sleepTab(HWND w,int i){
     t.load={};
     if(t.response)t.response->cancel.request_stop();
     t.response.reset();
+    t.viewport.blocks.clear();
+    t.viewport.blocks.shrink_to_fit();
     t.worker.reset();
     t.permissions.clear();
     t.sleeping=true;
@@ -146,6 +148,7 @@ void closeTab(HWND w,int index){
     tabs[index].load={};
     if(tabs[index].response)tabs[index].response->cancel.request_stop();
     tabs[index].response.reset();
+    tabs[index].viewport={};
     tabs[index].worker.reset();
     browser().events.emit({EventType::Stopped,tabs[index].uid});
     std::vector<unsigned>().swap(tabs[index].preview);

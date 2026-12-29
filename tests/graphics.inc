@@ -25,6 +25,80 @@ static bool preview(HDC dc,LPCWSTR file,int height){
     return preview.Save(file,&png,nullptr)==Gdiplus::Ok;
 }
 
+static int scrollChecks(HWND w){
+    SetWindowPos(w,nullptr,0,0,px(960),px(680),SWP_NOACTIVATE);
+    RECT content;GetClientRect(w,&content);
+    content.top=px(96);
+    HDC screen=GetDC(w);
+    Surface image;
+    HDC dc=image.acquire(screen,width,content.bottom);
+    ReleaseDC(w,screen);
+    if(!dc)return 234;
+    auto& tab=tabs[active];
+    tab.location=L"https://scroll.test/";
+    auto p=tab.response=std::make_shared<net::Page>();
+    p->done=true;
+    for(int i=0;i<500;i++){
+        p->body+=std::to_wstring(i)+L"   <div> A line of source text with spaces and mixed directions. "
+                 L"متن آزمایشی برای بررسی پیمایش فارسی و انگلیسی</div>\r\n";
+        if(i%3==0)p->body+=L"\n";
+    }
+    paintContent(w,dc,content);
+    auto& view=tab.viewport;
+    if(view.limit<px(1000))return 235;
+    GdiFlush();
+    LARGE_INTEGER start,end,freq;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    constexpr int frames=60;
+    for(int i=0;i<frames;++i){
+        view.offset=view.limit*i/(frames-1);
+        paintContent(w,dc,content);
+        GdiFlush();
+    }
+    QueryPerformanceCounter(&end);
+    printf("%d x %ld, %zu characters, %.3f ms per preview paint\n",width,content.bottom,
+           p->body.size(),1000.*(end.QuadPart-start.QuadPart)/freq.QuadPart/frames);
+    if(view.blocks.size()<2)return 236;
+    // Compare the indexed path against a full DrawText at the same offsets.
+    Surface reference;
+    HDC other=reference.acquire(dc,width,content.bottom);
+    if(!other)return 237;
+    auto pixels=[](HDC h){
+        DIBSECTION bits{};
+        GetObject(GetCurrentObject(h,OBJ_BITMAP),sizeof(bits),&bits);
+        return bits.dsBm;
+    };
+    auto a=pixels(dc),b=pixels(other);
+    if(!a.bmBits||!b.bmBits)return 238;
+    auto matches=[&](int offset,RECT dirty){
+        view.offset=offset;
+        paintContent(w,dc,dirty);
+        auto blocks=std::move(view.blocks);
+        view.blocks.clear();
+        paintContent(w,other,content);
+        view.blocks=std::move(blocks);
+        GdiFlush();
+        for(int y=dirty.top;y<dirty.bottom;y++){
+            if(memcmp((BYTE*)a.bmBits+y*a.bmWidthBytes,(BYTE*)b.bmBits+y*b.bmWidthBytes,width*4))return false;
+        }
+        return true;
+    };
+    if(!matches(view.limit/2,content)||!matches(view.limit,content))return 239;
+    int previous=view.limit;
+    SetWindowPos(w,nullptr,0,0,px(520),px(680),SWP_NOACTIVATE);
+    content.right=width;
+    paintContent(w,dc,content);
+    if(view.limit<=previous||view.measuredWidth!=width)return 241;
+    RECT strip=content;
+    strip.top=content.bottom-px(88);
+    if(!matches(view.limit/3,content)||!matches(view.limit/2,strip))return 242;
+    view.offset=0;
+    for(int i=0;i<4;i++)SendMessage(w,WM_MOUSEWHEEL,MAKEWPARAM(0,WORD(-WHEEL_DELTA/4)),0);
+    if(view.offset!=px(88))return 240;
+    return 0;
+}
+
 static int graphicsChecks(HWND w){
     auto request=web::offlineEngine().navigate(L"https://sample.test/",false,100);
     if(!request||request->progress(100)<=0||request->progress(700)<=request->progress(100)||

@@ -40,7 +40,10 @@ struct Tab {
     Identity uid=newIdentity();
     struct {
         int offset=0,limit=0;
+        int wheelRemainder=0;
         int measuredWidth=0,measuredDpi=0,textHeight=0;
+        struct Block { int top,first; };
+        std::vector<Block> blocks;
     } viewport;
     bool crashed=false,received=false;
     WorkerSlot worker;

@@ -50,6 +50,7 @@ void startLoading(HWND w){
     release(t);
     // Keep the offset on reload or wake. Layout will clamp it to the new document.
     t.viewport.measuredWidth=0;
+    t.viewport.wheelRemainder=0;
     t.viewport.limit=0;
     t.crashed=false;
     auto& ticking=browser().ticking;

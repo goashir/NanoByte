@@ -251,8 +251,23 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(GetKeyState(VK_CONTROL)&0x8000){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
         if(!dropdown&&(internal()>=0||tabs[active].response)&&tabs[active].viewport.limit>0){
             auto& view=tabs[active].viewport;
-            view.offset=std::clamp(view.offset+(GET_WHEEL_DELTA_WPARAM(wp)>0?-px(88):px(88)),0,view.limit);
-            InvalidateRect(w,nullptr,FALSE);return 0;
+            // Precision wheels and touchpads send fractions of a detent.
+            int delta=view.wheelRemainder-GET_WHEEL_DELTA_WPARAM(wp)*px(88);
+            view.wheelRemainder=delta%WHEEL_DELTA;
+            int next=std::clamp(view.offset+delta/WHEEL_DELTA,0,view.limit);
+            if(next!=view.offset){
+                int shift=view.offset-next;
+                view.offset=next;
+                RECT content;GetClientRect(w,&content);
+                content.top=header?px(bookmarksBar?128:96):0;
+                // Reuse the visible text pixels only when the previous frame
+                // is complete. Leave the toolbar and temporary overlays alone.
+                if(tabs[active].response&&!tabs[active].load&&!noticeStart&&
+                   abs(shift)<content.bottom-content.top&&!GetUpdateRect(w,nullptr,FALSE)&&
+                   ScrollWindowEx(w,0,shift,&content,&content,nullptr,nullptr,SW_INVALIDATE)!=ERROR)return 0;
+                InvalidateRect(w,&content,FALSE);
+            }
+            return 0;
         }
         [[fallthrough]];
     case WM_MOUSEHWHEEL:{

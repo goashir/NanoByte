@@ -13,6 +13,7 @@
 void paintTestMenu(HDC);
 int runChecks(HWND w,const std::wstring& options,int restored){
     if(options==L"--graphics") return graphicsChecks(w);
+    if(options==L"--scroll") return scrollChecks(w);
 #include "tests/runtime.inc"
 #include "tests/stress.inc"
 #include "tests/smoke.inc"
