@@ -151,7 +151,7 @@ void tickLoads(HWND w,web::Time now){
             if(done&&!p.bytes.empty()){
                 if(p.document&&p.document->meta.pendingStyles){
                     if(!p.stylesDeadline){
-                        p.stylesDeadline=now+8000;
+                        p.stylesDeadline=now+60000;
                         net::requestStyles(t.response,t.privateMode);
                     }else if(now>=p.stylesDeadline){
                         p.stylesCancel.request_stop();
@@ -170,7 +170,9 @@ void tickLoads(HWND w,web::Time now){
                     }
                     std::string().swap(p.bytes);
                     refresh(w);
-                }else if(now-load.started>60000||!t.worker->alive()){
+                // Stylesheets have their own deadline. Leave time to publish
+                // the final document after supplying the timeout fallback.
+                }else if(now>(p.stylesDeadline?p.stylesDeadline+5000:load.started+60000)||!t.worker->alive()){
                     release(t);t.crashed=true;
                     browser().events.emit({EventType::Crashed,t.uid});
                     InvalidateRect(w,nullptr,FALSE);
