@@ -275,12 +275,17 @@ void loadMarks(){
         bookmarks.insert(address);
     }
 }
+void saveMarks(HWND w);
 void toggleMark(HWND w){
     const auto& address=tabs[active].address;
     if(address.empty()){ SetFocus(edit); return; }
     auto& list=marks();
     if(!list.erase(address)) list.insert(address);
     refresh(w);
+    saveMarks(w);
+}
+void saveMarks(HWND w){
+    auto& list=marks();
     if(tabs[active].privateMode) return;
     auto path=markFile();
     std::error_code ec;
@@ -469,16 +474,15 @@ void transfer(HWND w,bool importing){
     if(!ok) MessageBox(w,importing?L"Use a UTF-8 text file with one address per line (up to 1 MB and 1000 tabs).":L"Could not save tab addresses.",L"Browser",MB_ICONWARNING);
 }
 #include "action_menu.h"
+#include "library.h"
 void showMenu(HWND w){
     POINT p{width-px(5),px(91)};
     ClientToScreen(w,&p);
     int command=trackActions(w,p);
-    if(command==13||command==14){
-        SetFocus(edit);
-        SendMessage(edit,EM_SETSEL,0,-1);
-        changeMode(w,command==13?1:0);
-        if(command==14) std::erase_if(results,[](const Result& r){ return r.source!=Saved; });
-    }
+    if(command==13) library::show(w,library::History);
+    if(command==14) library::show(w,library::Bookmarks);
+    if(command==15) library::show(w,library::Downloads);
+    if(command==16) toggleMark(w);
     if(command==1||command==2) newTab(w,command==2);
     if(command==3) closeTab(w,active);
     if(command==5) newTab(w,false,true);
@@ -706,6 +710,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         drawMenuRow(d);
         return TRUE;
     }
+    case library::ready:{
+        std::unique_ptr<library::Files> data((library::Files*)lp);
+        library::files=std::move(*data);
+        library::loading=false;
+        if(library::visible()&&library::page==library::Downloads) library::filter();
+        return 0;
+    }
     case WM_NCCALCSIZE:
         if(wp && !full && IsZoomed(w)){
             MONITORINFO mi{};
@@ -732,8 +743,9 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_SIZE:
         slots.clear(); progress=1; KillTimer(w,2);
-        follow=true; if(edit && wp!=SIZE_MINIMIZED) layout(w); return 0;
+        follow=true; if(edit && wp!=SIZE_MINIMIZED){ layout(w); library::arrange(); } return 0;
     case WM_COMMAND:
+        if(HIWORD(wp)==EN_SETFOCUS&&library::visible()) ShowWindow(library::pane,SW_HIDE);
         if(HIWORD(wp)==EN_CHANGE){
             saveAddress();
             if(!syncing&&GetFocus()==edit) suggest(w);
@@ -879,6 +891,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_MBUTTONDOWN:
     case WM_LBUTTONDOWN:{
         int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
+        if(library::visible()) library::hide();
         int row=rowAt(w,x,y);
         if(row>=0){ chosen=row; accept(w); return 0; }
         dismiss(w);
@@ -901,11 +914,9 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         } else if(msg==WM_LBUTTONUP){
             if(id>=toolBase&&id<tabBase){
                 switch(buttons[id-toolBase]){
-                case 2: changeMode(w,1); break;
-                case 3:
-                    changeMode(w,0);
-                    std::erase_if(results,[](const Result& r){ return r.source!=Saved; });
-                    break;
+                case 0: library::show(w,library::Downloads); break;
+                case 2: library::show(w,library::History); break;
+                case 3: library::show(w,library::Bookmarks); break;
                 case 4: newTab(w); break;
                 case 5: newTab(w,false,true); break;
                 case 6: fullscreen(w); break;
@@ -968,6 +979,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     // Let DWM round restored windows and handle snapping/maximization.
     const DWORD roundCorners=2; // DWMWCP_ROUND on Windows 11
     DwmSetWindowAttribute(w,33,&roundCorners,sizeof(roundCorners));
+    OleInitialize(nullptr);
     loadMarks();
     if(!loadSites()) MessageBox(w,L"Site history unavailable.",L"Browser",MB_ICONWARNING);
     std::error_code dirError;
@@ -982,6 +994,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     SetFocus(edit);
     MSG m;
     while(GetMessage(&m,nullptr,0,0)>0){
+        if(library::keys(m)) continue;
+        if(m.message==WM_KEYDOWN&&!(GetKeyState(VK_MENU)&0x8000)){
+            if(GetKeyState(VK_CONTROL)&0x8000){
+                if(library::visible()&&wcschr(L"DTWPL123456789",wchar_t(m.wParam))) library::hide();
+            }
+            if(library::visible()&&m.wParam==VK_F11) library::hide();
+        }
         if(m.message==WM_KEYDOWN&&(m.hwnd==edit||((GetKeyState(VK_CONTROL)&0x8000)&&header&&m.wParam==VK_DOWN))){
             bool ctrl=GetKeyState(VK_CONTROL)&0x8000;
             if(m.wParam==VK_DOWN||m.wParam==VK_UP){
@@ -1032,6 +1051,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         TranslateMessage(&m);
         DispatchMessage(&m);
     }
+    OleUninitialize();
     if(db) sqlite3_close(db);
     DeleteObject(ui);  DeleteObject(fieldBrush);
     favicons.clear();

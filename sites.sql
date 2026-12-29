@@ -21,4 +21,5 @@ INSERT OR IGNORE INTO sites(url,title) VALUES
 ('https://www.python.org/','Python'),
 ('https://www.reddit.com/','Reddit'),
 ('https://news.ycombinator.com/','Hacker News');
+PRAGMA user_version=1;
 COMMIT;

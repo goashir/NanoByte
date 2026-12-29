@@ -33,7 +33,11 @@ bool loadSites(){
     auto data=LockResource(LoadResource(nullptr,res));
     if(!data) return false;
     std::string sql(static_cast<const char*>(data),SizeofResource(nullptr,res));
-    if(sqlite3_exec(db,sql.c_str(),nullptr,nullptr,nullptr)) return false;
+    int seeded=0;
+    if(sqlite3_exec(db,"PRAGMA user_version",[](void* data,int,char** row,char**){
+        *static_cast<int*>(data)=atoi(row[0]); return 0;
+    },&seeded,nullptr)) return false;
+    if(!seeded&&sqlite3_exec(db,sql.c_str(),nullptr,nullptr,nullptr)) return false;
     return !sqlite3_exec(db,"SELECT title,url FROM sites ORDER BY visited DESC,rowid LIMIT 1000",
         [](void*,int,char** row,char**){
             history.push_back({wide(row[0]),wide(row[1])});
@@ -43,7 +47,7 @@ bool loadSites(){
 void remember(const Site& item){
     if(!db||tabs[active].privateMode||item.url.empty()) return;
     sqlite3_stmt* stmt=nullptr;
-    if(sqlite3_prepare_v2(db,"INSERT OR REPLACE INTO sites(title,url,visited) VALUES(?,?,(SELECT max(visited)+1 FROM sites))",-1,&stmt,nullptr)) return;
+    if(sqlite3_prepare_v2(db,"INSERT OR REPLACE INTO sites(title,url,visited) VALUES(?,?,(SELECT coalesce(max(visited),0)+1 FROM sites))",-1,&stmt,nullptr)) return;
     sqlite3_bind_text16(stmt,1,item.title.c_str(),-1,nullptr);
     sqlite3_bind_text16(stmt,2,item.url.c_str(),-1,nullptr);
     int status=sqlite3_step(stmt);
