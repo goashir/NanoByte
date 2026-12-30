@@ -115,13 +115,29 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
         else if(parts[0]=="to top left"||parts[0]=="to left top")direction=GradientDirection::TopLeft;
         else return false;
         first=1;
-    }else if(parts[0].ends_with("deg")){
-        auto degrees=parts[0].substr(0,parts[0].size()-3);
-        double value=0;
-        auto parsed=std::from_chars(degrees.data(),degrees.data()+degrees.size(),value);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=degrees.data()+degrees.size()||!std::isfinite(value))return false;
-        angle=float(std::fmod(std::fmod(value,360.)+360.,360.));
-        first=1;
+    }else{
+        Name token=parts[0];
+        double scale=1.;
+        size_t suffix=0;
+        if(token.ends_with("deg"))suffix=3;
+        else if(token.ends_with("grad")){suffix=4;scale=.9;}
+        else if(token.ends_with("rad")){suffix=3;scale=180./3.14159265358979323846;}
+        else if(token.ends_with("turn")){suffix=4;scale=360.;}
+        if(suffix){
+            auto number=token.substr(0,token.size()-suffix);
+            double value=0;
+            auto parsed=std::from_chars(number.data(),number.data()+number.size(),value);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(value))return false;
+            angle=float(std::fmod(std::fmod(value*scale,360.)+360.,360.));
+            first=1;
+        }else{
+            double value=0;
+            auto parsed=std::from_chars(token.data(),token.data()+token.size(),value);
+            if(parsed.ec==std::errc{}&&parsed.ptr==token.data()+token.size()&&value==0.){
+                angle=0.f;
+                first=1;
+            }
+        }
     }
     if(parts.size()<first+2||parts.size()>first+gradientStopLimit)return false;
     const auto count=parts.size()-first;
