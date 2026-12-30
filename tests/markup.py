@@ -59,6 +59,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits[self.path] += 1
         mime = 'text/html; charset=UTF-8'
+        status = 200
         if self.path == '/start':
             prefix = first.replace(b'PORT', str(self.server.server_port).encode())
             body = prefix + second
@@ -77,9 +78,9 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header('Location', '/unexpected.css')
             self.end_headers()
             return
-        elif self.path == '/missing':
-            self.send_error(404)
-            return
+        elif self.path in ('/missing', '/server-error'):
+            status = 404 if self.path == '/missing' else 500
+            body = f'<title>From site {status}</title><p>Site response {status}</p>'.encode()
         elif self.path == '/table':
             body = ('<html dir=rtl lang=fa><style>'
                     'body{margin:24px} table{width:480px} th,td{border:1px solid #816bad;padding:8px}'
@@ -161,7 +162,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
-        self.send_response(200)
+        self.send_response(status)
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'public, max-age=120')
@@ -200,6 +201,7 @@ if __name__ == '__main__':
                 assert hits['/start'] == hits['/continue'] == hits['/docs/article?q=1&lang=fa'] == 1
                 assert hits['/mark.png'] >= 1
                 assert hits['/photo.png'] == 1
+                assert hits['/missing'] == hits['/server-error'] == 1
                 assert hits['/docs/base.css'] == hits['/last.css'] == hits['/large'] == 1
                 assert not hits['/unexpected.css'] and hits['/foreign.css'] == 1
                 print(backend, 'sandboxed HTML, CSS, streaming, favicon, RTL, links and cache checks passed')

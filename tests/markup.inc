@@ -250,18 +250,28 @@ if(options.starts_with(L"--markup=")){
     navigate(w,base+L"/missing");
     if(!waitError()||!tabs[active].response->failed||tabs[active].response->title!=L"Offline")return 137;
     paintContent(w,dc,{0,px(96),width,px(680)});
-    auto retry=std::find_if(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;});
-    if(retry==links.end())return 138;
-    POINT point{(retry->r.left+retry->r.right)/2,(retry->r.top+retry->r.bottom)/2};
-    net::configure(false,L"direct");
-    SendMessage(w,WM_LBUTTONDOWN,0,MAKELPARAM(point.x,point.y));
-    if(!waitError()||tabs[active].response->httpStatus!=404||tabs[active].response->document)return 139;
-    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(std::none_of(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;}))return 138;
     if(!preview(dc,L"build/native-error.png",px(680)))return 140;
     SetWindowPos(w,nullptr,0,0,px(480),px(200),SWP_NOACTIVATE|SWP_NOZORDER);
     RECT compact{};
     GetClientRect(w,&compact);
     paintContent(w,dc,compact);
-    if(std::none_of(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;}))return 141;
+    auto retry=std::find_if(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;});
+    if(retry==links.end())return 141;
+    POINT point{(retry->r.left+retry->r.right)/2,(retry->r.top+retry->r.bottom)/2};
+    net::configure(false,L"direct");
+    SendMessage(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(point.x,point.y));
+    SendMessage(w,WM_LBUTTONUP,0,MAKELPARAM(point.x,point.y));
+    auto siteResponse=[&](DWORD status){
+        auto page=wait();
+        if(!page||isErrorPage()||tabs[active].response->httpStatus!=status||
+           page->title!=L"From site "+std::to_wstring(status)||
+           text(*page)!=L"Site response "+std::to_wstring(status))return false;
+        paintContent(w,dc,compact);
+        return page->layout&&std::none_of(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;});
+    };
+    if(!siteResponse(404))return 139;
+    navigate(w,base+L"/server-error");
+    if(!siteResponse(500))return 173;
     return 0;
 }

@@ -12,42 +12,28 @@ struct ErrorCopy {
 ErrorCopy errorCopy(const Tab& tab){
     if(tab.crashed)return {L"TAB STOPPED",L"This tab stopped responding",
         L"Reload the page to start a new tab process."};
-    const auto& response=*tab.response;
-    if(response.failed){
-        const auto& error=response.title;
-        if(error==L"Offline")return {L"OFFLINE MODE",L"You're offline",
-            L"Turn off offline mode in Settings → System, then try again."};
-        if(error.find(L"timeout")!=error.npos)return {L"CONNECTION TIMEOUT",L"The server took too long to respond",
-            L"Check your connection or try again in a moment."};
-        if(error.find(L"Proxy")!=error.npos||error.find(L"proxy")!=error.npos)
-            return {L"PROXY ERROR",L"The proxy couldn't be reached",
-                L"Check your proxy configuration in Settings → System."};
-        if(error.starts_with(L"DNS"))return {L"DNS ERROR",L"We couldn't find that site",
-            L"Check the spelling of the address and your internet connection."};
-        if(error.starts_with(L"TLS"))return {L"SECURE CONNECTION ERROR",L"We couldn't verify a secure connection",
-            L"Check your system date and time or contact the site owner."};
-        if(error.find(L"redirect")!=error.npos)return {L"REDIRECT ERROR",L"We couldn't follow this redirect",
-            L"Try opening the site's main address."};
-        return {L"NETWORK ERROR",L"We couldn't load this page",
-            L"Check your internet connection, then try again."};
-    }
-    switch(response.httpStatus){
-    case 401:return {L"HTTP ERROR",L"Sign-in required",L"The server requires credentials for this page."};
-    case 403:return {L"HTTP ERROR",L"Access denied",L"The server refused access to this page."};
-    case 404:case 410:return {L"HTTP ERROR",L"Page not found",L"The address may have changed or the page may have been removed."};
-    case 408:case 504:return {L"HTTP ERROR",L"The request timed out",L"Try the page again in a moment."};
-    case 429:return {L"HTTP ERROR",L"Too many requests",L"Wait a while before trying again."};
-    default:
-        if(response.httpStatus>=500)return {L"HTTP ERROR",L"The site is temporarily unavailable",L"Try again in a moment."};
-        return {L"HTTP ERROR",L"The site couldn't process this request",L"Check the address or go back to the previous page."};
-    }
+    const auto& error=tab.response->title;
+    if(error==L"Offline")return {L"OFFLINE MODE",L"You're offline",
+        L"Turn off offline mode in Settings → System, then try again."};
+    if(error.find(L"timeout")!=error.npos)return {L"CONNECTION TIMEOUT",L"The server took too long to respond",
+        L"Check your connection or try again in a moment."};
+    if(error.find(L"Proxy")!=error.npos||error.find(L"proxy")!=error.npos)
+        return {L"PROXY ERROR",L"The proxy couldn't be reached",
+            L"Check your proxy configuration in Settings → System."};
+    if(error.starts_with(L"DNS"))return {L"DNS ERROR",L"We couldn't find that site",
+        L"Check the spelling of the address and your internet connection."};
+    if(error.starts_with(L"TLS"))return {L"SECURE CONNECTION ERROR",L"We couldn't verify a secure connection",
+        L"Check your system date and time or contact the site owner."};
+    if(error.find(L"redirect")!=error.npos)return {L"REDIRECT ERROR",L"We couldn't follow this redirect",
+        L"Try opening the site's main address."};
+    return {L"NETWORK ERROR",L"We couldn't load this page",
+        L"Check your internet connection, then try again."};
 }
 }
 
 bool isErrorPage(){
     const auto& tab=tabs[active];
-    return tab.crashed||(tab.response&&tab.response->done.load()&&
-        (tab.response->failed||tab.response->httpStatus>=400));
+    return tab.crashed||(tab.response&&tab.response->done.load()&&tab.response->failed);
 }
 
 void drawErrorPage(HWND window,HDC dc){
@@ -102,9 +88,7 @@ void drawErrorPage(HWND window,HDC dc){
     SelectObject(dc,headingFont);
     text({left,y+px(18),left+px(34),y+px(52)},L"!",accent,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
     SelectObject(dc,ui);
-    std::wstring category=copy.category;
-    if(!tab.crashed&&tab.response->httpStatus>=400)category+=L" "+std::to_wstring(tab.response->httpStatus);
-    text({left+px(46),y+px(18),right,y+px(52)},category.c_str(),accent,DT_SINGLELINE|DT_END_ELLIPSIS|DT_VCENTER);
+    text({left+px(46),y+px(18),right,y+px(52)},copy.category,accent,DT_SINGLELINE|DT_END_ELLIPSIS|DT_VCENTER);
     SelectObject(dc,headingFont);
     text({left,y+px(62),right,y+px(118)},copy.title,ink,DT_WORDBREAK);
     SelectObject(dc,ui);

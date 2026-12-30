@@ -352,7 +352,8 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
         ctx.cache.erase(url);
         if(r.status==304)return;
     }
-    if(r.status>=400&&!page.worker.expired())return;
+    // HTTP error responses can carry a complete site-provided document.
+    // Subresources still apply their own status and MIME checks.
     if(css&&(r.status!=200||type.substr(0,type.find_first_of(L"; \t"))!=L"text/css"))return;
     const auto media=type.substr(0,type.find_first_of(L"; \t"));
     const bool image=imageMedia(media);
