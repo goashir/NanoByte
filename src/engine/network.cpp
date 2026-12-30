@@ -420,7 +420,8 @@ void receiveImage(Page& page,const Work& work){
     std::string bytes;
     if(r.open(work.url,work.priv,L"",false,&work.generation)&&r.status==200){
         auto type=lower(r.header(Header::Type));
-        if(type.substr(0,type.find_first_of(L"; \t"))==L"image/png"){
+        auto media=type.substr(0,type.find_first_of(L"; \t"));
+        if(media==L"image/png"||media==L"image/jpeg"||media==L"image/gif"){
             char buffer[8192];DWORD n=0;
             for(;;){
                 if(page.cancel.stop_requested()||!r.read(buffer,sizeof(buffer),n)||bytes.size()+n>(4u<<20)){
@@ -431,7 +432,7 @@ void receiveImage(Page& page,const Work& work){
             }
             if(!bytes.empty()){
                 auto result=std::make_shared<web::ImageData>();
-                if(web::decodePng(bytes.data(),unsigned(bytes.size()),*result))decoded=std::move(result);
+                if(web::decodeImage(bytes.data(),unsigned(bytes.size()),*result))decoded=std::move(result);
             }
         }
     }

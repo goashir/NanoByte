@@ -90,5 +90,5 @@ public:
     void snapshot(Packet& output);
 };
 bool decodeIcon(const char*,unsigned,std::uint32_t*);
-bool decodePng(const char*,unsigned,ImageData&);
+bool decodeImage(const char*,unsigned,ImageData&);
 }

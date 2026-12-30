@@ -38,7 +38,7 @@ bool decodeIcon(const char* bytes,unsigned size,std::uint32_t* pixels){
                                       nullptr,0,WICBitmapPaletteTypeCustom))&&
         SUCCEEDED(convert->CopyPixels(nullptr,iconSide*4,iconSide*iconSide*4,(BYTE*)pixels));
 }
-bool decodePng(const char* bytes,unsigned size,ImageData& output){
+bool decodeImage(const char* bytes,unsigned size,ImageData& output){
     using Microsoft::WRL::ComPtr;
     output={};
     if(!size||size>(4u<<20))return false;
@@ -57,7 +57,8 @@ bool decodePng(const char* bytes,unsigned size,ImageData& output){
        FAILED(factory->CreateStream(&stream))||
        FAILED(stream->InitializeFromMemory((BYTE*)bytes,size))||
        FAILED(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder))||
-       FAILED(decoder->GetContainerFormat(&format))||format!=GUID_ContainerFormatPng||
+       FAILED(decoder->GetContainerFormat(&format))||
+       (format!=GUID_ContainerFormatPng&&format!=GUID_ContainerFormatJpeg&&format!=GUID_ContainerFormatGif)||
        FAILED(decoder->GetFrame(0,&frame))||FAILED(frame->GetSize(&width,&height))||
        !width||!height||width>32768||height>32768||std::uint64_t(width)*height>(64ull<<20))return false;
     constexpr double pixelLimit=1024.*1024.;
