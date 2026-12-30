@@ -596,6 +596,10 @@ bool supportsCondition(Name condition,unsigned depth=0){
     static constexpr Name lengths[]={"width","height","min-width","max-width","min-height","max-height",
                                      "inline-size","block-size","min-inline-size","max-inline-size",
                                      "min-block-size","max-block-size"};
+    if(property=="border-radius"){
+        auto radius=boxLength(value,16);
+        return value=="inherit"||(radius&&(radius->unit==SizeUnit::Pixels||radius->unit==SizeUnit::Percent));
+    }
     if(std::find(std::begin(lengths),std::end(lengths),property)==std::end(lengths))return false;
     return value=="inherit"||boxLength(value,16).has_value();
 }
@@ -969,6 +973,19 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }
         else if(key=="margin"||key.starts_with("margin-"))sides(item,parent,key,value,true);
         else if(key=="padding"||key.starts_with("padding-"))sides(item,parent,key,value,false);
+        else if(key=="border-radius"){
+            if(value=="inherit"){
+                item.borderRadius=parent.borderRadius;
+                item.borderRadiusPercent=parent.borderRadiusPercent;
+            }else if(value=="initial"||value=="unset"||value=="revert"){
+                item.borderRadius=0;
+                item.borderRadiusPercent=false;
+            }else if(auto radius=boxLength(value,item.size);
+                     radius&&(radius->unit==SizeUnit::Pixels||radius->unit==SizeUnit::Percent)){
+                item.borderRadius=std::clamp(radius->value,0.f,4096.f);
+                item.borderRadiusPercent=radius->unit==SizeUnit::Percent;
+            }
+        }
         else if(key=="border-color")item.borderColor=color(value,item.color);
         else if(key=="border-width")item.border=length(value,item.size);
         else if(key=="border"){

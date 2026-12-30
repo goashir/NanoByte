@@ -787,10 +787,29 @@ struct Layout {
     void paint(const Document& doc,float first,float last){
         auto target=graphics.target.Get();
         target->Clear(rgba(paper));
+        auto roundedRect=[](const Item& style,D2D1_RECT_F rect){
+            const float width=std::max(0.f,rect.right-rect.left),height=std::max(0.f,rect.bottom-rect.top);
+            const float x=style.borderRadiusPercent?width*style.borderRadius*.01f:style.borderRadius;
+            const float y=style.borderRadiusPercent?height*style.borderRadius*.01f:style.borderRadius;
+            return D2D1_ROUNDED_RECT{rect,std::clamp(x,0.f,width*.5f),std::clamp(y,0.f,height*.5f)};
+        };
+        auto pushRoundedClip=[&](const Item& style,D2D1_RECT_F rect,
+                                 ComPtr<ID2D1RoundedRectangleGeometry>& geometry,
+                                 ComPtr<ID2D1Layer>& layer){
+            auto rounded=roundedRect(style,rect);
+            if(rounded.radiusX<=0||rounded.radiusY<=0)return false;
+            if(FAILED(graphics.factory->CreateRoundedRectangleGeometry(rounded,geometry.GetAddressOf()))||
+               FAILED(target->CreateLayer(nullptr,layer.GetAddressOf())))return false;
+            target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry.Get()),layer.Get());
+            return true;
+        };
         for(auto& box:boxes){
             if(box.y+box.height<first||box.y>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
+            ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
+            ComPtr<ID2D1Layer> roundedLayer;
+            const bool rounded=pushRoundedClip(s,rect,roundedGeometry,roundedLayer);
             if(s.backgroundKind!=BackgroundKind::Solid||s.background)fillBackground(s,rect);
             paintBackgroundImage(doc,s,rect);
             if(s.image.length||s.imageAlt.length){
@@ -807,7 +826,12 @@ struct Layout {
                         target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),rect,
                                          brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
-                if(s.border)if(auto b=brush(s.borderColor))target->DrawRectangle(rect,b,float(s.border));
+                if(s.border)if(auto b=brush(s.borderColor)){
+                    auto rounded=roundedRect(s,rect);
+                    if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,b,float(s.border));
+                    else target->DrawRectangle(rect,b,float(s.border));
+                }
+                if(rounded)target->PopLayer();
                 continue;
             }
             if(s.border){
@@ -819,7 +843,9 @@ struct Layout {
                     }else{
                         float half=s.border*.5f;
                         rect.left+=half;rect.right-=half;rect.top+=half;rect.bottom-=half;
-                        target->DrawRectangle(rect,b,float(s.border));
+                        auto rounded=roundedRect(s,rect);
+                        if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,b,float(s.border));
+                        else target->DrawRectangle(rect,b,float(s.border));
                     }
                 }
             }
@@ -860,6 +886,7 @@ struct Layout {
                     target->DrawLine(D2D1::Point2F(right,center+2),D2D1::Point2F(right+4,center-2),b,1.5f);
                 }
             }
+            if(rounded)target->PopLayer();
             if(doc.focusedControl==unsigned(&s-doc.items.data())&&s.control!=Control::None){
                 if(auto b=brush(0xff9b6bff))
                     target->DrawRectangle(D2D1::RectF(box.x-2,box.y-2,box.x+box.width+2,box.y+box.height+2),b,2);
@@ -935,6 +962,9 @@ struct Layout {
                     line.x+hit.left+hit.width,line.y+hit.top+hit.height);
                 auto borderBox=D2D1::RectF(outer.left+run.item->margin[3],outer.top+run.item->margin[0],
                     outer.right-run.item->margin[1],outer.bottom-run.item->margin[2]);
+                ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
+                ComPtr<ID2D1Layer> roundedLayer;
+                const bool rounded=pushRoundedClip(*run.item,borderBox,roundedGeometry,roundedLayer);
                 if(run.item->backgroundKind!=BackgroundKind::Solid||run.item->background)fillBackground(*run.item,borderBox);
                 paintBackgroundImage(doc,*run.item,borderBox);
                 auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
@@ -949,7 +979,12 @@ struct Layout {
                         target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),imageRect,
                                          brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
-                if(run.item->border)if(auto edge=brush(run.item->borderColor))target->DrawRectangle(borderBox,edge,float(run.item->border));
+                if(run.item->border)if(auto edge=brush(run.item->borderColor)){
+                    auto rounded=roundedRect(*run.item,borderBox);
+                    if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,edge,float(run.item->border));
+                    else target->DrawRectangle(borderBox,edge,float(run.item->border));
+                }
+                if(rounded)target->PopLayer();
             }
         }
         if(doc.focusedLink)if(auto outline=brush(0xff9b6bff)){
