@@ -292,6 +292,58 @@ LinearSrgb oklabToLinearSrgb(double lightness,double a,double b){
             -1.2684380046*l3+2.6097574011*m3-.3413193965*s3,
             -.0041960863*l3-.7034186147*m3+1.7076147010*s3};
 }
+struct PolarSrgb{double hue=0.,first=0.,second=0.;bool hueMissing=false;};
+PolarSrgb srgbToHsl(const LinearSrgb& rgb){
+    const double maximum=std::max({rgb[0],rgb[1],rgb[2]});
+    const double minimum=std::min({rgb[0],rgb[1],rgb[2]});
+    const double delta=maximum-minimum,lightness=(maximum+minimum)*.5;
+    PolarSrgb result{};
+    result.second=lightness;
+    result.hueMissing=delta<=1e-12;
+    if(!result.hueMissing){
+        if(maximum==rgb[0])result.hue=60.*std::fmod((rgb[1]-rgb[2])/delta,6.);
+        else if(maximum==rgb[1])result.hue=60.*((rgb[2]-rgb[0])/delta+2.);
+        else result.hue=60.*((rgb[0]-rgb[1])/delta+4.);
+        if(result.hue<0.)result.hue+=360.;
+        result.first=delta/(1.-std::abs(2.*lightness-1.));
+    }
+    return result;
+}
+PolarSrgb srgbToHwb(const LinearSrgb& rgb){
+    const double maximum=std::max({rgb[0],rgb[1],rgb[2]});
+    const double minimum=std::min({rgb[0],rgb[1],rgb[2]});
+    const auto hsl=srgbToHsl(rgb);
+    return {hsl.hue,minimum,1.-maximum,hsl.hueMissing};
+}
+LinearSrgb hslToSrgb(double hue,double saturation,double lightness){
+    hue=std::fmod(hue,360.);
+    if(hue<0.)hue+=360.;
+    saturation=std::clamp(saturation,0.,1.);
+    lightness=std::clamp(lightness,0.,1.);
+    const double chroma=(1.-std::abs(2.*lightness-1.))*saturation;
+    const double x=chroma*(1.-std::abs(std::fmod(hue/60.,2.)-1.));
+    const double match=lightness-chroma*.5;
+    LinearSrgb rgb{};
+    if(hue<60.)rgb={chroma,x,0.};
+    else if(hue<120.)rgb={x,chroma,0.};
+    else if(hue<180.)rgb={0.,chroma,x};
+    else if(hue<240.)rgb={0.,x,chroma};
+    else if(hue<300.)rgb={x,0.,chroma};
+    else rgb={chroma,0.,x};
+    for(auto& channel:rgb)channel+=match;
+    return rgb;
+}
+LinearSrgb hwbToSrgb(double hue,double whiteness,double blackness){
+    whiteness=std::clamp(whiteness,0.,1.);
+    blackness=std::clamp(blackness,0.,1.);
+    if(whiteness+blackness>=1.){
+        const double gray=whiteness/(whiteness+blackness);
+        return {gray,gray,gray};
+    }
+    auto rgb=hslToSrgb(hue,1.,.5);
+    for(auto& channel:rgb)channel=channel*(1.-whiteness-blackness)+whiteness;
+    return rgb;
+}
 bool inSrgbGamut(const LinearSrgb& rgb){
     return std::all_of(rgb.begin(),rgb.end(),[](double value){
         return std::isfinite(value)&&value>=0.&&value<=1.;
@@ -374,15 +426,29 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
         std::vector<Name> parts;
         if(!splitTopLevel(s.substr(open+1,s.size()-open-2),parts)||parts.empty())return fallback;
         Name space="oklab";
+        Name hueMethod="shorter";
         const Name method=parts.front();
         if(method.size()>2&&method.substr(0,2)=="in"&&
            (method[2]==' '||method[2]=='\t'||method[2]=='\r'||method[2]=='\n'||method[2]=='\f')){
-            space=trim(method.substr(2));
-            if(space!="srgb"&&space!="srgb-linear"&&space!="oklab")return fallback;
+            const Name methodValue=trim(method.substr(2));
+            const auto separator=methodValue.find_first_of(" \t\r\n\f");
+            space=separator==Name::npos?methodValue:methodValue.substr(0,separator);
+            if(space!="srgb"&&space!="srgb-linear"&&space!="oklab"&&space!="hsl"&&space!="hwb")
+                return fallback;
+            if(separator!=Name::npos){
+                const Name interpolation=trim(methodValue.substr(separator));
+                const auto hueSeparator=interpolation.find_first_of(" \t\r\n\f");
+                if(hueSeparator==Name::npos||trim(interpolation.substr(hueSeparator))!="hue")return fallback;
+                const Name direction=interpolation.substr(0,hueSeparator);
+                if(direction!="shorter"&&direction!="longer"&&direction!="increasing"&&direction!="decreasing")
+                    return fallback;
+                if(space!="hsl"&&space!="hwb")return fallback;
+                hueMethod=direction;
+            }
             parts.erase(parts.begin());
         }
         if(parts.empty()||parts.size()>64)return fallback;
-        struct MixColor{LinearSrgb components{};double alpha=1.,weight=0.;bool hasWeight=false;};
+        struct MixColor{LinearSrgb components{};double alpha=1.,weight=0.;bool hasWeight=false,hueMissing=false;};
         std::vector<MixColor> colors;
         colors.reserve(parts.size());
         double specifiedTotal=0.;
@@ -435,8 +501,21 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
             const double alpha=double((packed>>24)&255u)/255.;
             LinearSrgb encoded={double((packed>>16)&255u)/255.,double((packed>>8)&255u)/255.,double(packed&255u)/255.};
             LinearSrgb linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
-            LinearSrgb components=space=="srgb"?encoded:space=="srgb-linear"?linear:linearSrgbToOklab(linear);
-            colors.push_back({components,alpha,weight,hasWeight});
+            LinearSrgb components{};
+            bool hueMissing=false;
+            if(space=="srgb")components=encoded;
+            else if(space=="srgb-linear")components=linear;
+            else if(space=="oklab")components=linearSrgbToOklab(linear);
+            else if(space=="hsl"){
+                const auto polar=srgbToHsl(encoded);
+                components={polar.hue,polar.first,polar.second};
+                hueMissing=polar.hueMissing;
+            }else{
+                const auto polar=srgbToHwb(encoded);
+                components={polar.hue,polar.first,polar.second};
+                hueMissing=polar.hueMissing;
+            }
+            colors.push_back({components,alpha,weight,hasWeight,hueMissing});
             if(hasWeight)specifiedTotal+=weight;
             else ++missingWeights;
         }
@@ -451,33 +530,67 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
         const double alphaMultiplier=std::min(total/100.,1.);
         if(total>100.){
             for(auto& entry:colors)entry.weight*=100./total;
-            total=100.;
         }
         if(total<=0.){
             for(auto& entry:colors)entry.weight=1.;
-            total=double(colors.size());
         }
-        double alphaSum=0.;
-        LinearSrgb premultiplied{};
-        LinearSrgb unpremultipliedFallback{};
-        for(const auto& entry:colors){
-            const double weightedAlpha=entry.weight*entry.alpha;
-            alphaSum+=weightedAlpha;
-            for(size_t channel=0;channel<3;++channel){
-                premultiplied[channel]+=entry.components[channel]*weightedAlpha;
-                unpremultipliedFallback[channel]+=entry.components[channel]*entry.weight;
+        const bool polar=space=="hsl"||space=="hwb";
+        const auto mixPair=[&](const MixColor& first,const MixColor& second,double progress){
+            MixColor mixed{};
+            mixed.weight=first.weight+second.weight;
+            mixed.alpha=first.alpha*(1.-progress)+second.alpha*progress;
+            mixed.hueMissing=first.hueMissing&&second.hueMissing;
+            size_t firstInterpolated=0;
+            if(polar){
+                double h1=first.components[0],h2=second.components[0];
+                if(first.hueMissing&&!second.hueMissing)h1=h2;
+                else if(!first.hueMissing&&second.hueMissing)h2=h1;
+                else if(first.hueMissing&&second.hueMissing)h1=h2=0.;
+                const double delta=h2-h1;
+                if(hueMethod=="shorter"){
+                    if(delta>180.)h1+=360.;
+                    else if(delta< -180.)h2+=360.;
+                }else if(hueMethod=="longer"){
+                    if(delta>0.&&delta<180.)h1+=360.;
+                    else if(delta> -180.&&delta<=0.)h2+=360.;
+                }else if(hueMethod=="increasing"){
+                    if(h2<h1)h2+=360.;
+                }else if(hueMethod=="decreasing"){
+                    if(h1<h2)h1+=360.;
+                }
+                mixed.components[0]=std::fmod(h1+(h2-h1)*progress,360.);
+                if(mixed.components[0]<0.)mixed.components[0]+=360.;
+                firstInterpolated=1;
             }
+            // Hue stays angular; the remaining components use premultiplied alpha.
+            for(size_t channel=firstInterpolated;channel<3;++channel){
+                const double premultiplied=first.components[channel]*first.alpha*(1.-progress)+
+                                           second.components[channel]*second.alpha*progress;
+                mixed.components[channel]=mixed.alpha>0.?premultiplied/mixed.alpha:premultiplied;
+            }
+            if(polar){
+                if(space=="hsl")mixed.hueMissing=mixed.hueMissing||mixed.components[1]<=1e-12||
+                    mixed.components[2]<=0.||mixed.components[2]>=1.;
+                else mixed.hueMissing=mixed.hueMissing||mixed.components[1]+mixed.components[2]>=1.-1e-12;
+            }
+            return mixed;
+        };
+        MixColor mixed=colors.front();
+        for(size_t i=1;i<colors.size();++i){
+            const double combined=mixed.weight+colors[i].weight;
+            mixed=mixPair(mixed,colors[i],combined>0.?colors[i].weight/combined:.5);
         }
-        LinearSrgb mixed{};
-        if(alphaSum>0.)for(size_t channel=0;channel<3;++channel)mixed[channel]=premultiplied[channel]/alphaSum;
-        else for(size_t channel=0;channel<3;++channel)mixed[channel]=unpremultipliedFallback[channel]/total;
-        const double alpha=std::clamp(alphaSum/total*alphaMultiplier,0.,1.);
+        const double alpha=std::clamp(mixed.alpha*alphaMultiplier,0.,1.);
         LinearSrgb encoded{};
         if(space=="srgb"){
-            encoded=mixed;
+            encoded=mixed.components;
+        }else if(space=="hsl"){
+            encoded=hslToSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
+        }else if(space=="hwb"){
+            encoded=hwbToSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
         }else{
-            LinearSrgb linear=space=="srgb-linear"?mapToSrgbGamut(mixed):
-                mapToSrgbGamut(oklabToLinearSrgb(mixed[0],mixed[1],mixed[2]));
+            LinearSrgb linear=space=="srgb-linear"?mapToSrgbGamut(mixed.components):
+                mapToSrgbGamut(oklabToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]));
             for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
         }
         auto byte=[](double value){return unsigned(std::round(std::clamp(value,0.,1.)*255.));};
