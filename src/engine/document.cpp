@@ -51,9 +51,10 @@ Span Writer::putUrl(std::wstring_view url){
     if(url.size()>charLimit-out.meta.used){out.meta.limited=1;return {};}
     return put(url);
 }
-Span Writer::putUrlReference(Name reference){
+Span Writer::putUrlReference(Name reference,const lxb_css_rule_t* group){
     if(!resolveUrl||reference.empty()||reference.size()>4096)return {};
-    auto url=resolveUrl(reference);
+    auto base=urlBases.find(group);
+    auto url=resolveUrl(reference,base==urlBases.end()?std::wstring_view{}:std::wstring_view(base->second));
     return url.empty()?Span{}:putUrl(url);
 }
 bool Writer::emit(Item item){
@@ -63,11 +64,12 @@ bool Writer::emit(Item item){
 }
 namespace {
 struct Urls {
+    std::string source;
     lxb_url_parser_t parser{};
     lxb_url_t *base=nullptr,*origin=nullptr;
-    explicit Urls(Name url){
+    explicit Urls(Name url):source(url){
         if(lxb_url_parser_init(&parser,nullptr)!=LXB_STATUS_OK)throw std::bad_alloc();
-        origin=base=lxb_url_parse(&parser,nullptr,bytes(url),url.size());
+        origin=base=lxb_url_parse(&parser,nullptr,bytes(source),source.size());
     }
     ~Urls(){lxb_url_parser_memory_destroy(&parser);lxb_url_parser_destroy(&parser,false);}
     lxb_url_t* resolve(Name ref,lxb_url_t* from){
@@ -182,6 +184,7 @@ struct Tree {
     Urls urls;
     double targetDensity=1;
     double viewportWidth=1280;
+    std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
     unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0,formScanNodes=0;
@@ -190,7 +193,14 @@ struct Tree {
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
     Tree(Packet& packet,Name url,float density,float width):writer{packet},urls(url),
         targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){
-        writer.resolveUrl=[this](Name reference){return urls.target(reference);};
+        writer.resolveUrl=[this](Name reference,std::wstring_view base){
+            if(base.empty())return urls.target(reference);
+            auto key=std::wstring(base);
+            auto found=stylesheetUrls.find(key);
+            if(found==stylesheetUrls.end())
+                found=stylesheetUrls.emplace(key,std::make_unique<Urls>(utf8(base))).first;
+            return found->second->target(reference);
+        };
     }
     static Name trimSize(Name value){
         while(!value.empty()&&(value.front()==' '||value.front()=='\t'||value.front()=='\r'||value.front()=='\n'||value.front()=='\f'))value.remove_prefix(1);
@@ -745,9 +755,10 @@ struct Tree {
     }
 };
 }
-void display(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth){
+void display(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth,
+             const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& sheetBases){
     Tree tree(packet,url,density,viewportWidth);
-    tree.writer.indexSheets(doc);
+    tree.writer.indexSheets(doc,sheetBases);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
     packet.meta.title=tree.writer.put(wide(str(title,std::min<size_t>(length,2048))));
@@ -770,6 +781,7 @@ struct Parser::State {
     float viewportWidth=1280.f;
     bool html=false,complete=false;
     lxb_html_document_t* doc=nullptr;
+    std::unordered_map<const lxb_css_stylesheet_t*,std::wstring> sheetBases;
     struct SheetLink {size_t index;std::wstring href;};
     std::vector<SheetLink> links;
     const lxb_encoding_data_t* encoding=nullptr;
@@ -817,6 +829,7 @@ struct Parser::State {
             auto sheet=lxb_css_stylesheet_create(css->memory);
             if(!sheet)throw std::bad_alloc();
             if(lxb_css_stylesheet_parse(sheet,css->parser,bytes(data),data.size()))continue;
+            sheetBases.emplace(sheet,links[i].href);
             auto position=std::min(links[i].index+inserted,lexbor_array_length(css->stylesheets));
             if(lexbor_array_insert(css->stylesheets,position,sheet))throw std::bad_alloc();
             ++inserted;
@@ -919,7 +932,7 @@ void Parser::snapshot(Packet& output){
     output.meta.encoding=writer.put(wide(reinterpret_cast<const char*>(state->encoding->name)));
     output.meta.pendingStyles=unsigned(state->links.size());
     for(size_t i=0;i<state->links.size();++i)output.meta.sheets[i]=writer.putUrl(state->links[i].href);
-    if(state->html)display(output,state->doc,state->url,state->density,state->viewportWidth);
+    if(state->html)display(output,state->doc,state->url,state->density,state->viewportWidth,state->sheetBases);
     else {
         Item text;
         text.text=writer.put(state->plain);

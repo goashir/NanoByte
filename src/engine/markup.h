@@ -21,11 +21,12 @@ std::string utf8(std::wstring_view);
 struct Writer {
     Packet& out;
     std::unordered_map<const lxb_css_rule_t*,size_t> order{};
-    std::function<std::wstring(Name)> resolveUrl;
-    void indexSheets(lxb_html_document_t*);
+    std::unordered_map<const lxb_css_rule_t*,std::wstring> urlBases{};
+    std::function<std::wstring(Name,std::wstring_view)> resolveUrl;
+    void indexSheets(lxb_html_document_t*,const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>&);
     Span put(std::wstring_view);
     Span putUrl(std::wstring_view);
-    Span putUrlReference(Name);
+    Span putUrlReference(Name,const lxb_css_rule_t*);
     bool emit(Item);
 };
 struct Style {

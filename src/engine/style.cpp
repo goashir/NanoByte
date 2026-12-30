@@ -363,17 +363,45 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
     put(2,values[n>2?2:0]);put(3,values[n>3?3:n>1?1:0]);
 }
 }
-void Writer::indexSheets(lxb_html_document_t* doc){
+namespace {
+void indexRuleList(Writer& writer,lxb_css_rule_list_t* list,size_t& order,
+                   const std::wstring* base,unsigned depth=0){
+    if(!list||depth>64)return;
+    for(auto rule=list->first;rule;rule=rule->next){
+        lxb_css_rule_list_t* nested=nullptr;
+        lxb_css_rule_declaration_list_t* declarations=nullptr;
+        if(rule->type==LXB_CSS_RULE_STYLE){
+            auto style=lxb_css_rule_style(rule);
+            declarations=style->declarations;
+            nested=style->child;
+        }else if(rule->type==LXB_CSS_RULE_BAD_STYLE){
+            auto style=lxb_css_rule_bad_style(rule);
+            declarations=style->declarations;
+            nested=style->child;
+        }else if(rule->type==LXB_CSS_RULE_AT_RULE){
+            auto at=lxb_css_rule_at(rule);
+            if(at->type==LXB_CSS_AT_RULE__UNDEF&&at->u.undef)nested=at->u.undef->block;
+            else if(at->type==LXB_CSS_AT_RULE__CUSTOM&&at->u.custom)nested=at->u.custom->block;
+            else if(at->type==LXB_CSS_AT_RULE_MEDIA&&at->u.media)nested=at->u.media->block;
+        }
+        if(declarations){
+            auto key=&declarations->rule;
+            writer.order.emplace(key,++order);
+            if(base)writer.urlBases.emplace(key,*base);
+        }
+        indexRuleList(writer,nested,order,base,depth+1);
+    }
+}
+}
+void Writer::indexSheets(lxb_html_document_t* doc,
+                         const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& bases){
     auto sheets=doc->dom_document.css->stylesheets;
     size_t next=0;
     for(size_t i=0;i<lexbor_array_length(sheets);++i){
         auto sheet=static_cast<lxb_css_stylesheet_t*>(lexbor_array_get(sheets,i));
         if(!sheet||!sheet->root||sheet->root->type!=LXB_CSS_RULE_LIST)continue;
-        for(auto rule=lxb_css_rule_list(sheet->root)->first;rule;rule=rule->next){
-            if(rule->type!=LXB_CSS_RULE_STYLE)continue;
-            auto declarations=lxb_css_rule_style(rule)->declarations;
-            if(declarations)order.emplace(&declarations->rule,++next);
-        }
+        auto base=bases.find(sheet);
+        indexRuleList(*this,lxb_css_rule_list(sheet->root),next,base==bases.end()?nullptr:&base->second);
     }
 }
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
@@ -529,7 +557,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="none"){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage={};}
             else if(value.starts_with("linear-gradient("))linearGradient(rule.value,item,false);
             else if(auto reference=cssUrl(rule.value)){
-                auto image=writer.putUrlReference(*reference);
+                auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}
             }
         }
@@ -543,7 +571,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }
         else if(key=="background"&&value.starts_with("url(")){
             if(auto reference=cssUrl(rule.value)){
-                auto image=writer.putUrlReference(*reference);
+                auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){
                     item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;
                     item.backgroundRepeat=true;item.backgroundSize=BackgroundSize::Auto;
