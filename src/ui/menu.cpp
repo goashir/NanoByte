@@ -259,7 +259,7 @@ LRESULT CALLBACK proc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     return DefWindowProc(window,msg,wp,lp);
 }
 }
-int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,bool alignRight){
+int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,bool alignRight,int initial){
     using namespace actionMenu;
     WNDCLASS wc{};
     wc.hInstance=GetModuleHandle(nullptr);
@@ -301,6 +301,7 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
     if(fade) popup.offset=-float(px(7));
     ShowWindow(window,SW_SHOWNOACTIVATE);
     UpdateWindow(window);
+    if(l.enabled(initial))popup.select(window,initial);
     SetCapture(window);
     MSG m{};
     while(!popup.done&&GetCapture()==window){
@@ -308,19 +309,34 @@ int trackPopup(HWND owner,POINT anchor,std::vector<MenuRow> entries,int size,boo
         if(status<=0){if(!status) PostQuitMessage(int(m.wParam)); break;}
         if(m.message==WM_KEYDOWN||m.message==WM_SYSKEYDOWN){
             if(m.wParam==VK_ESCAPE||m.message==WM_SYSKEYDOWN) break;
-            if(m.wParam==VK_RETURN&&l.enabled(popup.hot)){
+            if((m.wParam==VK_RETURN||m.wParam==VK_SPACE)&&l.enabled(popup.hot)){
                 popup.result=l.rows[popup.hot].command;
                 break;
             }
-            if(m.wParam==VK_UP||m.wParam==VK_DOWN){
-                int dir=m.wParam==VK_UP?-1:1;
+            if(m.wParam==VK_HOME||m.wParam==VK_END){
+                int dir=m.wParam==VK_HOME?1:-1;
+                int next=m.wParam==VK_HOME?0:int(l.rows.size())-1;
+                for(int n=0;n<int(l.rows.size());++n,next+=dir)
+                    if(l.enabled(next)){popup.select(window,next);break;}
+            }else if(m.wParam==VK_UP||m.wParam==VK_DOWN||m.wParam==VK_PRIOR||m.wParam==VK_NEXT){
+                int dir=m.wParam==VK_UP||m.wParam==VK_PRIOR?-1:1;
+                int steps=m.wParam==VK_PRIOR||m.wParam==VK_NEXT?5:1;
                 int next=popup.hot;
-                if(next<0&&dir<0) next=0;
+                if(next<0&&dir<0)next=0;
                 int total=int(l.rows.size());
-                for(int n=0;n<total;++n){
-                    next=(next+dir+total)%total;
-                    if(l.enabled(next)){ popup.select(window,next); break; }
+                if(total<=0)continue;
+                bool moved=false;
+                for(int step=0;step<steps;++step){
+                    int candidate=next;
+                    bool found=false;
+                    for(int n=0;n<total;++n){
+                        candidate=(candidate+dir+total)%total;
+                        if(l.enabled(candidate)){next=candidate;found=true;break;}
+                    }
+                    if(!found)break;
+                    moved=true;
                 }
+                if(moved)popup.select(window,next);
             }
             continue;
         }

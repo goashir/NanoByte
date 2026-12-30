@@ -1242,7 +1242,10 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(key==VK_SPACE&&(item.control==web::Control::Checkbox||item.control==web::Control::Radio)){
         if(activateFormControl(int(doc.focusedControl))){InvalidateRect(window,nullptr,FALSE);return true;}
     }
-    if((key==VK_RETURN||key==VK_SPACE)&&item.control==web::Control::Select){
+    bool selectNavigation=key==VK_UP||key==VK_DOWN||key==VK_HOME||key==VK_END||
+                          key==VK_PRIOR||key==VK_NEXT;
+    if(item.control==web::Control::Select&&
+       ((key==VK_RETURN||key==VK_SPACE)||((item.flags&web::Multiple)&&selectNavigation))){
         if(!ensureFocusedControlVisible(window,doc,int(doc.focusedControl)))return true;
         for(const auto& box:doc.layout->boxes)if(box.style==&item){
             int top=full?0:(header?px(bookmarksBar?128:96):0);
@@ -1525,18 +1528,23 @@ bool openSelectMenu(HWND window,int selectIndex,int x,int y){
     constexpr size_t visibleLimit=24;
     auto count=std::min(options.size(),visibleLimit);
     rows.reserve(count+(options.size()>count));
+    int initial=-1,firstEnabled=-1;
     for(size_t i=0;i<count;++i){
         auto index=options[i];
         auto label=std::wstring(doc->read(doc->items[index].text));
         if(label.size()>130)label=label.substr(0,127)+L"...";
         bool checked=multiple?(doc->items[index].flags&web::Checked):index==selected;
+        bool disabled=doc->items[index].flags&web::Disabled;
+        if(firstEnabled<0&&!disabled)firstEnabled=int(i);
+        if(initial<0&&checked&&!disabled)initial=int(i);
         rows.push_back({int(index+1),checked?L"\u2713  "+label:L"    "+label,L"",
-                        bool(doc->items[index].flags&web::Disabled)});
+                        disabled});
     }
+    if(initial<0)initial=firstEnabled;
     if(options.size()>count)rows.push_back({-1,L"More options are outside this preview",L""});
     POINT anchor{x,y};
     ClientToScreen(window,&anchor);
-    auto command=trackPopup(window,anchor,std::move(rows),230);
+    auto command=trackPopup(window,anchor,std::move(rows),230,false,initial);
     if(command>0)selectFormOption(selectIndex,command-1);
     if(command>0)InvalidateRect(window,nullptr,FALSE);
     return true;
