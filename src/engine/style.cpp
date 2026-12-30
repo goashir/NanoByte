@@ -34,6 +34,24 @@ std::optional<unsigned> fontWeightValue(Name raw){
     if(error!=std::errc{}||end!=raw.data()+raw.size()||weight<1||weight>1000)return {};
     return weight;
 }
+std::optional<unsigned> fontStretchValue(Name raw){
+    const auto normalized=lower(trim(raw));
+    raw=normalized;
+    constexpr Name keywords[]={"ultra-condensed","extra-condensed","condensed","semi-condensed",
+                               "normal","semi-expanded","expanded","extra-expanded","ultra-expanded"};
+    if(auto found=std::find(std::begin(keywords),std::end(keywords),raw);found!=std::end(keywords))
+        return unsigned(found-std::begin(keywords))+1;
+    std::string value(raw);
+    char* end=nullptr;
+    double percent=std::strtod(value.c_str(),&end);
+    if(end==value.c_str()||!std::isfinite(percent)||trim(end)!="%")return {};
+    if(percent<50.||percent>200.)return {};
+    constexpr double widths[]={50.,62.5,75.,87.5,100.,112.5,125.,150.,200.};
+    unsigned nearest=0;
+    for(unsigned i=1;i<std::size(widths);++i)
+        if(std::abs(widths[i]-percent)<std::abs(widths[nearest]-percent))nearest=i;
+    return nearest+1;
+}
 std::optional<BoxLength> boxLength(Name raw,int em){
     if(raw=="auto"||raw=="none"||raw=="initial"||raw=="unset"||raw=="revert")return BoxLength{};
     double value=0;
@@ -521,7 +539,7 @@ std::string variable(Element* element,Name expr,unsigned depth=0){
     return comma==expr.npos?std::string{}:variable(element,expr.substr(comma+1),depth+1);
 }
 void expandFont(const Rule& rule,std::vector<Rule>& out){
-    Name rest=trim(rule.value),weight="normal",style="normal";
+    Name rest=trim(rule.value),weight="normal",stretch="normal",style="normal";
     auto word=[&]{
         auto end=rest.find_first_of(" \t\r\n/");
         auto part=rest.substr(0,end);
@@ -533,6 +551,10 @@ void expandFont(const Rule& rule,std::vector<Rule>& out){
         if(token=="normal")continue;
         if(token=="italic"||token=="oblique"){style=token;continue;}
         if(token=="bold"||token=="bolder"||token=="lighter"||fontWeightValue(token)){weight=token;continue;}
+        if(token=="ultra-condensed"||token=="extra-condensed"||token=="condensed"||token=="semi-condensed"||
+           token=="semi-expanded"||token=="expanded"||token=="extra-expanded"||token=="ultra-expanded"){
+            stretch=token;continue;
+        }
         if(!token.ends_with("px")&&!token.ends_with("em")&&!token.ends_with("pt")&&!token.ends_with('%'))return;
         Name lineHeight="normal";
         if(rest.starts_with('/')){
@@ -546,7 +568,7 @@ void expandFont(const Rule& rule,std::vector<Rule>& out){
         auto add=[&](const char* key,Name value){
             out.push_back({key,std::string(value),rule.priority,rule.group,rule.position});
         };
-        add("font-weight",weight);add("font-style",style);add("font-size",token);
+        add("font-weight",weight);add("font-stretch",stretch);add("font-style",style);add("font-size",token);
         add("line-height",lineHeight);add("font-family",rest);
         return;
     }
@@ -637,6 +659,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="start"||value=="end"||value=="inherit"||value=="initial"||value=="unset"||value=="revert";
     if(property=="font-weight")return value=="normal"||value=="bold"||value=="bolder"||value=="lighter"||
         value=="inherit"||value=="initial"||value=="unset"||value=="revert"||fontWeightValue(value).has_value();
+    if(property=="font-stretch")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        fontStretchValue(value).has_value();
     if(property=="letter-spacing")return value=="normal"||value=="inherit"||value=="initial"||
         value=="unset"||value=="revert"||spacingLength(value,16).has_value();
     if(property=="word-spacing")return value=="normal"||value=="inherit"||value=="initial"||
@@ -728,6 +752,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.lineHeight=parent.lineHeight;
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.fontWeight=parent.fontWeight;
+    item.fontStretch=parent.fontStretch;
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
     auto dir=lower(attr(e,"dir"));
@@ -1021,6 +1046,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.fontWeight=*weight;
                 flag(item,Bold,false);
             }
+        }
+        else if(key=="font-stretch"){
+            if(value=="inherit"||value=="unset")item.fontStretch=parent.fontStretch;
+            else if(value=="initial"||value=="revert")item.fontStretch=5;
+            else if(auto stretch=fontStretchValue(value))item.fontStretch=*stretch;
         }
         else if(key=="font-style")flag(item,Italic,value=="italic"||value=="oblique");
         else if(key=="font-family"){
