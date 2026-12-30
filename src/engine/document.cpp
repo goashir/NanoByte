@@ -98,14 +98,14 @@ Name tag(Element* element){
     auto value=lxb_dom_element_local_name(element,&n);
     return str(value,n);
 }
-void appendOptionText(lxb_dom_node_t* node,std::string& value){
-    if(!node)return;
+void appendOptionText(lxb_dom_node_t* node,std::string& value,unsigned depth=0){
+    if(!node||depth>domDepthLimit)return;
     if(node->type==LXB_DOM_NODE_TYPE_TEXT){
         auto& data=lxb_dom_interface_character_data(node)->data;
         value.append(str(data.data,data.length));
         return;
     }
-    for(auto child=node->first_child;child;child=child->next)appendOptionText(child,value);
+    for(auto child=node->first_child;child;child=child->next)appendOptionText(child,value,depth+1);
 }
 std::string optionLabel(lxb_dom_node_t* option){
     std::string raw,result;
@@ -252,7 +252,7 @@ struct Tree {
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
-    unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0,formScanNodes=0;
+    unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
@@ -319,23 +319,10 @@ struct Tree {
             return found->second->target(reference);
         };
     }
-    std::uint32_t domId(const lxb_dom_node_t* node){
+    DomNodeId domId(const lxb_dom_node_t* node) const{
         if(!node)return 0;
-        auto parent=node->parent;
-        auto parentId=parent&&(parent->type==LXB_DOM_NODE_TYPE_ELEMENT||parent->type==LXB_DOM_NODE_TYPE_DOCUMENT)?domId(parent):0;
-        auto previousSibling=node->prev?domId(node->prev):0;
-        std::uint32_t id=0;
-        if(auto found=domIds.find(node);found!=domIds.end())id=found->second;
-        else{
-            if(!nextDomId||nextDomId>domNodeLimit)return 0;
-            id=nextDomId++;
-            domIds.emplace(node,id);
-        }
-        if(id<domRecorded.size()&&!domRecorded[id]&&writer.out.meta.domCount<domNodeLimit){
-            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId,domFingerprint(node),domNodeKind(node),previousSibling};
-            domRecorded[id]=1;
-        }
-        return id;
+        auto found=domIds.find(node);
+        return found!=domIds.end()&&domRecorded[found->second]?found->second:0;
     }
     std::uint32_t domParentId(const lxb_dom_node_t* node){
         auto parent=node?node->parent:nullptr;
@@ -486,9 +473,19 @@ struct Tree {
         if(selected.empty())selected=bestWidthAbove.empty()?bestWidthBelow:bestWidthAbove;
         return selected.empty()?L"":urls.target(selected);
     }
-    void indexDomAndForms(lxb_dom_node_t* node,unsigned depth=0,bool formsAllowed=true){
-        if(!node||depth>domDepthLimit||++formScanNodes>domNodeLimit)return;
-        domId(node);
+    // Emit in tree order. IDs survive snapshots, but a new node may precede an older one.
+    DomNodeId indexDomAndForms(lxb_dom_node_t* node,DomNodeId parent=0,DomNodeId previous=0,
+                               unsigned depth=0,bool formsAllowed=true){
+        auto& packet=writer.out;
+        if(!node||depth>domDepthLimit+1||packet.meta.domCount>=domNodeLimit)return 0;
+        auto found=domIds.find(node);
+        if(found==domIds.end()){
+            if(nextDomId>domNodeLimit)return 0;
+            found=domIds.emplace(node,nextDomId++).first;
+        }
+        const auto nodeId=found->second;
+        domRecorded[nodeId]=1;
+        packet.domNodes[packet.meta.domCount++]={nodeId,parent,domFingerprint(node),domNodeKind(node),previous};
         bool childFormsAllowed=formsAllowed;
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             auto element=lxb_dom_interface_element(node);
@@ -503,7 +500,12 @@ struct Tree {
                 if(!name.empty())formsById.try_emplace(std::string(name),node);
             }
         }
-        for(auto child=node->first_child;child;child=child->next)indexDomAndForms(child,depth+1,childFormsAllowed);
+        DomNodeId sibling=0;
+        for(auto child=node->first_child;child;child=child->next){
+            sibling=indexDomAndForms(child,nodeId,sibling,depth+1,childFormsAllowed);
+            if(!sibling)break;
+        }
+        return nodeId;
     }
     void bindForm(Item& item,lxb_dom_node_t* node,unsigned id){
         auto element=lxb_dom_interface_element(node);
@@ -546,7 +548,7 @@ struct Tree {
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
-        if(depth>domDepthLimit||++nodes>domNodeLimit){m.limited=1;return;}
+        if(depth>domDepthLimit||++nodes>domNodeLimit||!domId(node)){m.limited=1;return;}
         if(node->type==LXB_DOM_NODE_TYPE_TEXT){
             auto& data=lxb_dom_interface_character_data(node)->data;
             auto value=str(data.data,data.length);
@@ -901,7 +903,7 @@ void display(Packet& packet,lxb_html_document_t* doc,Name url,float density,floa
     auto root=lxb_dom_document_element(&doc->dom_document);
     if(root){
         auto node=lxb_dom_interface_node(root);
-        tree.indexDomAndForms(node);
+        tree.indexDomAndForms(lxb_dom_interface_node(&doc->dom_document));
         tree.walk(node,Item{},0);
     }
     auto icon=tree.urls.target(tree.icon);

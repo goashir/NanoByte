@@ -131,53 +131,32 @@ struct Process final : Worker {
             TerminateProcess(process,6);
             return false;
         }
-        std::vector<unsigned char> seenDomIds(domNodeLimit+1);
-        std::vector<DomNodeId> parentById(domNodeLimit+1);
-        std::vector<DomNodeId> firstChildByParent(domNodeLimit+1),nextSiblingById(domNodeLimit+1);
-        DomNodeId maxDomId=0;
+        // Resolve links from records already copied into private memory. Numeric
+        // IDs describe identity, not the current order of nodes in the tree.
+        doc.domNodes.assign(size_t(meta.domCount)+1,{});
         for(unsigned i=0;i<meta.domCount;++i){
-            const auto& node=packet.domNodes[i];
-            if(!node.id||node.id>domNodeLimit||node.parent>=node.id||node.previousSibling>=node.id||
-               node.kind>DomNodeKind::Other||seenDomIds[node.id]){
-                TerminateProcess(process,6);
-                return false;
-            }
-            seenDomIds[node.id]=1;
-            parentById[node.id]=node.parent;
-            maxDomId=std::max(maxDomId,node.id);
-        }
-        for(unsigned i=0;i<meta.domCount;++i){
-            const auto& node=packet.domNodes[i];
-            if((node.parent&&!seenDomIds[node.parent])||
-               (node.previousSibling&&(!seenDomIds[node.previousSibling]||parentById[node.previousSibling]!=node.parent))){
+            auto node=packet.domNodes[i];
+            if(!node.id||node.id>domNodeLimit||node.kind>DomNodeKind::Other||doc.domNode(node.id)||
+               (i==0?(node.parent||node.previousSibling):!doc.domNode(node.parent))){
                 TerminateProcess(process,6);
                 return false;
             }
             if(node.parent){
-                if(node.previousSibling){
-                    if(nextSiblingById[node.previousSibling]){
-                        TerminateProcess(process,6);
-                        return false;
-                    }
-                    nextSiblingById[node.previousSibling]=node.id;
-                }else{
-                    if(firstChildByParent[node.parent]){
-                        TerminateProcess(process,6);
-                        return false;
-                    }
-                    firstChildByParent[node.parent]=node.id;
+                auto previous=doc.domNode(node.previousSibling);
+                if(node.previousSibling&&(!previous||previous->parent!=node.parent)){
+                    TerminateProcess(process,6);
+                    return false;
                 }
+                auto& link=previous?doc.domNodes[node.previousSibling].nextSibling:doc.domNodes[node.parent].firstChild;
+                if(link){TerminateProcess(process,6);return false;}
+                link=node.id;
             }
+            node.firstChild=node.nextSibling=0;
+            if(node.id>=doc.domNodes.size())doc.domNodes.resize(size_t(node.id)+1);
+            doc.domNodes[node.id]=node;
         }
         doc.meta=meta;
         doc.text.assign(packet.text,meta.used);
-        doc.domNodes.assign(std::size_t(maxDomId)+1,{});
-        for(unsigned i=0;i<meta.domCount;++i){
-            auto node=packet.domNodes[i];
-            node.firstChild=firstChildByParent[node.id];
-            node.nextSibling=nextSiblingById[node.id];
-            doc.domNodes[node.id]=node;
-        }
         doc.items.assign(packet.items,packet.items+meta.count);
         InterlockedExchange(&data->ready,0);
         SetEvent(changed);
