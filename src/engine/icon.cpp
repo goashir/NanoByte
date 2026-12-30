@@ -41,7 +41,7 @@ bool decodeIcon(const char* bytes,unsigned size,std::uint32_t* pixels){
 bool decodeImage(const char* bytes,unsigned size,ImageData& output){
     using Microsoft::WRL::ComPtr;
     output={};
-    if(!size||size>(4u<<20))return false;
+    if(!size||size>imageLimit)return false;
     auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     if(FAILED(init))return false;
     struct Cleanup {~Cleanup(){CoUninitialize();}} cleanup;

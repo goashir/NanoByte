@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace web {
-constexpr unsigned htmlLimit=1024*1024, textLimit=64*1024, iconLimit=256*1024;
+constexpr unsigned htmlLimit=1024*1024, textLimit=64*1024, iconLimit=256*1024, imageLimit=4*1024*1024;
 constexpr unsigned sheetLimit=8, sheetBytes=128*1024, domDepthLimit=160;
 constexpr unsigned resourceBuffer=htmlLimit>sheetLimit*sheetBytes?htmlLimit:sheetLimit*sheetBytes;
 using Sheets=std::array<std::string,sheetLimit>;

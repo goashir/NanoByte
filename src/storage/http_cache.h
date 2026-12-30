@@ -63,7 +63,7 @@ public:
             if(v.etag.size()>1024||v.modified.size()>128||v.etag.find_first_of(L"\r\n")!=v.etag.npos||
                v.modified.find_first_of(L"\r\n")!=v.modified.npos)return {};
             auto n=sqlite3_column_bytes(s.q,2);
-            if(n>int(web::htmlLimit)||v.mime.size()>511)return {};
+            if(n>int(web::imageLimit)||v.mime.size()>511)return {};
             if(n)v.bytes.assign(static_cast<const char*>(sqlite3_column_blob(s.q,2)),n);
             v.until=sqlite3_column_int64(s.q,3);v.revalidate=sqlite3_column_int64(s.q,5)!=0;
         }

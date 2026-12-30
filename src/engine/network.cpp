@@ -351,14 +351,15 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     }
     if(r.status>=400&&!page.worker.expired())return;
     if(css&&(r.status!=200||type.substr(0,type.find_first_of(L"; \t"))!=L"text/css"))return;
-    if(!type.starts_with(L"text/")&&type.find(L"json")==type.npos&&type.find(L"xml")==type.npos){
+    const auto media=type.substr(0,type.find_first_of(L"; \t"));
+    const bool image=media==L"image/png"||media==L"image/jpeg"||media==L"image/gif";
+    if(!type.starts_with(L"text/")&&type.find(L"json")==type.npos&&type.find(L"xml")==type.npos&&!image){
         page.body=L"Binary response. Use Ctrl+J and Download URL to save this file.";return;
     }
     std::string body;
     char data[16384];DWORD n=0;
-    const auto media=type.substr(0,type.find_first_of(L"; \t"));
     const bool html=media==L"text/html";
-    const size_t limit=html?web::htmlLimit:css?web::sheetBytes:web::textLimit;
+    const size_t limit=html?web::htmlLimit:css?web::sheetBytes:image?web::imageLimit:web::textLimit;
     for(;;){
         if(page.cancel.stop_requested())return;
         if(!r.read(data,sizeof(data),n)){page.failed=true;page.title=r.error;return;}
@@ -416,25 +417,17 @@ void receiveIcon(Page& page,const Work& work){
 }
 void receiveImage(Page& page,const Work& work){
     std::shared_ptr<web::ImageData> decoded;
-    Response r(page.cancel.get_token());
-    std::string bytes;
-    if(r.open(work.url,work.priv,L"",false,&work.generation)&&r.status==200){
-        auto type=lower(r.header(Header::Type));
-        auto media=type.substr(0,type.find_first_of(L"; \t"));
-        if(media==L"image/png"||media==L"image/jpeg"||media==L"image/gif"){
-            char buffer[8192];DWORD n=0;
-            for(;;){
-                if(page.cancel.stop_requested()||!r.read(buffer,sizeof(buffer),n)||bytes.size()+n>(4u<<20)){
-                    bytes.clear();break;
-                }
-                if(!n)break;
-                bytes.append(buffer,n);
-            }
-            if(!bytes.empty()){
-                auto result=std::make_shared<web::ImageData>();
-                if(web::decodeImage(bytes.data(),unsigned(bytes.size()),*result))decoded=std::move(result);
-            }
-        }
+    Page resource;
+    resource.cache=page.cache;
+    std::stop_callback stop(page.cancel.get_token(),[&]{resource.cancel.request_stop();});
+    receive(resource,work.url,work.priv,work.generation);
+    auto media=lower(resource.mime);
+    media.resize(media.find_first_of(L"; \t"));
+    if(!resource.failed&&(resource.httpStatus==0||resource.httpStatus==200)&&!resource.truncated&&
+       !resource.bytes.empty()&&resource.bytes.size()<=web::imageLimit&&
+       (media==L"image/png"||media==L"image/jpeg"||media==L"image/gif")){
+        auto result=std::make_shared<web::ImageData>();
+        if(web::decodeImage(resource.bytes.data(),unsigned(resource.bytes.size()),*result))decoded=std::move(result);
     }
     std::lock_guard lock(page.imageGuard);
     if(work.imageSlot<page.images.size()){
