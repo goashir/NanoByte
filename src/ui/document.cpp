@@ -296,12 +296,43 @@ struct Layout {
     std::vector<Line> lines;
     ComPtr<IDWriteTextFormat> truncated;
     std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;
+    std::unordered_map<std::uint64_t,ComPtr<ID2D1GradientStopCollection>> gradients;
     std::unordered_map<std::wstring,ComPtr<ID2D1Bitmap>> imageBitmaps;
 
     ID2D1SolidColorBrush* brush(unsigned value){
         auto& b=colors[value];
         if(!b)graphics.target->CreateSolidColorBrush(rgba(value),b.GetAddressOf());
         return b.Get();
+    }
+    void fillBackground(const Item& style,D2D1_RECT_F rect){
+        auto target=graphics.target.Get();
+        if(style.backgroundKind==BackgroundKind::LinearGradient){
+            if(style.background)if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
+            float width=rect.right-rect.left,height=rect.bottom-rect.top;
+            if(width<=0||height<=0)return;
+            std::uint64_t key=(std::uint64_t(style.gradientStart)<<32)|style.gradientEnd;
+            ComPtr<ID2D1GradientStopCollection> stops;
+            if(auto cached=gradients.find(key);cached!=gradients.end())stops=cached->second;
+            else{
+                D2D1_GRADIENT_STOP values[]={{0,rgba(style.gradientStart)},{1,rgba(style.gradientEnd)}};
+                if(SUCCEEDED(target->CreateGradientStopCollection(values,2,stops.GetAddressOf()))&&gradients.size()<256)
+                    gradients.emplace(key,stops);
+            }
+            if(!stops)return;
+            constexpr float radians=3.14159265358979323846f/180.f;
+            float angle=style.gradientAngle*radians;
+            float dx=std::sin(angle),dy=-std::cos(angle);
+            float radius=(std::abs(dx)*width+std::abs(dy)*height)*.5f;
+            auto center=D2D1::Point2F((rect.left+rect.right)*.5f,(rect.top+rect.bottom)*.5f);
+            auto start=D2D1::Point2F(center.x-dx*radius,center.y-dy*radius);
+            auto end=D2D1::Point2F(center.x+dx*radius,center.y+dy*radius);
+            auto properties=D2D1::LinearGradientBrushProperties(start,end);
+            ComPtr<ID2D1LinearGradientBrush> gradient;
+            if(SUCCEEDED(target->CreateLinearGradientBrush(properties,stops.Get(),gradient.GetAddressOf())))
+                target->FillRectangle(rect,gradient.Get());
+        }else if(style.background){
+            if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
+        }
     }
     void build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous){
         width=available;viewportHeight=visibleHeight;scale=factor;generation=graphics.generation;
@@ -479,7 +510,7 @@ struct Layout {
             if(s.kind==Kind::Close){close();continue;}
             if(s.kind!=Kind::Open||stack.size()>web::domDepthLimit+2)break;
             auto& parent=stack.back();
-            if(stack.size()<=2&&s.background)paper=s.background;
+            if(stack.size()<=2&&s.backgroundKind==BackgroundKind::Solid&&s.background)paper=s.background;
             float edges=float(2*s.border+s.padding[1]+s.padding[3]);
             float outer=parent.width-s.margin[1]-s.margin[3];
             const bool borderBox=s.flags&BorderBox;
@@ -543,7 +574,7 @@ struct Layout {
             if(box.y+box.height<first||box.y>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
-            if(s.background)if(auto b=brush(s.background))target->FillRectangle(rect,b);
+            if(s.backgroundKind==BackgroundKind::LinearGradient||s.background)fillBackground(s,rect);
             if(s.image.length||s.imageAlt.length){
                 auto url=std::wstring(doc.read(s.image));
                 auto imageRect=D2D1::RectF(box.x+s.border+s.padding[3],box.y+s.border+s.padding[0],
@@ -684,7 +715,9 @@ struct Layout {
                 if(FAILED(line.layout->HitTestTextPosition(run.range.startPosition,FALSE,&pointX,&pointY,&hit)))continue;
                 auto outer=D2D1::RectF(line.x+hit.left,line.y+hit.top,
                     line.x+hit.left+hit.width,line.y+hit.top+hit.height);
-                if(run.item->background)if(auto fill=brush(run.item->background))target->FillRectangle(outer,fill);
+                auto borderBox=D2D1::RectF(outer.left+run.item->margin[3],outer.top+run.item->margin[0],
+                    outer.right-run.item->margin[1],outer.bottom-run.item->margin[2]);
+                if(run.item->backgroundKind==BackgroundKind::LinearGradient||run.item->background)fillBackground(*run.item,borderBox);
                 auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
                     outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
                 auto url=std::wstring(doc.read(run.item->image));
@@ -697,7 +730,7 @@ struct Layout {
                         target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),imageRect,
                                          brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
-                if(run.item->border)if(auto edge=brush(run.item->borderColor))target->DrawRectangle(outer,edge,float(run.item->border));
+                if(run.item->border)if(auto edge=brush(run.item->borderColor))target->DrawRectangle(borderBox,edge,float(run.item->border));
             }
         }
         if(doc.focusedLink)if(auto outline=brush(0xff9b6bff)){

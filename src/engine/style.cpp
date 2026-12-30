@@ -85,6 +85,50 @@ unsigned color(Name raw,unsigned fallback){
     for(auto [name,value]:named)if(s==name)return 0xff000000|value;
     return s=="transparent"?0:fallback;
 }
+bool linearGradient(Name raw,Item& item,bool clearColor){
+    auto normalized=lower(trim(raw));
+    Name expression=normalized;
+    constexpr Name prefix="linear-gradient(";
+    if(!expression.starts_with(prefix)||!expression.ends_with(')'))return false;
+    auto body=expression.substr(prefix.size(),expression.size()-prefix.size()-1);
+    std::vector<Name> parts;
+    size_t start=0;
+    unsigned depth=0;
+    for(size_t i=0;i<body.size();++i){
+        if(body[i]=='(')++depth;
+        else if(body[i]==')'&&depth)--depth;
+        else if(body[i]==','&&!depth){parts.push_back(trim(body.substr(start,i-start)));start=i+1;}
+    }
+    parts.push_back(trim(body.substr(start)));
+    size_t first=0;
+    float angle=180.f;
+    if(parts.empty())return false;
+    if(parts[0].starts_with("to ")){
+        if(parts[0]=="to top")angle=0.f;
+        else if(parts[0]=="to right")angle=90.f;
+        else if(parts[0]=="to bottom")angle=180.f;
+        else if(parts[0]=="to left")angle=270.f;
+        else return false;
+        first=1;
+    }else if(parts[0].ends_with("deg")){
+        auto degrees=parts[0].substr(0,parts[0].size()-3);
+        double value=0;
+        auto parsed=std::from_chars(degrees.data(),degrees.data()+degrees.size(),value);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=degrees.data()+degrees.size()||!std::isfinite(value))return false;
+        angle=float(std::fmod(std::fmod(value,360.)+360.,360.));
+        first=1;
+    }
+    if(parts.size()!=first+2)return false;
+    constexpr unsigned invalid=0x01020304;
+    auto begin=color(parts[first],invalid),end=color(parts[first+1],invalid);
+    if(begin==invalid||end==invalid)return false;
+    item.backgroundKind=BackgroundKind::LinearGradient;
+    if(clearColor)item.background=0;
+    item.gradientStart=begin;
+    item.gradientEnd=end;
+    item.gradientAngle=angle;
+    return true;
+}
 struct Rule {
     std::string name,value;
     lxb_css_selector_specificity_t priority;
@@ -368,7 +412,16 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
         }else if(key=="color")item.color=color(value,parent.color);
-        else if(key=="background-color"||key=="background")item.background=color(value,item.background);
+        else if(key=="background-image"){
+            if(value=="none")item.backgroundKind=BackgroundKind::Solid;
+            else linearGradient(rule.value,item,false);
+        }
+        else if(key=="background"&&value.starts_with("linear-gradient("))linearGradient(rule.value,item,true);
+        else if(key=="background-color")item.background=color(value,item.background);
+        else if(key=="background"){
+            item.backgroundKind=BackgroundKind::Solid;
+            item.background=color(value,item.background);
+        }
         else if(key=="object-fit"){
             if(value=="contain")item.objectFit=ObjectFit::Contain;
             else if(value=="cover")item.objectFit=ObjectFit::Cover;

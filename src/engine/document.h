@@ -18,6 +18,7 @@ enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };
+enum class BackgroundKind : unsigned { Solid,LinearGradient };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
@@ -33,6 +34,9 @@ struct Item {
     Kind kind=Kind::Text;
     unsigned flags=0,color=0xff202124,background=0,borderColor=0xff202124;
     ObjectFit objectFit=ObjectFit::Fill;
+    BackgroundKind backgroundKind=BackgroundKind::Solid;
+    unsigned gradientStart=0xff000000,gradientEnd=0xffffffff;
+    float gradientAngle=180.f;
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
