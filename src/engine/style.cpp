@@ -455,8 +455,14 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
             if(parts.size()>(slash?5u:4u))return fallback;
         }
         if(parts.size()!=4+(slash?1u:0u))return fallback;
-        const bool linear=parts[0]=="srgb-linear";
-        if(!linear&&parts[0]!="srgb")return fallback;
+        const Name space=parts[0];
+        const bool isSrgb=space=="srgb",isSrgbLinear=space=="srgb-linear";
+        const bool isP3=space=="display-p3",isP3Linear=space=="display-p3-linear";
+        const bool isA98=space=="a98-rgb",isProPhoto=space=="prophoto-rgb";
+        const bool isRec2020=space=="rec2020";
+        const bool isXyzD50=space=="xyz-d50",isXyz=space=="xyz"||space=="xyz-d65";
+        if(!(isSrgb||isSrgbLinear||isP3||isP3Linear||isA98||isProPhoto||isRec2020||isXyzD50||isXyz))
+            return fallback;
         struct Component{double value=0;bool percent=false,missing=false;};
         auto number=[](Name token)->std::optional<Component>{
             if(token=="none")return Component{0.,false,true};
@@ -475,11 +481,7 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
             auto component=number(parts[i+1]);
             if(!component)return fallback;
             channels[i]=component->missing?0.:component->percent?component->value/100.:component->value;
-            if(linear){
-                const double magnitude=std::abs(channels[i]);
-                channels[i]=magnitude>.0031308?
-                    std::copysign(1.055*std::pow(magnitude,1./2.4)-.055,channels[i]):12.92*channels[i];
-            }
+            channels[i]=std::clamp(channels[i],-1e6,1e6);
         }
         double alpha=1.;
         if(slash){
@@ -488,8 +490,75 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
             alpha=std::clamp(component->missing?0.:component->percent?component->value/100.:component->value,0.,1.);
         }
         auto byte=[](double value){return unsigned(std::round(std::clamp(value,0.,1.)*255.));};
-        return (unsigned(std::round(alpha*255.))<<24)|(byte(channels[0])<<16)|
-               (byte(channels[1])<<8)|byte(channels[2]);
+        std::array<double,3> encoded{};
+        if(isSrgb)encoded=channels;
+        else if(isSrgbLinear||isP3||isP3Linear||isA98||isProPhoto||isRec2020||isXyzD50||isXyz){
+            auto linearSrgb=[](double value){
+                const double magnitude=std::abs(value);
+                return magnitude<=.04045?value/12.92:
+                    std::copysign(std::pow((magnitude+.055)/1.055,2.4),value);
+            };
+            auto gammaSrgb=[](double value){
+                const double magnitude=std::abs(value);
+                return magnitude>.0031308?
+                    std::copysign(1.055*std::pow(magnitude,1./2.4)-.055,value):12.92*value;
+            };
+            auto adaptD50ToD65=[](const std::array<double,3>& xyz){
+                return std::array<double,3>{
+                    .955473421488075*xyz[0]-.02309845494876471*xyz[1]+.06325924320057072*xyz[2],
+                    -.0283697093338637*xyz[0]+1.0099953980813041*xyz[1]+.021041441191917323*xyz[2],
+                    .012314014864481998*xyz[0]-.020507649298898964*xyz[1]+1.330365926242124*xyz[2]};
+            };
+            auto xyzToLinearSrgb=[](const std::array<double,3>& xyz){
+                return std::array<double,3>{
+                    (12831./3959.)*xyz[0]-(329./214.)*xyz[1]-(1974./3959.)*xyz[2],
+                    (-851781./878810.)*xyz[0]+(1648619./878810.)*xyz[1]+(36519./878810.)*xyz[2],
+                    (705./12673.)*xyz[0]-(2585./12673.)*xyz[1]+(705./667.)*xyz[2]};
+            };
+            std::array<double,3> linear=channels;
+            if(isSrgbLinear){
+                encoded={gammaSrgb(linear[0]),gammaSrgb(linear[1]),gammaSrgb(linear[2])};
+            }else if(isXyzD50||isXyz){
+                auto xyz=isXyzD50?adaptD50ToD65(channels):channels;
+                linear=xyzToLinearSrgb(xyz);
+                encoded={gammaSrgb(linear[0]),gammaSrgb(linear[1]),gammaSrgb(linear[2])};
+            }else{
+                if(isP3){
+                    for(auto& value:linear)value=linearSrgb(value);
+                }else if(isA98){
+                    for(auto& value:linear)value=std::copysign(std::pow(std::abs(value),563./256.),value);
+                }else if(isProPhoto){
+                    for(auto& value:linear){
+                        const double magnitude=std::abs(value);
+                        value=magnitude<=16./512.?value/16.:std::copysign(std::pow(magnitude,1.8),value);
+                    }
+                }else if(isRec2020){
+                    for(auto& value:linear)value=std::copysign(std::pow(std::abs(value),2.4),value);
+                }
+                std::array<double,3> xyz{};
+                if(isP3||isP3Linear){
+                    xyz={608311./1250200.*linear[0]+189793./714400.*linear[1]+198249./1000160.*linear[2],
+                         35783./156275.*linear[0]+247089./357200.*linear[1]+198249./2500400.*linear[2],
+                         32229./714400.*linear[1]+5220557./5000800.*linear[2]};
+                }else if(isA98){
+                    xyz={573536./994567.*linear[0]+263643./1420810.*linear[1]+187206./994567.*linear[2],
+                         591459./1989134.*linear[0]+6239551./9945670.*linear[1]+374412./4972835.*linear[2],
+                         53769./1989134.*linear[0]+351524./4972835.*linear[1]+4929758./4972835.*linear[2]};
+                }else if(isProPhoto){
+                    xyz=adaptD50ToD65({.79776664490064230*linear[0]+.13518129740053308*linear[1]+.03134773412839220*linear[2],
+                                       .28807482881940130*linear[0]+.71183523424187300*linear[1]+.00008993693872564*linear[2],
+                                       .82510460251046020*linear[2]});
+                }else{
+                    xyz={63426534./99577255.*linear[0]+20160776./139408157.*linear[1]+47086771./278816314.*linear[2],
+                         26158966./99577255.*linear[0]+472592308./697040785.*linear[1]+8267143./139408157.*linear[2],
+                         19567812./697040785.*linear[1]+295819943./278816314.*linear[2]};
+                }
+                linear=xyzToLinearSrgb(xyz);
+                encoded={gammaSrgb(linear[0]),gammaSrgb(linear[1]),gammaSrgb(linear[2])};
+            }
+        }
+        return (unsigned(std::round(alpha*255.))<<24)|(byte(encoded[0])<<16)|
+               (byte(encoded[1])<<8)|byte(encoded[2]);
     }
     const bool isLab=s.starts_with("lab("),isLch=s.starts_with("lch("),
                isOklab=s.starts_with("oklab("),isOklch=s.starts_with("oklch(");
