@@ -302,6 +302,21 @@ struct Tree {
         if(item.control!=Control::None){
             if(lxb_dom_element_has_attribute(e,bytes("disabled"),8)||disabledByFieldset(node))item.flags|=Disabled;
             if(lxb_dom_element_has_attribute(e,bytes("required"),8))item.flags|=Required;
+            if(item.control==Control::Button&&(item.flags&Submit)){
+                if(lxb_dom_element_has_attribute(e,bytes("formnovalidate"),14))item.flags|=NoValidate;
+                if(lxb_dom_element_has_attribute(e,bytes("formaction"),10)){
+                    auto action=attr(e,"formaction");
+                    item.formAction={};
+                    item.formValid=action.empty();
+                    if(!action.empty()){
+                        auto target=urls.target(action);
+                        item.formValid=!target.empty();
+                        if(item.formValid)item.formAction=writer.putUrl(target);
+                    }
+                }
+                if(lxb_dom_element_has_attribute(e,bytes("formmethod"),10))
+                    item.formPost=lower(attr(e,"formmethod"))=="post";
+            }
             if((item.control==Control::Text||item.control==Control::TextArea)&&
                lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
             if(item.control==Control::Text||item.control==Control::TextArea){

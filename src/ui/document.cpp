@@ -945,17 +945,19 @@ bool submitForm(HWND window,int submitIndex){
     const auto& submitter=doc.items[submitIndex];
     if(submitter.kind!=web::Kind::Open||submitter.control!=web::Control::Button||!(submitter.flags&web::Submit))return false;
     if(!submitter.formId||(submitter.flags&web::Disabled))return true;
-    if(int invalid=invalidFormField(doc,submitter.formId);invalid>=0){
-        const auto& field=doc.items[invalid];
-        auto value=formFieldValue(doc,field,invalid);
-        auto message=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
-                     !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId)
-            ?L"This field is shorter than its minimum length."
-            :L"Please complete the required field before submitting this form.";
-        MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
-        if(field.control==web::Control::Text||field.control==web::Control::TextArea)openFormEditor(window,invalid);
-        else SetFocus(window);
-        return true;
+    if(!(submitter.flags&web::NoValidate)){
+        if(int invalid=invalidFormField(doc,submitter.formId);invalid>=0){
+            const auto& field=doc.items[invalid];
+            auto value=formFieldValue(doc,field,invalid);
+            auto message=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
+                         !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId)
+                ?L"This field is shorter than its minimum length."
+                :L"Please complete the required field before submitting this form.";
+            MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
+            if(field.control==web::Control::Text||field.control==web::Control::TextArea)openFormEditor(window,invalid);
+            else SetFocus(window);
+            return true;
+        }
     }
     std::wstring url,method;
     std::string body;

@@ -20,7 +20,8 @@ enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
     Checked=65536,Placeholder=131072,Password=262144,SelectOption=524288,Submit=1048576,HasValue=2097152,
-    Disabled=4194304,Required=8388608,ReadOnly=16777216,InitialChecked=33554432,Reset=67108864
+    Disabled=4194304,Required=8388608,ReadOnly=16777216,InitialChecked=33554432,Reset=67108864,
+    NoValidate=134217728
 };
 // No pointers, handles, native font objects or process-local IDs cross IPC.
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
