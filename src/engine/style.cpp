@@ -28,6 +28,32 @@ int length(Name raw,int em,int fallback=0){
     else if(unit!="px"&&!unit.empty())return fallback;
     return int(std::round(std::clamp(n,0.,8192.)));
 }
+std::optional<int> fontSizeValue(Name raw,int parent){
+    const auto normalized=lower(trim(raw));
+    raw=normalized;
+    if(raw=="inherit"||raw=="unset")return std::clamp(parent,6,128);
+    if(raw=="initial"||raw=="revert")return 16;
+    constexpr Name keywords[]={"xx-small","x-small","small","medium","large","x-large","xx-large","xxx-large"};
+    constexpr int sizes[]={9,10,13,16,18,24,32,48};
+    if(auto found=std::find(std::begin(keywords),std::end(keywords),raw);found!=std::end(keywords))
+        return sizes[found-std::begin(keywords)];
+    if(raw=="smaller"||raw=="larger"){
+        unsigned nearest=0;
+        for(unsigned i=1;i<std::size(sizes);++i)
+            if(std::abs(sizes[i]-parent)<std::abs(sizes[nearest]-parent))nearest=i;
+        if(raw=="smaller")return nearest? sizes[nearest-1]:std::max(6,int(std::round(parent/1.2)));
+        return nearest+1<std::size(sizes)?sizes[nearest+1]:std::min(128,int(std::round(parent*1.2)));
+    }
+    int value=length(raw,parent,-1);
+    if(value<0)return {};
+    return std::clamp(value,6,128);
+}
+bool fontSizeKeyword(Name raw){
+    const auto normalized=lower(trim(raw));
+    raw=normalized;
+    return raw=="xx-small"||raw=="x-small"||raw=="small"||raw=="medium"||raw=="large"||
+           raw=="x-large"||raw=="xx-large"||raw=="xxx-large"||raw=="smaller"||raw=="larger";
+}
 std::optional<unsigned> fontWeightValue(Name raw){
     raw=trim(raw);
     unsigned weight=0;
@@ -685,7 +711,8 @@ void expandFont(const Rule& rule,std::vector<Rule>& out){
            token=="semi-expanded"||token=="expanded"||token=="extra-expanded"||token=="ultra-expanded"){
             stretch=token;continue;
         }
-        if(!token.ends_with("px")&&!token.ends_with("em")&&!token.ends_with("pt")&&!token.ends_with('%'))return;
+        if(!fontSizeKeyword(token)&&!token.ends_with("px")&&!token.ends_with("em")&&!token.ends_with("rem")&&
+           !token.ends_with("pt")&&!token.ends_with('%'))return;
         Name lineHeight="normal";
         if(rest.starts_with('/')){
             rest=trim(rest.substr(1));
@@ -793,6 +820,7 @@ bool supportsCondition(Name condition,unsigned depth=0){
         fontStretchValue(value).has_value();
     if(property=="font-style")return value=="normal"||value=="italic"||value=="oblique"||
         value=="inherit"||value=="initial"||value=="unset"||value=="revert";
+    if(property=="font-size")return fontSizeValue(value,16).has_value();
     if(property=="text-transform")return value=="none"||value=="capitalize"||value=="uppercase"||value=="lowercase"||
         value=="inherit"||value=="initial"||value=="unset"||value=="revert";
     if(property=="font-variant")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
@@ -1043,7 +1071,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     }
     if(tag=="ol"||tag=="ul"||tag=="menu")item.padding[item.flags&Rtl?1:3]=40;
     for(auto& rule:rules)if(rule.name=="font-size")
-        item.size=std::clamp(length(lower(rule.value),parent.size,item.size),6,128);
+        if(auto size=fontSizeValue(rule.value,parent.size))item.size=*size;
     auto copyVariantFeatures=[&](std::uint64_t mask,const Item& source){
         item.fontFeatureOn=(item.fontFeatureOn&~mask)|(source.fontFeatureOn&mask);
         item.fontFeatureOff=(item.fontFeatureOff&~mask)|(source.fontFeatureOff&mask);

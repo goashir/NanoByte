@@ -30,6 +30,7 @@ Each window owns its event subscriptions, history index, bookmark sets, session 
 - `letter-spacing` supports `normal`, zero, and signed `px`, `em`, `rem` or `pt` lengths; values are clamped to ±256 CSS pixels.
 - `word-spacing` supports `normal`, zero, and signed `px`, `em`, `rem` or `pt` lengths; values are clamped to ±256 CSS pixels.
 - `line-height` supports `normal`, positive unitless numbers, and positive `px`, `em`, `rem`, `pt` or `%` values; unitless values scale with each text run's font size and resolved line boxes are capped at 8,192 CSS pixels.
+- `font-size` supports `xx-small` through `xxx-large`, plus `smaller` and `larger` resolved against the nearest size in the browser's 9–48 px keyword table. Lengths support `px`, `em`, `rem`, `pt` and `%`; the `font` shorthand accepts the size keywords.
 - `font-weight` supports `normal`, `bold`, relative `bolder`/`lighter`, and numeric weights from 1 to 1,000; numeric weights are passed to DirectWrite and capped to its 1–999 range. The `font` shorthand accepts `/line-height` and resets line height to `normal` when omitted.
 - `font-style` supports `normal`, `italic` and `oblique` as distinct DirectWrite styles; the `font` shorthand accepts these keywords. Oblique angle values and the CSS Fonts Level 4 `left`/`right` values are not supported.
 - `text-transform` supports `none`, `capitalize`, `uppercase` and `lowercase` for rendered text, including text controls; casing uses Windows invariant mappings, so language-specific casing and the `full-width`/`full-size-kana` values remain unsupported.
