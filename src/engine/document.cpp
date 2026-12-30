@@ -186,6 +186,8 @@ struct Tree {
         auto style=compute(writer,e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
+        if(item.flags&TableCell)
+            item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"colspan"),1),1LL,64LL));
         ListCounter local{};
         if(name=="ol"||name=="ul"||name=="menu"){
             local={name=="ol",1,1};

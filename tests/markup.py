@@ -67,6 +67,15 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/missing':
             self.send_error(404)
             return
+        elif self.path == '/table':
+            body = ('<html dir=rtl lang=fa><style>'
+                    'body{margin:24px} table{width:480px} th,td{border:1px solid #816bad;padding:8px}'
+                    'th{background:#e8e2fa} td{background:#faf8ff}'
+                    '</style><table><caption>جدول آزمایشی</caption>'
+                    '<thead><tr><th>نام<th>وضعیت</thead>'
+                    '<tbody><tr><td>نانوبایت<br>سطر دوم<td>فعال'
+                    '<tr><td colspan=2>جمع‌بندی</tbody></table>'
+                    '<table dir=ltr><tr><td>Left<td><a href=/sizing>Right</a></table>').encode()
         elif self.path == '/lists':
             body = ('<html dir=rtl lang=fa><style>ul {list-style-type:square}'
                     '.quiet {list-style-type:none}</style>'

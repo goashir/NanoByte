@@ -124,6 +124,20 @@ if(options.starts_with(L"--markup=")){
     auto sizing=wait();
     extern bool checkViewportSizing(const web::Document&);
     if(!sizing||!checkViewportSizing(*sizing))return 136;
+    navigate(w,base+L"/table");
+    auto table=wait();
+    extern bool checkTableLayout(const web::Document&);
+    if(!table||!checkTableLayout(*table))return 146;
+    if(!std::any_of(table->items.begin(),table->items.end(),[&](const auto& item){
+        return item.kind==web::Kind::Text&&table->read(item.link)==base+L"/sizing";
+    }))return 149;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!preview(dc,L"build/native-table.png",px(680)))return 147;
+    bool cellLink=false;
+    for(int y=px(96);y<px(680)&&!cellLink;y+=4)
+        for(int x=20;x<width;x+=6)
+            if(documentLink(x,y)==base+L"/sizing"){cellLink=true;break;}
+    if(!cellLink)return 148;
     navigate(w,base+L"/lists");
     auto listed=wait();
     if(!listed)return 143;

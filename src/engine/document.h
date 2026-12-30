@@ -16,7 +16,7 @@ struct Span { unsigned start=0,length=0; };
 enum class Kind : unsigned { Open,Close,Text,Break };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
-    AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096
+    AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768
 };
 // No pointers, handles, native font objects or process-local IDs cross IPC.
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
@@ -30,6 +30,7 @@ struct Item {
     int margin[4]{},padding[4]{};
     Span font{},link{},text{},marker{};
     ListStyle listStyle=ListStyle::Disc;
+    unsigned columnSpan=1;
 };
 struct Meta {
     unsigned html=0,complete=0,limited=0,count=0,used=0;

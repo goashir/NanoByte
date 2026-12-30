@@ -231,7 +231,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     }else if(dir=="auto")item.flags|=AutoDirection;
     if(lxb_dom_element_has_attribute(e,bytes("hidden"),6))result.hidden=true;
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
-        "div","p","pre","ul","ol","li","blockquote","form","hr","table","tr","figure","figcaption","details","summary","address"};
+        "div","p","pre","ul","ol","li","blockquote","form","hr","table","tr","th","td","caption","figure","figcaption","details","summary","address"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
     item.listStyle=parent.listStyle;
     result.listItem=tag=="li";
@@ -246,6 +246,21 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         else if(type=="square")item.listStyle=ListStyle::Square;
         item.margin[0]=item.margin[2]=8;
         result.block=true;
+    }
+    if(tag=="table")item.flags|=Table;
+    if(tag=="tr")item.flags|=TableRow;
+    if(tag=="td"||tag=="th"){
+        item.flags|=TableCell;
+        std::fill_n(item.padding,4,3);
+        if(tag=="th"){
+            item.flags&=~(Left|Right|AlignEnd);
+            item.flags|=Bold|Center;
+        }
+    }
+    if(tag=="caption"){
+        item.flags&=~(Left|Right|AlignEnd);
+        item.flags|=Center;
+        item.margin[2]=4;
     }
     if(tag=="body")std::fill_n(item.margin,4,8);
     if(tag=="p"||tag=="pre"||tag=="blockquote")item.margin[0]=item.margin[2]=8;

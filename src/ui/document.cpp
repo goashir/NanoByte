@@ -44,7 +44,31 @@ struct Frame {
     size_t box;
     const Item* style;
     float contentHeight=-1,minHeight=0,maxHeight=1e9f,verticalEdges=0;
+    unsigned columns=0,nextColumn=0;
+    bool tableRtl=false;
+    float rowTop=0,rowBottom=0;
+    std::vector<size_t> cells{};
 };
+std::vector<unsigned> tableColumns(const Document& doc){
+    struct Scope {size_t table;unsigned slots;bool row;};
+    const auto noTable=doc.items.size();
+    std::vector<unsigned> columns(doc.items.size());
+    std::vector<Scope> stack{{noTable,0,false}};
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& item=doc.items[i];
+        if(item.kind==Kind::Close){
+            if(stack.size()>1)stack.pop_back();
+        }else if(item.kind==Kind::Open){
+            auto& parent=stack.back();
+            if((item.flags&TableCell)&&parent.row&&parent.table!=noTable){
+                parent.slots+=item.columnSpan;
+                columns[parent.table]=std::max(columns[parent.table],parent.slots);
+            }
+            stack.push_back({item.flags&Table?i:parent.table,0,bool(item.flags&TableRow)});
+        }
+    }
+    return columns;
+}
 float resolve(BoxLength length,float basis,float viewportWidth,float viewportHeight,float fallback){
     float value=length.value;
     switch(length.unit){
@@ -95,6 +119,7 @@ struct Layout {
         }
         auto format=graphics.documentFormat.Get();
         if(doc.meta.limited)truncated=graphics.documentFormat;
+        std::vector<unsigned> columnsByItem;
         std::vector<Frame> stack{{0,width,0,nullptr}};
         float y=0,extent=0;
         std::wstring text;
@@ -156,17 +181,29 @@ struct Layout {
         };
         auto close=[&]{
             if(stack.size()==1)return;
-            auto frame=stack.back();stack.pop_back();
+            auto frame=std::move(stack.back());stack.pop_back();
             auto& s=*frame.style;
             auto& box=boxes[frame.box];
             float content=frame.contentHeight;
+            if(s.flags&TableRow){
+                y=std::max(y,frame.rowBottom);
+                content=std::max(content,y-frame.rowTop);
+                for(auto cellIndex:frame.cells){
+                    auto& cell=boxes[cellIndex];
+                    cell.height=std::max(cell.height,frame.rowTop+content-cell.y);
+                }
+            }
             if(content<0)content=std::clamp(y-box.y-s.padding[0]-s.border,frame.minHeight,frame.maxHeight);
             box.height=content+frame.verticalEdges;
             extent=std::max(extent,box.y+box.height);
             y=box.y+box.height+s.margin[2];
+            auto& parent=stack.back();
+            if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow))
+                parent.rowBottom=std::max(parent.rowBottom,y);
         };
         size_t used=0;
-        for(auto& s:doc.items){
+        for(size_t index=0;index<doc.items.size();++index){
+            const auto& s=doc.items[index];
             if(s.kind==Kind::Text||s.kind==Kind::Break){
                 // Bound expansion even if a compromised child repeats a span.
                 auto piece=s.kind==Kind::Break?std::wstring_view(L"\n"):doc.read(s.text);
@@ -208,11 +245,24 @@ struct Layout {
             }else if(s.flags&Rtl){
                 x+=remaining;
             }
+            if((s.flags&TableCell)&&parent.columns&&parent.style&&(parent.style->flags&TableRow)){
+                const float track=parent.width/parent.columns;
+                const auto first=parent.nextColumn;
+                parent.nextColumn+=s.columnSpan;
+                boxWidth=track*s.columnSpan;
+                x=parent.x+track*first;
+                if(parent.tableRtl)x=parent.x+parent.width-track*parent.nextColumn;
+                y=parent.rowTop;
+                parent.cells.push_back(boxes.size());
+            }
             y+=s.margin[0];
             boxes.push_back({x,y,boxWidth,0,&s});
+            if((s.flags&Table)&&columnsByItem.empty())columnsByItem=tableColumns(doc);
+            const unsigned tracks=s.flags&Table?columnsByItem[index]:parent.columns;
+            const bool rtl=s.flags&Table?bool(s.flags&Rtl):parent.tableRtl;
             y+=s.border+s.padding[0];
             stack.push_back({x+s.border+s.padding[3],std::max(0.f,boxWidth-edges),boxes.size()-1,&s,
-                             contentHeight,minHeight,maxHeight,verticalEdges});
+                             contentHeight,minHeight,maxHeight,verticalEdges,tracks,0,rtl,y,y});
         }
         flush();
         while(stack.size()>1)close();
@@ -274,6 +324,19 @@ struct Layout {
 void releaseDocumentGraphics(){web::graphics={};}
 
 #ifdef BROWSER_SMOKE_TEST
+bool checkTableLayout(const web::Document& doc){
+    if(!web::graphics.init())return false;
+    web::Layout layout;
+    layout.build(doc,800,600,1,nullptr);
+    std::vector<const web::Box*> cells;
+    for(const auto& box:layout.boxes)
+        if(box.style->flags&web::TableCell)cells.push_back(&box);
+    if(cells.size()!=7)return false;
+    return cells[0]->x>cells[1]->x&&cells[0]->y==cells[1]->y&&cells[0]->width==240&&
+           cells[2]->x>cells[3]->x&&cells[2]->y==cells[3]->y&&cells[2]->height==cells[3]->height&&
+           cells[2]->height>cells[0]->height&&cells[4]->width==480&&
+           cells[4]->y>=cells[2]->y+cells[2]->height&&cells[5]->x<cells[6]->x;
+}
 bool checkViewportSizing(const web::Document& doc){
     if(!web::graphics.init())return false;
     auto measure=[&](float width,float height){
@@ -366,7 +429,7 @@ std::wstring documentLink(int x,int y){
         if(line.y>position||line.y+line.height<=position)continue;
         BOOL trailing=FALSE,inside=FALSE;
         DWRITE_HIT_TEST_METRICS hit{};
-        if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)return {};
+        if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(auto& run:line.runs)if(hit.textPosition>=run.range.startPosition&&
             hit.textPosition-run.range.startPosition<run.range.length){
             auto link=doc->read(run.item->link);
