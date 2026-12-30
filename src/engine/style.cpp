@@ -1967,7 +1967,7 @@ void Writer::indexSheets(lxb_html_document_t* doc,
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
-    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext);
+    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext|NoValidate);
     item.strikeThrough=parent.strikeThrough;
     item.overline=parent.overline;
     item.letterSpacing=parent.letterSpacing;
