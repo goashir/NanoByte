@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <charconv>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -180,6 +181,53 @@ struct Tree {
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
     Tree(Packet& packet,Name url):writer{packet},urls(url){}
+    std::wstring densityImage(Name sourceSet,bool widthFallback){
+        Name bestAbove,bestBelow;
+        double above=std::numeric_limits<double>::infinity(),below=0;
+        Name smallestWidth;
+        unsigned width=std::numeric_limits<unsigned>::max();
+        size_t pos=0;
+        for(unsigned count=0;count<32&&pos<sourceSet.size();++count){
+            while(pos<sourceSet.size()&&(sourceSet[pos]==','||sourceSet[pos]==' '||sourceSet[pos]=='\t'||
+                  sourceSet[pos]=='\r'||sourceSet[pos]=='\n'||sourceSet[pos]=='\f'))++pos;
+            if(pos>=sourceSet.size())break;
+            auto start=pos;
+            while(pos<sourceSet.size()&&sourceSet[pos]!=','&&sourceSet[pos]!=' '&&sourceSet[pos]!='\t'&&
+                  sourceSet[pos]!='\r'&&sourceSet[pos]!='\n'&&sourceSet[pos]!='\f')++pos;
+            auto url=sourceSet.substr(start,pos-start);
+            while(pos<sourceSet.size()&&(sourceSet[pos]==' '||sourceSet[pos]=='\t'||sourceSet[pos]=='\r'||
+                  sourceSet[pos]=='\n'||sourceSet[pos]=='\f'))++pos;
+            auto descriptorStart=pos;
+            while(pos<sourceSet.size()&&sourceSet[pos]!=',')++pos;
+            auto descriptor=sourceSet.substr(descriptorStart,pos-descriptorStart);
+            if(pos<sourceSet.size())++pos;
+            double density=1;
+            if(!descriptor.empty()){
+                while(!descriptor.empty()&&(descriptor.front()==' '||descriptor.front()=='\t'||
+                      descriptor.front()=='\r'||descriptor.front()=='\n'||descriptor.front()=='\f'))descriptor.remove_prefix(1);
+                while(!descriptor.empty()&&(descriptor.back()==' '||descriptor.back()=='\t'||
+                      descriptor.back()=='\r'||descriptor.back()=='\n'||descriptor.back()=='\f'))descriptor.remove_suffix(1);
+                if(descriptor.size()<2)continue;
+                auto number=descriptor.substr(0,descriptor.size()-1);
+                if(descriptor.back()=='w'){
+                    unsigned candidate=0;
+                    auto parsed=std::from_chars(number.data(),number.data()+number.size(),candidate);
+                    if(widthFallback&&parsed.ec==std::errc{}&&parsed.ptr==number.data()+number.size()&&
+                       candidate&&candidate<width){width=candidate;smallestWidth=url;}
+                    continue;
+                }
+                if(descriptor.back()!='x')continue;
+                auto parsed=std::from_chars(number.data(),number.data()+number.size(),density);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||density<=0||density>16)continue;
+            }
+            if(url.empty()||url.size()>4096)continue;
+            if(density>=1&&density<above){above=density;bestAbove=url;}
+            else if(density<1&&density>below){below=density;bestBelow=url;}
+        }
+        auto selected=bestAbove.empty()?bestBelow:bestAbove;
+        if(selected.empty()&&widthFallback)selected=smallestWidth;
+        return selected.empty()?L"":urls.target(selected);
+    }
     void indexForms(lxb_dom_node_t* node,unsigned depth=0){
         if(!node||depth>domDepthLimit||++formScanNodes>50000)return;
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
@@ -434,7 +482,10 @@ struct Tree {
             if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
         }
         if(name=="img"){
-            item.image=writer.putUrl(urls.target(attr(e,"src")));
+            auto fallback=urls.target(attr(e,"src"));
+            auto source=densityImage(attr(e,"srcset"),fallback.empty());
+            if(source.empty())source=std::move(fallback);
+            item.image=writer.putUrl(source);
             item.imageAlt=writer.put(wide(attr(e,"alt")));
             item.lazyImage=lower(attr(e,"loading"))=="lazy";
         }
