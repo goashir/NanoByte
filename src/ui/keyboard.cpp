@@ -24,6 +24,7 @@ void runLoop(HWND w){
         }
         if(m.message==WM_KEYDOWN){
             bool ctrl=GetKeyState(VK_CONTROL)&0x8000,shift=GetKeyState(VK_SHIFT)&0x8000;
+            if(ctrl&&!shift&&m.wParam=='C'&&m.hwnd==w&&copyDocumentSelection(w))continue;
             if(internal()==2&&!library::visible()){
                 if(ctrl&&m.wParam=='F'){pageClick(w,65,L"");continue;}
                 if(settingsTyping&&m.hwnd==w&&m.wParam==VK_ESCAPE){
@@ -106,7 +107,10 @@ void runLoop(HWND w){
             case 'D': bookmarkEditor(w); continue;
             case 'T': newTab(w,shift); continue;
             case 'W': case VK_F4: closeTab(w,active); session::save(w); continue;
-            case 'L': case 'A':
+            case 'A':
+                if(m.hwnd==w&&selectAllDocumentText(w))continue;
+                [[fallthrough]];
+            case 'L':
                 reveal(w,true);
                 SetFocus(edit);
                 SendMessage(edit,EM_SETSEL,0,-1);

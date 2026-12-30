@@ -52,12 +52,15 @@ struct Packet {
     wchar_t text[charLimit];
 };
 struct Layout;
+struct TextPoint { unsigned item=0,offset=0; };
 struct Document {
     Meta meta;
     std::wstring text,title,icon;
     std::vector<Item> items;
     std::unordered_map<unsigned,std::wstring> formValues;
     std::unordered_map<unsigned,unsigned> formSelections;
+    TextPoint selectionAnchor{},selectionFocus{};
+    bool hasSelection=false;
     std::shared_ptr<Layout> layout;
     std::shared_ptr<const Document> previousLayout;
     std::wstring_view read(Span span) const {

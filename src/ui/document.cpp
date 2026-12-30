@@ -33,6 +33,8 @@ Graphics graphics;
 HWND formEditor=nullptr;
 int formEditorItem=-1;
 Identity formEditorTab=0;
+Identity selectionTab=0;
+bool selectingText=false;
 bool syncingFormEditor=false,dirtyFormEditor=false;
 struct Run {DWRITE_TEXT_RANGE range;const Item* item;};
 struct Line {
@@ -40,6 +42,7 @@ struct Line {
     unsigned alignmentFlags;
     ComPtr<IDWriteTextLayout> layout;
     std::vector<Run> runs;
+    std::wstring text;
 };
 struct Box {
     float x,y,width,height;
@@ -209,7 +212,7 @@ struct Layout {
             auto& frame=stack.back();
             constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd;
             auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
-            Line line{frame.x,y,0,frame.width,flags,{},{}};
+            Line line{frame.x,y,0,frame.width,flags,{},{},{}};
             // Reuse shaping even when preceding content moves this paragraph.
             if(previous&&lines.size()<previous->layout->lines.size()){
                 const auto& old=previous->layout->lines[lines.size()];
@@ -259,6 +262,7 @@ struct Layout {
                 extent=std::max(extent,y);
                 if(!lines.empty()&&lines.back().y+lines.back().height>line.y)orderedLines=false;
                 line.runs=std::move(spans);
+                line.text=std::move(text);
                 lines.push_back(std::move(line));
             }
             text.clear();spans.clear();
@@ -423,6 +427,39 @@ struct Layout {
                 format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
                 target->DrawText(marker.data(),UINT32(marker.size()),format,rect,ink);
                 format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+        }
+        if(doc.hasSelection){
+            auto begin=doc.selectionAnchor,end=doc.selectionFocus;
+            if(begin.item>end.item||(begin.item==end.item&&begin.offset>end.offset))std::swap(begin,end);
+            auto highlight=brush(0xffb7d2ff);
+            auto selectedLine=lines.begin();
+            if(orderedLines)selectedLine=std::lower_bound(selectedLine,lines.end(),first,
+                [](const Line& line,float y){return line.y+line.height<y;});
+            if(highlight)for(;selectedLine!=lines.end();++selectedLine){
+                auto& line=*selectedLine;
+                if(orderedLines&&line.y>last)break;
+                if(line.y+line.height<first)continue;
+                for(const auto& run:line.runs){
+                    auto index=unsigned(run.item-doc.items.data());
+                    if(index<begin.item||index>end.item)continue;
+                    auto from=index==begin.item?begin.offset:0u;
+                    auto to=index==end.item?end.offset:run.range.length;
+                    from=std::min(from,run.range.length);
+                    to=std::min(to,run.range.length);
+                    if(to<=from||run.range.startPosition+to>line.text.size())continue;
+                    DWRITE_TEXT_RANGE range{run.range.startPosition+from,to-from};
+                    UINT32 count=0;
+                    line.layout->HitTestTextRange(range.startPosition,range.length,line.x,line.y,nullptr,0,&count);
+                    if(!count)continue;
+                    std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+                    if(FAILED(line.layout->HitTestTextRange(range.startPosition,range.length,line.x,line.y,
+                        metrics.data(),count,&count)))continue;
+                    for(UINT32 i=0;i<count;++i){
+                        const auto& hit=metrics[i];
+                        target->FillRectangle(D2D1::RectF(hit.left,hit.top,hit.left+hit.width,hit.top+hit.height),highlight);
+                    }
+                }
             }
         }
         auto ink=brush(0xff202124);
@@ -768,6 +805,128 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     SetViewportOrgEx(dc,origin.x,origin.y,nullptr);
     if(result==HRESULT(D2DERR_RECREATE_TARGET))gfx.target.Reset();
     return SUCCEEDED(result);
+}
+namespace {
+bool before(web::TextPoint a,web::TextPoint b){
+    return a.item<b.item||(a.item==b.item&&a.offset<b.offset);
+}
+bool same(web::TextPoint a,web::TextPoint b){return a.item==b.item&&a.offset==b.offset;}
+bool textPointAt(int x,int y,web::Document& doc,web::TextPoint& point){
+    auto& tab=tabs[active];
+    if(!doc.layout||!tab.response||tab.response->document.get()!=&doc||dropdown)return false;
+    int start=full?0:(header?px(bookmarksBar?128:96):0);
+    if(y<start)return false;
+    auto& view=*doc.layout;
+    float position=(y-start+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
+    for(auto& line:view.lines){
+        if(view.orderedLines&&line.y>position)break;
+        if(line.y>position||line.y+line.height<=position)continue;
+        BOOL trailing=FALSE,inside=FALSE;
+        DWRITE_HIT_TEST_METRICS hit{};
+        if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
+        for(const auto& run:line.runs){
+            if(run.item->control!=web::Control::None||hit.textPosition<run.range.startPosition||
+               hit.textPosition-run.range.startPosition>=run.range.length)continue;
+            auto offset=hit.textPosition-run.range.startPosition;
+            if(trailing)offset=std::min(run.range.length,offset+hit.length);
+            auto index=size_t(run.item-doc.items.data());
+            if(index>=doc.items.size())return false;
+            point={unsigned(index),offset};
+            return true;
+        }
+    }
+    return false;
+}
+void updateSelection(web::Document& doc,web::TextPoint point){
+    doc.selectionFocus=point;
+    doc.hasSelection=!same(doc.selectionAnchor,doc.selectionFocus);
+}
+}
+bool documentSelectionActive(){return web::selectingText;}
+bool beginDocumentSelection(int x,int y){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document)return false;
+    web::TextPoint point;
+    auto& doc=*tab.response->document;
+    if(!textPointAt(x,y,doc,point))return false;
+    web::selectionTab=tab.uid;
+    web::selectingText=true;
+    doc.selectionAnchor=doc.selectionFocus=point;
+    doc.hasSelection=false;
+    return true;
+}
+bool updateDocumentSelection(HWND window,int x,int y){
+    if(!web::selectingText||tabs[active].uid!=web::selectionTab||!tabs[active].response||
+       !tabs[active].response->document){
+        endDocumentSelection();
+        return false;
+    }
+    auto& doc=*tabs[active].response->document;
+    web::TextPoint point;
+    if(!textPointAt(x,y,doc,point))return false;
+    bool changed=!same(doc.selectionFocus,point);
+    updateSelection(doc,point);
+    if(changed)InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+void endDocumentSelection(){web::selectingText=false;web::selectionTab=0;}
+void clearDocumentSelection(HWND window){
+    endDocumentSelection();
+    if(tabs[active].response&&tabs[active].response->document){
+        auto& doc=*tabs[active].response->document;
+        if(doc.hasSelection){doc.hasSelection=false;InvalidateRect(window,nullptr,FALSE);}
+    }
+}
+bool selectAllDocumentText(HWND window){
+    if(!tabs[active].response||!tabs[active].response->document)return false;
+    auto& doc=*tabs[active].response->document;
+    if(!doc.layout)return false;
+    bool found=false;
+    web::TextPoint first{},last{};
+    for(const auto& line:doc.layout->lines)for(const auto& run:line.runs){
+        if(run.item->control!=web::Control::None||!run.range.length)continue;
+        auto index=size_t(run.item-doc.items.data());
+        if(index>=doc.items.size())continue;
+        web::TextPoint begin{unsigned(index),0},end{unsigned(index),run.range.length};
+        if(!found||before(begin,first))first=begin;
+        if(!found||before(last,end))last=end;
+        found=true;
+    }
+    if(!found)return false;
+    endDocumentSelection();
+    doc.selectionAnchor=first;doc.selectionFocus=last;
+    doc.hasSelection=!same(first,last);
+    if(doc.hasSelection)InvalidateRect(window,nullptr,FALSE);
+    return doc.hasSelection;
+}
+bool copyDocumentSelection(HWND window){
+    if(!tabs[active].response||!tabs[active].response->document)return false;
+    const auto& doc=*tabs[active].response->document;
+    if(!doc.hasSelection||!doc.layout)return false;
+    auto begin=doc.selectionAnchor,end=doc.selectionFocus;
+    if(before(end,begin))std::swap(begin,end);
+    std::wstring copied;
+    for(const auto& line:doc.layout->lines){
+        std::wstring part;
+        for(const auto& run:line.runs){
+            if(run.item->control!=web::Control::None)continue;
+            auto index=unsigned(run.item-doc.items.data());
+            if(index<begin.item||index>end.item)continue;
+            auto from=index==begin.item?begin.offset:0u;
+            auto to=index==end.item?end.offset:run.range.length;
+            from=std::min(from,run.range.length);to=std::min(to,run.range.length);
+            auto at=run.range.startPosition+from;
+            if(to<=from||at+to-from>line.text.size())continue;
+            part.append(line.text,at,to-from);
+        }
+        if(!part.empty()){
+            if(!copied.empty())copied+=L'\n';
+            copied+=part;
+        }
+    }
+    if(copied.empty())return false;
+    copyText(window,std::move(copied));
+    return true;
 }
 std::wstring documentLink(int x,int y,bool* newContext){
     if(newContext)*newContext=false;

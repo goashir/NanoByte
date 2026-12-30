@@ -319,6 +319,10 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             drag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             return 0;
         }
+        if(documentSelectionActive()){
+            updateDocumentSelection(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            return 0;
+        }
         if(dropdown&&GET_Y_LPARAM(lp)>=px(96)){
             int row=rowAt(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             if(row!=chosen){ chosen=row; invalidateResults(w); }
@@ -395,6 +399,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_CAPTURECHANGED:
         toolDrag::cancel(w);
         drag::cancel(w);
+        endDocumentSelection();
         pressed=-1;
         return 0;
     case WM_MBUTTONDOWN:
@@ -408,9 +413,16 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         auto url=documentLink(x,y,&newContext);
         dismiss(w);
         if(!url.empty()){
+            clearDocumentSelection(w);
             if(msg==WM_MBUTTONDOWN||newContext)newTab(w,false,tabs[active].privateMode);
             navigate(w,std::move(url));
             return 0;
+        }
+        if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
+            clearDocumentSelection(w);
+            if(beginDocumentSelection(x,y)){
+                SetFocus(w);SetCapture(w);return 0;
+            }
         }
         if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
             for(auto& a:links) if(PtInRect(&a.r,{x,y})){
@@ -456,6 +468,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             auto gesture=drag::state;
             ReleaseCapture();
             drag::finish(w,gesture);
+            return 0;
+        }
+        if(msg==WM_LBUTTONUP&&documentSelectionActive()){
+            updateDocumentSelection(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            endDocumentSelection();
+            if(GetCapture()==w)ReleaseCapture();
             return 0;
         }
         ReleaseCapture();
