@@ -1453,7 +1453,7 @@ std::string formEncode(std::wstring_view input){
     }
     return output;
 }
-std::wstring_view trimEmailSpace(std::wstring_view value){
+std::wstring_view trimInputSpace(std::wstring_view value){
     auto space=[](wchar_t c){return c==L' '||c==L'\t'||c==L'\r'||c==L'\n'||c==L'\f';};
     while(!value.empty()&&space(value.front()))value.remove_prefix(1);
     while(!value.empty()&&space(value.back()))value.remove_suffix(1);
@@ -1481,16 +1481,16 @@ bool validEmailAddress(std::wstring_view value){
 }
 bool normalizeEmailValue(std::wstring_view value,bool multiple,std::wstring& normalized){
     normalized.clear();
-    if(value.empty()||(multiple&&trimEmailSpace(value).empty()))return true;
+    if(value.empty()||(multiple&&trimInputSpace(value).empty()))return true;
     if(!multiple){
-        auto trimmed=trimEmailSpace(value);
+        auto trimmed=trimInputSpace(value);
         normalized.assign(trimmed);
         return normalized.empty()||validEmailAddress(normalized);
     }
     size_t start=0;
     while(start<=value.size()){
         auto comma=value.find(L',',start);
-        auto address=trimEmailSpace(value.substr(start,comma==value.npos?value.size()-start:comma-start));
+        auto address=trimInputSpace(value.substr(start,comma==value.npos?value.size()-start:comma-start));
         if(!validEmailAddress(address))return false;
         if(!normalized.empty())normalized+=L',';
         normalized.append(address);
@@ -1498,6 +1498,12 @@ bool normalizeEmailValue(std::wstring_view value,bool multiple,std::wstring& nor
         start=comma+1;
     }
     return true;
+}
+bool normalizeUrlValue(std::wstring_view value,std::wstring& normalized){
+    normalized.assign(trimInputSpace(value));
+    if(normalized.empty())return true;
+    for(wchar_t c:normalized)if(c<=0x20||c==0x7f)return false;
+    return net::valid(normalized);
 }
 std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
     if(field.control==web::Control::Text){
@@ -1563,6 +1569,10 @@ int invalidFormField(const web::Document& doc,unsigned formId){
                 std::wstring normalized;
                 if(!normalizeEmailValue(value,field.flags&web::Multiple,normalized))return int(i);
                 value=std::move(normalized);
+            }else if(field.control==web::Control::Text&&field.textType==web::TextType::Url){
+                std::wstring normalized;
+                if(!normalizeUrlValue(value,normalized))return int(i);
+                value=std::move(normalized);
             }
             if((field.flags&web::Required)&&value.empty())return int(i);
             if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId))return int(i);
@@ -1624,6 +1634,9 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
             std::wstring normalized;
             if(normalizeEmailValue(value,field.flags&web::Multiple,normalized))value=std::move(normalized);
+        }else if(field.control==web::Control::Text&&field.textType==web::TextType::Url){
+            std::wstring normalized;
+            if(normalizeUrlValue(value,normalized))value=std::move(normalized);
         }
         if(field.control==web::Control::TextArea)value=normalizeFormText(value);
         if(!appendPair(doc.read(field.name),value))return false;
@@ -1656,7 +1669,9 @@ bool submitForm(HWND window,int submitIndex){
             auto message=tooShort?L"This field is shorter than its minimum length.":
                 field.control==web::Control::Text&&field.textType==web::TextType::Email&&!value.empty()
                     ?(field.flags&web::Multiple?L"Enter valid email addresses.":L"Enter a valid email address.")
-                    :L"Please complete the required field before submitting this form.";
+                    :field.control==web::Control::Text&&field.textType==web::TextType::Url&&!value.empty()
+                        ?L"Enter a valid HTTP or HTTPS URL."
+                        :L"Please complete the required field before submitting this form.";
             MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
             focusFormControl(window,invalid);
             return true;

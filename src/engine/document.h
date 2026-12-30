@@ -16,7 +16,7 @@ constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 struct Span { unsigned start=0,length=0; };
 enum class Kind : unsigned { Open,Close,Text,Break };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden };
-enum class TextType : unsigned { Plain,Email };
+enum class TextType : unsigned { Plain,Email,Url };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
