@@ -429,6 +429,68 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
         return (unsigned(std::round(alpha*255.))<<24)|(channel(rgb[0])<<16)|
                (channel(rgb[1])<<8)|channel(rgb[2]);
     }
+    if(s.starts_with("color(")){
+        const auto open=s.find('('),close=s.find(')',open+1);
+        if(close==s.npos||!trim(s.substr(close+1)).empty())return fallback;
+        const auto body=s.substr(open+1,close-open-1);
+        std::vector<Name> parts;
+        bool slash=false;
+        for(size_t at=0;at<body.size();){
+            if(body[at]==' '||body[at]=='\t'||body[at]=='\r'||body[at]=='\n'||body[at]=='\f'){
+                ++at;
+                continue;
+            }
+            if(body[at]==',')return fallback;
+            if(body[at]=='/'){
+                if(slash||parts.size()!=4)return fallback;
+                slash=true;
+                ++at;
+                continue;
+            }
+            const auto start=at;
+            while(at<body.size()&&body[at]!=' '&&body[at]!='\t'&&body[at]!='\r'&&
+                  body[at]!='\n'&&body[at]!='\f'&&body[at]!='/'&&body[at]!=',')++at;
+            if(start==at)return fallback;
+            parts.push_back(body.substr(start,at-start));
+            if(parts.size()>(slash?5u:4u))return fallback;
+        }
+        if(parts.size()!=4+(slash?1u:0u))return fallback;
+        const bool linear=parts[0]=="srgb-linear";
+        if(!linear&&parts[0]!="srgb")return fallback;
+        struct Component{double value=0;bool percent=false,missing=false;};
+        auto number=[](Name token)->std::optional<Component>{
+            if(token=="none")return Component{0.,false,true};
+            const bool percent=token.ends_with('%');
+            if(percent)token.remove_suffix(1);
+            if(token.empty())return {};
+            for(char c:token)if(!((c>='0'&&c<='9')||c=='+'||c=='-'||c=='.'||c=='e'||c=='E'))return {};
+            std::string input(token);
+            char* end=nullptr;
+            const double value=std::strtod(input.c_str(),&end);
+            if(end==input.c_str()||end!=input.c_str()+input.size()||!std::isfinite(value))return {};
+            return Component{value,percent,false};
+        };
+        std::array<double,3> channels{};
+        for(size_t i=0;i<channels.size();++i){
+            auto component=number(parts[i+1]);
+            if(!component)return fallback;
+            channels[i]=component->missing?0.:component->percent?component->value/100.:component->value;
+            if(linear){
+                const double magnitude=std::abs(channels[i]);
+                channels[i]=magnitude>.0031308?
+                    std::copysign(1.055*std::pow(magnitude,1./2.4)-.055,channels[i]):12.92*channels[i];
+            }
+        }
+        double alpha=1.;
+        if(slash){
+            auto component=number(parts[4]);
+            if(!component)return fallback;
+            alpha=std::clamp(component->missing?0.:component->percent?component->value/100.:component->value,0.,1.);
+        }
+        auto byte=[](double value){return unsigned(std::round(std::clamp(value,0.,1.)*255.));};
+        return (unsigned(std::round(alpha*255.))<<24)|(byte(channels[0])<<16)|
+               (byte(channels[1])<<8)|byte(channels[2]);
+    }
     const bool isLab=s.starts_with("lab("),isLch=s.starts_with("lch("),
                isOklab=s.starts_with("oklab("),isOklch=s.starts_with("oklch(");
     if(isLab||isLch||isOklab||isOklch){
