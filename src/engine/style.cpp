@@ -1,4 +1,11 @@
 #include "markup.h"
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -776,6 +783,34 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
         }
         return (unsigned(std::round(std::clamp(alpha,0.,1.)*255.))<<24)|
                (byte(channels[0])<<16)|(byte(channels[1])<<8)|byte(channels[2]);
+    }
+    static constexpr std::pair<Name,int> systemColors[]={
+        {"accentcolor",COLOR_HIGHLIGHT},{"accentcolortext",COLOR_HIGHLIGHTTEXT},
+        {"activetext",COLOR_HOTLIGHT},{"buttonborder",COLOR_WINDOWTEXT},
+        {"buttonface",COLOR_BTNFACE},{"buttontext",COLOR_BTNTEXT},
+        {"canvas",COLOR_WINDOW},{"canvastext",COLOR_WINDOWTEXT},
+        {"field",COLOR_WINDOW},{"fieldtext",COLOR_WINDOWTEXT},
+        {"graytext",COLOR_GRAYTEXT},{"highlight",COLOR_HIGHLIGHT},
+        {"highlighttext",COLOR_HIGHLIGHTTEXT},{"linktext",COLOR_HOTLIGHT},
+        {"mark",COLOR_HIGHLIGHT},{"marktext",COLOR_HIGHLIGHTTEXT},
+        {"selecteditem",COLOR_HIGHLIGHT},{"selecteditemtext",COLOR_HIGHLIGHTTEXT},
+        {"visitedtext",COLOR_HOTLIGHT},
+        {"activeborder",COLOR_WINDOWTEXT},{"activecaption",COLOR_WINDOW},
+        {"appworkspace",COLOR_WINDOW},{"background",COLOR_WINDOW},
+        {"buttonhighlight",COLOR_BTNFACE},{"buttonshadow",COLOR_BTNFACE},
+        {"captiontext",COLOR_WINDOWTEXT},{"inactiveborder",COLOR_WINDOWTEXT},
+        {"inactivecaption",COLOR_WINDOW},{"inactivecaptiontext",COLOR_GRAYTEXT},
+        {"infobackground",COLOR_WINDOW},{"infotext",COLOR_WINDOWTEXT},
+        {"menu",COLOR_WINDOW},{"menutext",COLOR_WINDOWTEXT},{"scrollbar",COLOR_WINDOW},
+        {"threeddarkshadow",COLOR_WINDOWTEXT},{"threedface",COLOR_BTNFACE},
+        {"threedhighlight",COLOR_WINDOWTEXT},{"threedlightshadow",COLOR_WINDOWTEXT},
+        {"threedshadow",COLOR_WINDOWTEXT},{"window",COLOR_WINDOW},
+        {"windowframe",COLOR_WINDOWTEXT},{"windowtext",COLOR_WINDOWTEXT}
+    };
+    for(auto [name,index]:systemColors)if(s==name){
+        const COLORREF value=GetSysColor(index);
+        return 0xff000000u|(unsigned(GetRValue(value))<<16)|
+               (unsigned(GetGValue(value))<<8)|unsigned(GetBValue(value));
     }
     static constexpr std::pair<Name,unsigned> named[]={
         {"aliceblue",0xf0f8ff},{"antiquewhite",0xfaebd7},{"aqua",0x00ffff},{"aquamarine",0x7fffd4},
