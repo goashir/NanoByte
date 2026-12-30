@@ -791,6 +791,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="inherit"||value=="initial"||value=="unset"||value=="revert"||fontWeightValue(value).has_value();
     if(property=="font-stretch")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
         fontStretchValue(value).has_value();
+    if(property=="font-style")return value=="normal"||value=="italic"||value=="oblique"||
+        value=="inherit"||value=="initial"||value=="unset"||value=="revert";
     if(property=="font-variant")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
         parseFontVariant(value,variantAllGroups).has_value();
     if(property=="font-variant-caps")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
@@ -899,6 +901,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.fontWeight=parent.fontWeight;
     item.fontStretch=parent.fontStretch;
+    item.fontStyle=parent.fontStyle;
     item.fontVariantCaps=parent.fontVariantCaps;
     item.fontFeatureOn=parent.fontFeatureOn;
     item.fontFeatureOff=parent.fontFeatureOff;
@@ -997,7 +1000,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.margin[0]=14;item.margin[2]=8;
     }
     if(tag=="strong"||tag=="b")item.flags|=Bold;
-    if(tag=="em"||tag=="i")item.flags|=Italic;
+    if(tag=="em"||tag=="i"){
+        item.flags|=Italic;
+        item.fontStyle=FontStyle::Italic;
+    }
     if(tag=="pre")item.flags|=Pre;
     if(tag=="code"||tag=="pre")item.font=writer.put(L"Consolas");
     if(tag=="u")item.flags|=Underline;
@@ -1239,7 +1245,13 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="initial"||value=="revert")applyVariantFeatures(mask,{});
             else if(auto variant=parseFontVariant(value,groups))applyVariantFeatures(mask,*variant);
         }
-        else if(key=="font-style")flag(item,Italic,value=="italic"||value=="oblique");
+        else if(key=="font-style"){
+            if(value=="inherit"||value=="unset")item.fontStyle=parent.fontStyle;
+            else if(value=="normal"||value=="initial"||value=="revert")item.fontStyle=FontStyle::Normal;
+            else if(value=="italic")item.fontStyle=FontStyle::Italic;
+            else if(value=="oblique")item.fontStyle=FontStyle::Oblique;
+            flag(item,Italic,item.fontStyle!=FontStyle::Normal);
+        }
         else if(key=="font-family"){
             auto name=trim(Name(rule.value).substr(0,rule.value.find(',')));
             if(name.size()>=2&&(name.front()=='"'||name.front()=='\'')){name.remove_prefix(1);name.remove_suffix(1);}

@@ -40,6 +40,7 @@ enum class BackgroundKind : unsigned { Solid,LinearGradient,RadialGradient };
 enum class BackgroundRepeat : unsigned { Both,Horizontal,Vertical,None };
 enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,TopLeft };
 enum class LineHeightKind : unsigned { Normal,Length,Number };
+enum class FontStyle : unsigned { Normal,Italic,Oblique };
 enum class FontVariantCaps : unsigned { Normal,SmallCaps,AllSmallCaps,PetiteCaps,AllPetiteCaps,Unicase,TitlingCaps };
 enum class FontVariantFeature : unsigned {
     StandardLigatures,ContextualLigatures,DiscretionaryLigatures,HistoricalLigatures,ContextualAlternates,
@@ -89,6 +90,7 @@ struct Item {
     int size=16,border=0;
     unsigned fontWeight=400;
     unsigned fontStretch=5;
+    FontStyle fontStyle=FontStyle::Normal;
     FontVariantCaps fontVariantCaps=FontVariantCaps::Normal;
     std::uint64_t fontFeatureOn=0,fontFeatureOff=0;
     float borderRadius=0;
@@ -116,7 +118,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,font,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,formPost,formValid,lazyImage)==
@@ -129,7 +131,7 @@ struct Item {
                         other.radialFromRight,other.radialFromBottom,other.radialExplicitRadius,other.radialEllipse,
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
-                        other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
+                        other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.font,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,

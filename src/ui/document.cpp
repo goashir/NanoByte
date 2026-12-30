@@ -632,6 +632,7 @@ struct Layout {
                 mix(std::hash<float>{}(item.wordSpacing));
                 mix(item.fontWeight);
                 mix(item.fontStretch);
+                mix(unsigned(item.fontStyle));
                 mix(unsigned(item.fontVariantCaps));
                 mix(item.fontFeatureOn);mix(item.fontFeatureOff);
                 mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
@@ -684,6 +685,7 @@ struct Layout {
                             a.wordSpacing==b.wordSpacing&&
                             a.fontWeight==b.fontWeight&&
                             a.fontStretch==b.fontStretch&&
+                            a.fontStyle==b.fontStyle&&
                             a.fontVariantCaps==b.fontVariantCaps&&
                             a.fontFeatureOn==b.fontFeatureOn&&a.fontFeatureOff==b.fontFeatureOff&&
                             a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
@@ -742,7 +744,8 @@ struct Layout {
                     layout->SetFontStretch(static_cast<DWRITE_FONT_STRETCH>(std::clamp(style.fontStretch,1u,9u)),range);
                     if(auto variant=graphics.typography(style.fontVariantCaps,style.fontFeatureOn,style.fontFeatureOff))
                         layout->SetTypography(variant,range);
-                    if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
+                    if(style.fontStyle==FontStyle::Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
+                    else if(style.fontStyle==FontStyle::Oblique)layout->SetFontStyle(DWRITE_FONT_STYLE_OBLIQUE,range);
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
                     if(style.strikeThrough)layout->SetStrikethrough(TRUE,range);
                     unsigned color=style.color;
