@@ -589,7 +589,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }
         else if(key=="background"&&value.starts_with("linear-gradient(")){
             if(linearGradient(rule.value,item,true)){
-                item.backgroundRepeat=true;
+                item.backgroundRepeat=BackgroundRepeat::Both;
                 item.backgroundSize=BackgroundSize::Auto;
                 item.backgroundWidth=item.backgroundHeight={};
                 item.backgroundPositionX=item.backgroundPositionY=0.f;
@@ -600,17 +600,19 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){
                     item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;
-                    item.backgroundRepeat=true;item.backgroundSize=BackgroundSize::Auto;
+                    item.backgroundRepeat=BackgroundRepeat::Both;item.backgroundSize=BackgroundSize::Auto;
                     item.backgroundWidth=item.backgroundHeight={};
                     item.backgroundPositionX=item.backgroundPositionY=0.f;
                 }
             }
         }
         else if(key=="background-repeat"){
-            if(value=="repeat")item.backgroundRepeat=true;
-            else if(value=="no-repeat")item.backgroundRepeat=false;
+            if(value=="repeat")item.backgroundRepeat=BackgroundRepeat::Both;
+            else if(value=="repeat-x")item.backgroundRepeat=BackgroundRepeat::Horizontal;
+            else if(value=="repeat-y")item.backgroundRepeat=BackgroundRepeat::Vertical;
+            else if(value=="no-repeat")item.backgroundRepeat=BackgroundRepeat::None;
             else if(value=="inherit")item.backgroundRepeat=parent.backgroundRepeat;
-            else if(value=="initial"||value=="unset"||value=="revert")item.backgroundRepeat=true;
+            else if(value=="initial"||value=="unset"||value=="revert")item.backgroundRepeat=BackgroundRepeat::Both;
         }
         else if(key=="background-position"){
             if(value=="inherit"){
@@ -646,7 +648,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=0;
             item.backgroundImage={};
-            item.backgroundRepeat=true;
+            item.backgroundRepeat=BackgroundRepeat::Both;
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};
             item.backgroundPositionX=item.backgroundPositionY=0.f;
@@ -655,7 +657,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=color(value,item.background);
             item.backgroundImage={};
-            item.backgroundRepeat=true;
+            item.backgroundRepeat=BackgroundRepeat::Both;
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};
             item.backgroundPositionX=item.backgroundPositionY=0.f;

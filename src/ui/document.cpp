@@ -314,19 +314,22 @@ struct Layout {
     std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;
     std::unordered_map<GradientKey,ComPtr<ID2D1GradientStopCollection>,GradientHash> gradients;
     std::unordered_map<std::wstring,ComPtr<ID2D1Bitmap>> imageBitmaps;
-    std::unordered_map<std::wstring,ComPtr<ID2D1BitmapBrush>> backgroundBrushes;
+    std::unordered_map<std::wstring,std::array<ComPtr<ID2D1BitmapBrush>,3>> backgroundBrushes;
 
     ID2D1SolidColorBrush* brush(unsigned value){
         auto& b=colors[value];
         if(!b)graphics.target->CreateSolidColorBrush(rgba(value),b.GetAddressOf());
         return b.Get();
     }
-    ID2D1BitmapBrush* backgroundBrush(const std::wstring& url){
+    ID2D1BitmapBrush* backgroundBrush(const std::wstring& url,BackgroundRepeat repeat){
         auto bitmap=imageBitmaps.find(url);
         if(bitmap==imageBitmaps.end())return nullptr;
-        auto& value=backgroundBrushes[url];
+        const unsigned index=repeat==BackgroundRepeat::Horizontal?1:repeat==BackgroundRepeat::Vertical?2:0;
+        auto& value=backgroundBrushes[url][index];
         if(!value){
-            auto properties=D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP,D2D1_EXTEND_MODE_WRAP,
+            auto modeX=repeat==BackgroundRepeat::Vertical?D2D1_EXTEND_MODE_CLAMP:D2D1_EXTEND_MODE_WRAP;
+            auto modeY=repeat==BackgroundRepeat::Horizontal?D2D1_EXTEND_MODE_CLAMP:D2D1_EXTEND_MODE_WRAP;
+            auto properties=D2D1::BitmapBrushProperties(modeX,modeY,
                                                         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             graphics.target->CreateBitmapBrush(bitmap->second.Get(),properties,value.GetAddressOf());
         }
@@ -365,10 +368,18 @@ struct Layout {
         float width=source.width*scaleX,height=source.height*scaleY;
         float x=rect.left+(rect.right-rect.left-width)*style.backgroundPositionX;
         float y=rect.top+(rect.bottom-rect.top-height)*style.backgroundPositionY;
-        if(style.backgroundRepeat){
-            if(auto tiled=backgroundBrush(url)){
+        if(style.backgroundRepeat!=BackgroundRepeat::None){
+            if(auto tiled=backgroundBrush(url,style.backgroundRepeat)){
                 tiled->SetTransform(D2D1::Matrix3x2F(scaleX,0,0,scaleY,x,y));
-                graphics.target->FillRectangle(rect,tiled);
+                auto fill=rect;
+                if(style.backgroundRepeat==BackgroundRepeat::Horizontal){
+                    fill.top=std::max(fill.top,y);
+                    fill.bottom=std::min(fill.bottom,y+height);
+                }else if(style.backgroundRepeat==BackgroundRepeat::Vertical){
+                    fill.left=std::max(fill.left,x);
+                    fill.right=std::min(fill.right,x+width);
+                }
+                if(fill.right>fill.left&&fill.bottom>fill.top)graphics.target->FillRectangle(fill,tiled);
             }
             return;
         }

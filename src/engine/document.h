@@ -21,6 +21,7 @@ enum class TextType : unsigned { Plain,Email,Url,Number };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };
 enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
 enum class BackgroundKind : unsigned { Solid,LinearGradient };
+enum class BackgroundRepeat : unsigned { Both,Horizontal,Vertical,None };
 enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,TopLeft };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
@@ -44,7 +45,7 @@ struct Item {
     float gradientAngle=180.f;
     GradientDirection gradientDirection=GradientDirection::Angle;
     Span backgroundImage{};
-    bool backgroundRepeat=true;
+    BackgroundRepeat backgroundRepeat=BackgroundRepeat::Both;
     BackgroundSize backgroundSize=BackgroundSize::Auto;
     BoxLength backgroundWidth{},backgroundHeight{};
     float backgroundPositionX=0.f,backgroundPositionY=0.f;
