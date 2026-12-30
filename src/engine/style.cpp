@@ -264,6 +264,79 @@ std::optional<std::pair<LineHeightKind,float>> lineHeightValue(Name raw,int em){
     else if(unit!="px")return {};
     return std::pair{LineHeightKind::Length,float(std::min(amount,8192.))};
 }
+using LinearSrgb=std::array<double,3>;
+double srgbToLinear(double value){
+    const double magnitude=std::abs(value);
+    return magnitude<=.04045?value/12.92:
+        std::copysign(std::pow((magnitude+.055)/1.055,2.4),value);
+}
+double linearToSrgb(double value){
+    const double magnitude=std::abs(value);
+    return magnitude>.0031308?
+        std::copysign(1.055*std::pow(magnitude,1./2.4)-.055,value):12.92*value;
+}
+LinearSrgb linearSrgbToOklab(const LinearSrgb& rgb){
+    const double l=std::cbrt(.4122214708*rgb[0]+.5363325363*rgb[1]+.0514459929*rgb[2]);
+    const double m=std::cbrt(.2119034982*rgb[0]+.6806995451*rgb[1]+.1073969566*rgb[2]);
+    const double s=std::cbrt(.0883024619*rgb[0]+.2817188376*rgb[1]+.6299787005*rgb[2]);
+    return {.2104542553*l+.7936177850*m-.0040720468*s,
+            1.9779984951*l-2.4285922050*m+.4505937099*s,
+            .0259040371*l+.7827717662*m-.8086757660*s};
+}
+LinearSrgb oklabToLinearSrgb(double lightness,double a,double b){
+    const double l=lightness+.3963377774*a+.2158037573*b;
+    const double m=lightness-.1055613458*a-.0638541728*b;
+    const double s=lightness-.0894841775*a-1.2914855480*b;
+    const double l3=l*l*l,m3=m*m*m,s3=s*s*s;
+    return {4.0767416621*l3-3.3077115913*m3+.2309699292*s3,
+            -1.2684380046*l3+2.6097574011*m3-.3413193965*s3,
+            -.0041960863*l3-.7034186147*m3+1.7076147010*s3};
+}
+bool inSrgbGamut(const LinearSrgb& rgb){
+    return std::all_of(rgb.begin(),rgb.end(),[](double value){
+        return std::isfinite(value)&&value>=0.&&value<=1.;
+    });
+}
+LinearSrgb clipToSrgbGamut(const LinearSrgb& rgb){
+    LinearSrgb clipped=rgb;
+    for(auto& channel:clipped)channel=std::clamp(channel,0.,1.);
+    return clipped;
+}
+double deltaEOK(const LinearSrgb& first,const LinearSrgb& second){
+    const auto a=linearSrgbToOklab(first),b=linearSrgbToOklab(second);
+    return std::hypot(std::hypot(a[0]-b[0],a[1]-b[1]),a[2]-b[2]);
+}
+// Keep in-gamut colors intact; reduce chroma along constant OKLCH hue/lightness otherwise.
+LinearSrgb mapToSrgbGamut(const LinearSrgb& rgb){
+    if(inSrgbGamut(rgb))return rgb;
+    const auto lab=linearSrgbToOklab(rgb);
+    if(lab[0]>=1.)return {1.,1.,1.};
+    if(lab[0]<=0.)return {0.,0.,0.};
+    const double chroma=std::hypot(lab[1],lab[2]);
+    if(!std::isfinite(chroma)||chroma<1e-12)return clipToSrgbGamut(rgb);
+    const double hueA=lab[1]/chroma,hueB=lab[2]/chroma;
+    constexpr double jnd=.02,epsilon=.0001;
+    auto clipped=clipToSrgbGamut(rgb);
+    if(deltaEOK(rgb,clipped)<jnd)return clipped;
+    double low=0.,high=chroma;
+    bool lowIsInGamut=true;
+    while(high-low>epsilon){
+        const double candidate=(low+high)*.5;
+        const auto current=oklabToLinearSrgb(lab[0],candidate*hueA,candidate*hueB);
+        if(lowIsInGamut&&inSrgbGamut(current)){
+            low=candidate;
+            continue;
+        }
+        clipped=clipToSrgbGamut(current);
+        const double difference=deltaEOK(current,clipped);
+        if(difference<jnd){
+            if(jnd-difference<epsilon)return clipped;
+            lowIsInGamut=false;
+            low=candidate;
+        }else high=candidate;
+    }
+    return clipped;
+}
 unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
     const auto normalized=lower(trim(raw));
     Name s=normalized;
@@ -500,16 +573,6 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
         std::array<double,3> encoded{};
         if(isSrgb)encoded=channels;
         else if(isSrgbLinear||isP3||isP3Linear||isA98||isProPhoto||isRec2020||isXyzD50||isXyz){
-            auto linearSrgb=[](double value){
-                const double magnitude=std::abs(value);
-                return magnitude<=.04045?value/12.92:
-                    std::copysign(std::pow((magnitude+.055)/1.055,2.4),value);
-            };
-            auto gammaSrgb=[](double value){
-                const double magnitude=std::abs(value);
-                return magnitude>.0031308?
-                    std::copysign(1.055*std::pow(magnitude,1./2.4)-.055,value):12.92*value;
-            };
             auto adaptD50ToD65=[](const std::array<double,3>& xyz){
                 return std::array<double,3>{
                     .955473421488075*xyz[0]-.02309845494876471*xyz[1]+.06325924320057072*xyz[2],
@@ -524,14 +587,14 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
             };
             std::array<double,3> linear=channels;
             if(isSrgbLinear){
-                encoded={gammaSrgb(linear[0]),gammaSrgb(linear[1]),gammaSrgb(linear[2])};
+                encoded={linearToSrgb(linear[0]),linearToSrgb(linear[1]),linearToSrgb(linear[2])};
             }else if(isXyzD50||isXyz){
                 auto xyz=isXyzD50?adaptD50ToD65(channels):channels;
                 linear=xyzToLinearSrgb(xyz);
-                encoded={gammaSrgb(linear[0]),gammaSrgb(linear[1]),gammaSrgb(linear[2])};
+                encoded={linearToSrgb(linear[0]),linearToSrgb(linear[1]),linearToSrgb(linear[2])};
             }else{
                 if(isP3){
-                    for(auto& value:linear)value=linearSrgb(value);
+                    for(auto& value:linear)value=srgbToLinear(value);
                 }else if(isA98){
                     for(auto& value:linear)value=std::copysign(std::pow(std::abs(value),563./256.),value);
                 }else if(isProPhoto){
@@ -561,9 +624,12 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
                          19567812./697040785.*linear[1]+295819943./278816314.*linear[2]};
                 }
                 linear=xyzToLinearSrgb(xyz);
-                encoded={gammaSrgb(linear[0]),gammaSrgb(linear[1]),gammaSrgb(linear[2])};
+                encoded={linearToSrgb(linear[0]),linearToSrgb(linear[1]),linearToSrgb(linear[2])};
             }
         }
+        LinearSrgb linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
+        linear=mapToSrgbGamut(linear);
+        encoded={linearToSrgb(linear[0]),linearToSrgb(linear[1]),linearToSrgb(linear[2])};
         return (unsigned(std::round(alpha*255.))<<24)|(byte(encoded[0])<<16)|
                (byte(encoded[1])<<8)|byte(encoded[2]);
     }
@@ -682,14 +748,12 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
             (12831./3959.)*xyz[0]-(329./214.)*xyz[1]-(1974./3959.)*xyz[2],
             (-851781./878810.)*xyz[0]+(1648619./878810.)*xyz[1]+(36519./878810.)*xyz[2],
             (705./12673.)*xyz[0]-(2585./12673.)*xyz[1]+(705./667.)*xyz[2]};
+        const auto mapped=mapToSrgbGamut(linear);
         auto encode=[](double value){
-            const double magnitude=std::abs(value);
-            const double encoded=magnitude>.0031308?
-                std::copysign(1.055*std::pow(magnitude,1./2.4)-.055,value):12.92*value;
-            return unsigned(std::round(std::clamp(encoded,0.,1.)*255.));
+            return unsigned(std::round(std::clamp(linearToSrgb(value),0.,1.)*255.));
         };
-        return (unsigned(std::round(alpha*255.))<<24)|(encode(linear[0])<<16)|
-               (encode(linear[1])<<8)|encode(linear[2]);
+        return (unsigned(std::round(alpha*255.))<<24)|(encode(mapped[0])<<16)|
+               (encode(mapped[1])<<8)|encode(mapped[2]);
     }
     if(s.starts_with("rgb(")||s.starts_with("rgba(")){
         const auto open=s.find('('),close=s.find(')',open+1);
