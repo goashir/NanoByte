@@ -485,6 +485,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             navigate(w,std::move(url));
             return 0;
         }
+        if(msg==WM_LBUTTONDOWN&&pressedFormIndex>=0){
+            // Let the matching mouse-up activate the control or its label.
+            clearDocumentSelection(w);
+            SetFocus(w);
+            pressed=-1;
+            SetCapture(w);
+            return 0;
+        }
         if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
             int element=tabIndexElementAt(x,y);
             if(element>=0){clearDocumentSelection(w);focusDocumentElement(w,element);return 0;}
@@ -584,12 +592,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
                         downDocument.get()==&doc&&control==downIndex;
             }
             if(control>=0&&sameTarget){
+                auto type=downPage->document->items[control].control;
                 focusFormControl(w,control);
+                if(type==web::Control::Text||type==web::Control::TextArea)return 0;
                 if(activateFormControl(control)){
                     InvalidateRect(w,nullptr,FALSE);
                     return 0;
                 }
-                if(openFormEditor(w,control))return 0;
                 if(openSelectMenu(w,control,GET_X_LPARAM(lp),GET_Y_LPARAM(lp)))return 0;
                 if(resetForm(w,control))return 0;
                 if(submitForm(w,control))return 0;

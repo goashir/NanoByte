@@ -738,7 +738,7 @@ struct Tree {
                     else item.flags&=~FormNewContext;
                 }
             }
-            if(((item.control==Control::Text&&item.textType!=TextType::Number)||item.control==Control::TextArea)&&
+            if((item.control==Control::Text||item.control==Control::TextArea)&&
                lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
             if((item.control==Control::Text&&item.textType!=TextType::Number)||item.control==Control::TextArea){
                 auto minimum=attr(e,"minlength"),maximum=attr(e,"maxlength");
@@ -821,7 +821,8 @@ struct Tree {
                 if(lower(attr(e,"type"))=="password")std::fill(rendered.begin(),rendered.end(),L'\u2022');
                 Item text=item;text.kind=Kind::Text;text.text=writer.put(rendered);
                 if(placeholder){text.flags|=Placeholder;text.color=0xff85828a;}
-                if(text.text.length)writer.emit(text);
+                // Empty fields still need a run for edits made after parsing.
+                writer.emit(text);
             }else if(item.control==Control::Button&&(item.flags&HasValue)){
                 Item text=item;text.kind=Kind::Text;text.text=item.value;
                 if(text.text.length)writer.emit(text);

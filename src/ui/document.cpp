@@ -94,6 +94,8 @@ Graphics graphics;
 HWND formEditor=nullptr;
 int formEditorItem=-1;
 Identity formEditorTab=0;
+DomNodeId formEditorNode=0;
+std::weak_ptr<net::Page> formEditorPage;
 Identity selectionTab=0;
 bool selectingText=false;
 bool syncingFormEditor=false,dirtyFormEditor=false;
@@ -292,24 +294,29 @@ std::wstring rangeNumberText(double value){
 }
 Document* editingDocument(){
     auto tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& candidate){return candidate.uid==formEditorTab;});
-    if(tab==tabs.end()||!tab->response||!tab->response->document)return nullptr;
+    if(tab==tabs.end()||!tab->response||!tab->response->document||tab->response!=formEditorPage.lock())return nullptr;
     auto* doc=tab->response->document.get();
-    if(formEditor&&doc->focusedControl<doc->items.size()){
-        const auto& item=doc->items[doc->focusedControl];
-        if(item.kind==Kind::Open&&(item.control==Control::Text||item.control==Control::TextArea))
-            formEditorItem=int(doc->focusedControl);
-    }
+    auto matches=[&](unsigned index){
+        if(index>=doc->items.size())return false;
+        const auto& item=doc->items[index];
+        return item.domNodeId==formEditorNode&&item.kind==Kind::Open&&
+               (item.control==Control::Text||item.control==Control::TextArea);
+    };
+    if(matches(doc->focusedControl))formEditorItem=int(doc->focusedControl);
+    else if(!matches(unsigned(formEditorItem)))return nullptr;
     return doc;
 }
-void finishFormEditor(HWND window){
+void finishFormEditor(HWND window,bool reflow=true){
     auto doc=editingDocument();
-    if(doc&&dirtyFormEditor){
+    if(doc&&dirtyFormEditor&&reflow){
         doc->layout.reset();
         if(formEditorTab==tabs[active].uid)InvalidateRect(window,nullptr,FALSE);
     }
     dirtyFormEditor=false;
     formEditorItem=-1;
     formEditorTab=0;
+    formEditorNode=0;
+    formEditorPage.reset();
     if(formEditor&&IsWindow(formEditor))ShowWindow(formEditor,SW_HIDE);
 }
 LRESULT CALLBACK formEditProc(HWND child,UINT message,WPARAM wParam,LPARAM lParam,UINT_PTR,DWORD_PTR){
@@ -322,17 +329,8 @@ LRESULT CALLBACK formEditProc(HWND child,UINT message,WPARAM wParam,LPARAM lPara
     }
     if(message==WM_KEYDOWN&&wParam==VK_RETURN&&!(style&ES_MULTILINE)){
         auto window=GetParent(child);
-        int submit=-1;
-        if(auto doc=editingDocument();doc&&formEditorItem>=0&&size_t(formEditorItem)<doc->items.size()){
-            auto formId=doc->items[formEditorItem].formId;
-            for(size_t i=0;i<doc->items.size();++i){
-                const auto& item=doc->items[i];
-                if(item.kind==Kind::Open&&item.formId==formId&&item.control==Control::Button&&
-                   (item.flags&Submit)&&!(item.flags&Disabled)){submit=int(i);break;}
-            }
-        }
-        SetFocus(window);
-        if(submit>=0)::submitForm(window,submit);
+        if(auto doc=editingDocument();doc&&formEditorTab==tabs[active].uid)
+            ::submitFormOnEnter(window,*doc,formEditorItem);
         return 0;
     }
     if(message==WM_MOUSEMOVE&&full)cancelHide(GetParent(child));
@@ -926,8 +924,8 @@ struct Layout {
             }
             if(s.kind==Kind::Text||s.kind==Kind::Break){
                 if(s.flags&SelectOption)continue;
-                if(s.control==Control::TextArea){
-                    auto current=doc.formValues.find(s.domNodeId);
+                if(s.control==Control::TextArea&&s.controlId<doc.items.size()){
+                    auto current=doc.formValues.find(doc.items[s.controlId].domNodeId);
                     if(current!=doc.formValues.end()){
                         if(!replacedTextareas.insert(s.controlId).second)continue;
                         if(current->second.empty())continue;
@@ -1340,13 +1338,16 @@ struct Layout {
 };
 namespace {
 void positionFormEditor(const Tab& tab,const Layout& layout){
-    if(!formEditor||!IsWindowVisible(formEditor)||formEditorTab!=tab.uid||!tab.response)return;
-    if(editingDocument()!=tab.response->document.get()||formEditorItem<0)return;
+    if(!formEditor||formEditorTab!=tab.uid||!tab.response)return;
+    if(editingDocument()!=tab.response->document.get()||formEditorItem<0){
+        finishFormEditor(GetParent(formEditor));
+        return;
+    }
     auto& doc=*tab.response->document;
     if(size_t(formEditorItem)>=doc.items.size())return;
     const Box* target=nullptr;
     for(const auto& box:layout.boxes)if(box.style==&doc.items[formEditorItem]){target=&box;break;}
-    if(!target)return;
+    if(!target){finishFormEditor(GetParent(formEditor),false);return;}
     int start=full?0:(header?px(bookmarksBar?128:96):0);
     int x=int(std::lround(target->x*layout.scale));
     int y=start+int(std::lround(target->y*layout.scale))-tab.viewport.offset;
@@ -2452,7 +2453,7 @@ bool moveSelectSelection(web::Document& doc,int index,WPARAM key){
     int step=0;
     if(key==VK_DOWN||key==VK_RIGHT||key==VK_NEXT)step=key==VK_NEXT?10:1;
     else if(key==VK_UP||key==VK_LEFT||key==VK_PRIOR)step=key==VK_PRIOR?-10:-1;
-    else return false;
+    else if(!home&&!end)return false;
     if((key==VK_LEFT||key==VK_RIGHT)&&(select.flags&web::Rtl))step=-step;
     std::vector<unsigned> options,enabled;
     for(unsigned i=0;i<doc.items.size();++i){
@@ -2501,7 +2502,7 @@ bool focusFormControl(HWND window,int index){
     doc.focusedControl=unsigned(index);
     doc.focusedLink=0;
     doc.focusedNode=0;
-    if(web::formEditor&&web::formEditorTab==tab.uid&&web::formEditorItem==index&&IsWindowVisible(web::formEditor)){
+    if(web::formEditor&&web::editingDocument()==&doc&&web::formEditorItem==index&&IsWindowVisible(web::formEditor)){
         SetFocus(web::formEditor);
         InvalidateRect(window,nullptr,FALSE);
         return true;
@@ -2744,24 +2745,37 @@ bool normalizeNumberValue(std::wstring_view value,std::wstring& normalized,doubl
     if(normalized.empty()){number=0;return true;}
     return parseFiniteNumber(normalized,number);
 }
-bool numberWithinConstraints(const web::Document& doc,const web::Item& field,double value){
-    double minimum=0,maximum=0;
-    bool hasMinimum=parseFiniteNumber(doc.read(field.minValue),minimum);
-    bool hasMaximum=parseFiniteNumber(doc.read(field.maxValue),maximum);
-    if(hasMinimum&&value<minimum)return false;
-    if(hasMaximum&&value>maximum)return false;
+struct NumberConstraints {
+    double minimum=0,maximum=0,base=0,step=1;
+    bool hasMinimum=false,hasMaximum=false,anyStep=false;
+};
+NumberConstraints numberConstraints(const web::Document& doc,const web::Item& field){
+    NumberConstraints limits;
+    limits.hasMinimum=parseFiniteNumber(doc.read(field.minValue),limits.minimum);
+    limits.hasMaximum=parseFiniteNumber(doc.read(field.maxValue),limits.maximum);
+    if(limits.hasMinimum)limits.base=limits.minimum;
+    else if(field.flags&web::HasValue){
+        double initial=0;
+        if(parseFiniteNumber(doc.read(field.value),initial))limits.base=initial;
+    }
     auto stepText=doc.read(field.stepValue);
-    bool stepAny=stepText.size()==3&&
+    limits.anyStep=stepText.size()==3&&
         (stepText[0]==L'a'||stepText[0]==L'A')&&(stepText[1]==L'n'||stepText[1]==L'N')&&(stepText[2]==L'y'||stepText[2]==L'Y');
-    if(stepAny)return true;
-    double step=1;
     double customStep=0;
-    if(parseFiniteNumber(stepText,customStep)&&customStep>0)step=customStep;
-    long double quotient=(static_cast<long double>(value)-static_cast<long double>(hasMinimum?minimum:0.0))/step;
+    if(parseFiniteNumber(stepText,customStep)&&customStep>0)limits.step=customStep;
+    return limits;
+}
+long double stepTolerance(long double quotient){
+    return std::min(1e-7L,std::max(1e-12L,std::abs(quotient)*8*std::numeric_limits<double>::epsilon()));
+}
+bool numberWithinConstraints(const web::Document& doc,const web::Item& field,double value){
+    const auto limits=numberConstraints(doc,field);
+    if(limits.hasMinimum&&value<limits.minimum)return false;
+    if(limits.hasMaximum&&value>limits.maximum)return false;
+    if(limits.anyStep)return true;
+    long double quotient=(static_cast<long double>(value)-limits.base)/limits.step;
     if(!std::isfinite(quotient))return false;
-    auto nearest=std::round(quotient);
-    auto tolerance=1e-9L*std::max(1.0L,std::abs(quotient));
-    return std::abs(quotient-nearest)<=tolerance;
+    return std::abs(quotient-std::round(quotient))<=stepTolerance(quotient);
 }
 std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
     if(field.control==web::Control::Text){
@@ -2816,17 +2830,8 @@ bool stepNumberInput(HWND window,web::Document& doc,unsigned index,int direction
     if(!web::formEditor||GetFocus()!=web::formEditor||web::formEditorTab!=tab.uid||
        web::formEditorItem!=int(index))return false;
 
-    auto stepText=doc.read(field.stepValue);
-    if(stepText.size()==3&&(stepText[0]==L'a'||stepText[0]==L'A')&&
-       (stepText[1]==L'n'||stepText[1]==L'N')&&(stepText[2]==L'y'||stepText[2]==L'Y'))
-        return true;
-    double minimum=0,maximum=0,stepBase=0,step=1;
-    bool hasMinimum=parseFiniteNumber(doc.read(field.minValue),minimum);
-    bool hasMaximum=parseFiniteNumber(doc.read(field.maxValue),maximum);
-    if(hasMinimum)stepBase=minimum;
-    else if(field.flags&web::HasValue)parseFiniteNumber(doc.read(field.value),stepBase);
-    double customStep=0;
-    if(parseFiniteNumber(stepText,customStep)&&customStep>0)step=customStep;
+    const auto [minimum,maximum,stepBase,step,hasMinimum,hasMaximum,anyStep]=numberConstraints(doc,field);
+    if(anyStep)return true;
     if(hasMinimum&&hasMaximum&&minimum>maximum)return true;
 
     long double base=stepBase,increment=step;
@@ -2842,7 +2847,7 @@ bool stepNumberInput(HWND window,web::Document& doc,unsigned index,int direction
     auto quotient=(current-base)/increment;
     if(!std::isfinite(quotient))return true;
     auto nearest=std::round(quotient);
-    auto tolerance=1e-9L*std::max(1.0L,std::abs(quotient));
+    auto tolerance=stepTolerance(quotient);
     long double stepIndex;
     if(std::abs(quotient-nearest)>tolerance)
         stepIndex=direction>0?std::floor(quotient)+1:std::ceil(quotient)-1;
@@ -3189,51 +3194,37 @@ bool openFormEditor(HWND window,int index){
     auto& item=doc->items[index];
     if(item.kind!=web::Kind::Open||(item.flags&(web::Disabled|web::ReadOnly))||
        (item.control!=web::Control::Text&&item.control!=web::Control::TextArea))return false;
-    if(web::formEditor&&web::formEditorTab==tab.uid&&web::formEditorItem==index){SetFocus(web::formEditor);return true;}
+    if(web::formEditor&&web::editingDocument()==doc.get()&&web::formEditorItem==index){SetFocus(web::formEditor);return true;}
     if(web::formEditor&&GetFocus()==web::formEditor)SetFocus(window);
+    if(!doc->layout)return false;
+    const bool multiline=item.control==web::Control::TextArea;
+    const DWORD style=multiline?ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL:
+                                ES_AUTOHSCROLL|((item.flags&web::Password)?ES_PASSWORD:0);
+    if(web::formEditor&&((GetWindowLongPtr(web::formEditor,GWL_STYLE)^style)&(ES_MULTILINE|ES_PASSWORD))){
+        DestroyWindow(web::formEditor);
+        web::formEditor=nullptr;
+    }
     if(!web::formEditor){
-        web::formEditor=CreateWindowEx(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL|WS_TABSTOP,
+        web::formEditor=CreateWindowEx(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_TABSTOP|style,
                                   0,0,1,1,window,nullptr,GetModuleHandle(nullptr),nullptr);
         if(!web::formEditor)return false;
         SetWindowSubclass(web::formEditor,web::formEditProc,2,0);
         SendMessage(web::formEditor,WM_SETFONT,(WPARAM)ui,TRUE);
+        if(style&ES_PASSWORD)SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0x25cf,0);
     }
     web::formEditorItem=index;
     web::formEditorTab=tab.uid;
+    web::formEditorNode=item.domNodeId;
+    web::formEditorPage=tab.response;
     web::dirtyFormEditor=false;
-    std::wstring value;
-    if(auto existing=doc->formValues.find(item.domNodeId);existing!=doc->formValues.end())value=existing->second;
-    else if(item.control==web::Control::TextArea){
-        for(size_t i=size_t(index)+1;i<doc->items.size();++i){
-            const auto& child=doc->items[i];
-            if(child.kind==web::Kind::Close&&child.controlId==item.controlId)break;
-            if(child.controlId!=item.controlId)continue;
-            if(child.kind==web::Kind::Text)value+=doc->read(child.text);
-            else if(child.kind==web::Kind::Break)value+=L"\r\n";
-        }
-    }else if(!(item.flags&(web::Password|web::Placeholder)))
-        for(size_t i=size_t(index)+1;i<doc->items.size();++i){
-            const auto& text=doc->items[i];
-            if(text.kind==web::Kind::Close)break;
-            if(text.kind==web::Kind::Text&&text.controlId==item.controlId){value=doc->read(text.text);break;}
-        }
-    LONG_PTR style=GetWindowLongPtr(web::formEditor,GWL_STYLE);
-    style&=~(ES_MULTILINE|ES_AUTOHSCROLL|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL|ES_PASSWORD);
-    if(item.control==web::Control::TextArea)style|=ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL;
-    else style|=ES_AUTOHSCROLL;
-    if(item.flags&web::Password){
-        SetWindowLongPtr(web::formEditor,GWL_STYLE,style|ES_PASSWORD);
-        SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0x25cf,0);
-    }else{
-        SetWindowLongPtr(web::formEditor,GWL_STYLE,style);
-        SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0,0);
-    }
-    SetWindowPos(web::formEditor,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
+    auto value=formFieldValue(*doc,item,index);
+    if(multiline)value=normalizeFormText(value);
     SendMessage(web::formEditor,EM_SETLIMITTEXT,std::max(1u,std::min(item.maxLength,4096u)),0);
     web::syncingFormEditor=true;
     SetWindowText(web::formEditor,value.c_str());
     web::syncingFormEditor=false;
     web::positionFormEditor(tab,*doc->layout);
+    if(web::formEditorItem!=index)return false;
     ShowWindow(web::formEditor,SW_SHOW);
     SetFocus(web::formEditor);
     SendMessage(web::formEditor,EM_SETSEL,value.size(),value.size());
