@@ -69,6 +69,7 @@ std::wstring pendingDocumentLink;
 bool pendingLinkContext=false;
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     static std::wstring linkStatus;
+    static bool trackingLinkStatus=false;
     switch(msg){
     case WM_CHAR:
         if(settingsTyping&&internal()==2){
@@ -333,7 +334,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(row>=0) return 0;
         }
         if(msg==WM_MOUSEMOVE){
-            auto link=documentStatusLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            auto hovered=documentLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            if(!hovered.empty()&&!trackingLinkStatus){
+                TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};
+                trackingLinkStatus=TrackMouseEvent(&track)!=FALSE;
+            }
+            auto link=hovered.empty()?focusedDocumentLink():std::move(hovered);
             if(link!=linkStatus){
                 linkStatus=std::move(link);
                 RECT client{};GetClientRect(w,&client);
@@ -342,6 +348,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             }
             if(!documentLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)).empty())SetCursor(LoadCursor(nullptr,IDC_HAND));
         }else{
+            trackingLinkStatus=false;
             auto link=focusedDocumentLink();
             if(link!=linkStatus){
                 linkStatus=std::move(link);
