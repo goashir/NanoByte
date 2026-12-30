@@ -214,8 +214,9 @@ std::optional<Name> cssUrl(Name raw){
     }else if(reference.find_first_of(" \t\r\n\f\"'()")!=Name::npos)return {};
     return reference;
 }
-std::optional<std::pair<float,float>> backgroundPosition(Name raw){
-    std::array<Name,2> parts{};
+struct BackgroundPosition {float x=.5f,y=.5f,offsetX=0.f,offsetY=0.f;bool fromRight=false,fromBottom=false;};
+std::optional<BackgroundPosition> backgroundPosition(Name raw){
+    std::array<Name,4> parts{};
     size_t count=0,pos=0;
     while(pos<raw.size()){
         while(pos<raw.size()&&(raw[pos]==' '||raw[pos]=='\t'||raw[pos]=='\r'||raw[pos]=='\n'||raw[pos]=='\f'))++pos;
@@ -238,20 +239,55 @@ std::optional<std::pair<float,float>> backgroundPosition(Name raw){
         if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(percent))return {};
         return std::pair{float(std::clamp(percent/100.,-10.,10.)),Axis::Any};
     };
+    auto edge=[](Name token)->std::optional<std::pair<Axis,bool>>{
+        if(token=="left")return std::pair{Axis::Horizontal,false};
+        if(token=="right")return std::pair{Axis::Horizontal,true};
+        if(token=="top")return std::pair{Axis::Vertical,false};
+        if(token=="bottom")return std::pair{Axis::Vertical,true};
+        return {};
+    };
+    auto offset=[](Name token)->std::optional<float>{
+        if(!token.ends_with("px"))return {};
+        auto number=token.substr(0,token.size()-2);
+        double pixels=0;
+        auto parsed=std::from_chars(number.data(),number.data()+number.size(),pixels);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(pixels))return {};
+        return float(std::clamp(pixels,-8192.,8192.));
+    };
+    if(count>=3){
+        BackgroundPosition result;
+        bool haveX=false,haveY=false;
+        for(size_t i=0;i<count;++i){
+            auto side=edge(parts[i]);
+            if(!side)return {};
+            float pixels=0.f;
+            if(i+1<count)if(auto parsed=offset(parts[i+1])){pixels=*parsed;++i;}
+            auto [axis,far]=*side;
+            if(axis==Axis::Horizontal){
+                if(haveX)return {};
+                result.x=far?1.f:0.f;result.fromRight=far;result.offsetX=pixels;haveX=true;
+            }else{
+                if(haveY)return {};
+                result.y=far?1.f:0.f;result.fromBottom=far;result.offsetY=pixels;haveY=true;
+            }
+        }
+        if(!haveX||!haveY)return {};
+        return result;
+    }
     auto first=value(parts[0]);
     if(!first)return {};
     if(count==1){
-        if(first->second==Axis::Vertical)return std::pair{.5f,first->first};
-        return std::pair{first->first,.5f};
+        if(first->second==Axis::Vertical)return BackgroundPosition{.5f,first->first};
+        return BackgroundPosition{first->first,.5f};
     }
     auto second=value(parts[1]);
     if(!second)return {};
     if(first->second==Axis::Vertical&&second->second!=Axis::Vertical)
-        return std::pair{second->first,first->first};
+        return BackgroundPosition{second->first,first->first};
     if(first->second!=Axis::Vertical&&second->second==Axis::Horizontal&&first->second==Axis::Any)
-        return std::pair{second->first,first->first};
+        return BackgroundPosition{second->first,first->first};
     if(first->second!=Axis::Vertical&&second->second!=Axis::Horizontal)
-        return std::pair{first->first,second->first};
+        return BackgroundPosition{first->first,second->first};
     return {};
 }
 std::optional<std::pair<BoxLength,BoxLength>> backgroundSize(Name raw){
@@ -609,6 +645,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.backgroundSize=BackgroundSize::Auto;
                 item.backgroundWidth=item.backgroundHeight={};
                 item.backgroundPositionX=item.backgroundPositionY=0.f;
+                item.backgroundOffsetX=item.backgroundOffsetY=0.f;
+                item.backgroundFromRight=item.backgroundFromBottom=false;
             }
         }
         else if(key=="background"&&value.starts_with("url(")){
@@ -619,6 +657,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                     item.backgroundRepeat=BackgroundRepeat::Both;item.backgroundSize=BackgroundSize::Auto;
                     item.backgroundWidth=item.backgroundHeight={};
                     item.backgroundPositionX=item.backgroundPositionY=0.f;
+                    item.backgroundOffsetX=item.backgroundOffsetY=0.f;
+                    item.backgroundFromRight=item.backgroundFromBottom=false;
                 }
             }
         }
@@ -634,11 +674,22 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="inherit"){
                 item.backgroundPositionX=parent.backgroundPositionX;
                 item.backgroundPositionY=parent.backgroundPositionY;
-            }else if(value=="initial"||value=="unset"||value=="revert")
+                item.backgroundOffsetX=parent.backgroundOffsetX;
+                item.backgroundOffsetY=parent.backgroundOffsetY;
+                item.backgroundFromRight=parent.backgroundFromRight;
+                item.backgroundFromBottom=parent.backgroundFromBottom;
+            }else if(value=="initial"||value=="unset"||value=="revert"){
                 item.backgroundPositionX=item.backgroundPositionY=0.f;
+                item.backgroundOffsetX=item.backgroundOffsetY=0.f;
+                item.backgroundFromRight=item.backgroundFromBottom=false;
+            }
             else if(auto position=backgroundPosition(value)){
-                item.backgroundPositionX=position->first;
-                item.backgroundPositionY=position->second;
+                item.backgroundPositionX=position->x;
+                item.backgroundPositionY=position->y;
+                item.backgroundOffsetX=position->offsetX;
+                item.backgroundOffsetY=position->offsetY;
+                item.backgroundFromRight=position->fromRight;
+                item.backgroundFromBottom=position->fromBottom;
             }
         }
         else if(key=="background-size"){
@@ -668,6 +719,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};
             item.backgroundPositionX=item.backgroundPositionY=0.f;
+            item.backgroundOffsetX=item.backgroundOffsetY=0.f;
+            item.backgroundFromRight=item.backgroundFromBottom=false;
         }
         else if(key=="background"){
             item.backgroundKind=BackgroundKind::Solid;
@@ -677,6 +730,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};
             item.backgroundPositionX=item.backgroundPositionY=0.f;
+            item.backgroundOffsetX=item.backgroundOffsetY=0.f;
+            item.backgroundFromRight=item.backgroundFromBottom=false;
         }
         else if(key=="object-fit"){
             if(value=="contain")item.objectFit=ObjectFit::Contain;

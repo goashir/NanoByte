@@ -49,6 +49,8 @@ struct Item {
     BackgroundSize backgroundSize=BackgroundSize::Auto;
     BoxLength backgroundWidth{},backgroundHeight{};
     float backgroundPositionX=0.f,backgroundPositionY=0.f;
+    float backgroundOffsetX=0.f,backgroundOffsetY=0.f;
+    bool backgroundFromRight=false,backgroundFromBottom=false;
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};

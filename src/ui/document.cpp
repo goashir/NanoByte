@@ -366,8 +366,10 @@ struct Layout {
             }
         }
         float width=source.width*scaleX,height=source.height*scaleY;
-        float x=rect.left+(rect.right-rect.left-width)*style.backgroundPositionX;
-        float y=rect.top+(rect.bottom-rect.top-height)*style.backgroundPositionY;
+        float x=style.backgroundFromRight?rect.right-width-style.backgroundOffsetX:
+            rect.left+(rect.right-rect.left-width)*style.backgroundPositionX+style.backgroundOffsetX;
+        float y=style.backgroundFromBottom?rect.bottom-height-style.backgroundOffsetY:
+            rect.top+(rect.bottom-rect.top-height)*style.backgroundPositionY+style.backgroundOffsetY;
         if(style.backgroundRepeat!=BackgroundRepeat::None){
             if(auto tiled=backgroundBrush(url,style.backgroundRepeat)){
                 tiled->SetTransform(D2D1::Matrix3x2F(scaleX,0,0,scaleY,x,y));
