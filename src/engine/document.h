@@ -36,7 +36,7 @@ struct Item {
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1;
     Control control=Control::None;
-    unsigned controlId=0,formId=0;
+    unsigned controlId=0,formId=0,minLength=0,maxLength=4096;
     bool formPost=false,formValid=true;
 };
 struct Meta {

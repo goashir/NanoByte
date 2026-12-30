@@ -864,14 +864,14 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
     }
     return {};
 }
-int requiredFormField(const web::Document& doc,unsigned formId){
+int invalidFormField(const web::Document& doc,unsigned formId){
     for(size_t i=0;i<doc.items.size();++i){
         const auto& field=doc.items[i];
-        if(field.kind!=web::Kind::Open||field.formId!=formId||!(field.flags&web::Required)||
+        if(field.kind!=web::Kind::Open||field.formId!=formId||
            (field.flags&(web::Disabled|web::ReadOnly)))continue;
         if(field.control==web::Control::Checkbox){
-            if(!(field.flags&web::Checked))return int(i);
-        }else if(field.control==web::Control::Radio){
+            if((field.flags&web::Required)&&!(field.flags&web::Checked))return int(i);
+        }else if(field.control==web::Control::Radio&&(field.flags&web::Required)){
             auto name=doc.read(field.name);
             bool checked=false;
             for(const auto& candidate:doc.items){
@@ -882,8 +882,11 @@ int requiredFormField(const web::Document& doc,unsigned formId){
                 }
             }
             if(!checked)return int(i);
-        }else if(field.control==web::Control::Text||field.control==web::Control::TextArea||
-                 field.control==web::Control::Select){
+        }else if(field.control==web::Control::Text||field.control==web::Control::TextArea){
+            auto value=formFieldValue(doc,field,i);
+            if((field.flags&web::Required)&&value.empty())return int(i);
+            if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId))return int(i);
+        }else if(field.control==web::Control::Select&&(field.flags&web::Required)){
             if(formFieldValue(doc,field,i).empty())return int(i);
         }
     }
@@ -942,9 +945,14 @@ bool submitForm(HWND window,int submitIndex){
     const auto& submitter=doc.items[submitIndex];
     if(submitter.kind!=web::Kind::Open||submitter.control!=web::Control::Button||!(submitter.flags&web::Submit))return false;
     if(!submitter.formId||(submitter.flags&web::Disabled))return true;
-    if(int invalid=requiredFormField(doc,submitter.formId);invalid>=0){
+    if(int invalid=invalidFormField(doc,submitter.formId);invalid>=0){
         const auto& field=doc.items[invalid];
-        MessageBoxW(window,L"Please complete the required field before submitting this form.",L"NanoByte",MB_OK|MB_ICONWARNING);
+        auto value=formFieldValue(doc,field,invalid);
+        auto message=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
+                     !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId)
+            ?L"This field is shorter than its minimum length."
+            :L"Please complete the required field before submitting this form.";
+        MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
         if(field.control==web::Control::Text||field.control==web::Control::TextArea)openFormEditor(window,invalid);
         else SetFocus(window);
         return true;
@@ -1110,7 +1118,7 @@ bool openFormEditor(HWND window,int index){
         SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0,0);
     }
     SetWindowPos(web::formEditor,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
-    SendMessage(web::formEditor,EM_SETLIMITTEXT,4096,0);
+    SendMessage(web::formEditor,EM_SETLIMITTEXT,std::max(1u,std::min(item.maxLength,4096u)),0);
     web::syncingFormEditor=true;
     SetWindowText(web::formEditor,value.c_str());
     web::syncingFormEditor=false;
@@ -1126,12 +1134,21 @@ bool handleFormEditorCommand(HWND window,WPARAM wParam,LPARAM lParam){
     if(notification==EN_CHANGE&&!web::syncingFormEditor){
         auto doc=web::editingDocument();
         if(doc&&web::formEditorItem>=0&&size_t(web::formEditorItem)<doc->items.size()){
-            auto controlId=doc->items[web::formEditorItem].controlId;
-            auto length=std::clamp(GetWindowTextLength(web::formEditor),0,4096);
+            const auto& field=doc->items[web::formEditorItem];
+            auto controlId=field.controlId;
+            auto actualLength=std::max(0,GetWindowTextLength(web::formEditor));
+            auto length=std::min(actualLength,int(std::min(field.maxLength,4096u)));
             std::wstring value(size_t(length)+1,L'\0');
             GetWindowText(web::formEditor,value.data(),length+1);
             value.resize(length);
-            if(doc->formValues[controlId]!=value){
+            if(actualLength>length){
+                web::syncingFormEditor=true;
+                SetWindowText(web::formEditor,value.c_str());
+                SendMessage(web::formEditor,EM_SETSEL,length,length);
+                web::syncingFormEditor=false;
+            }
+            auto existing=doc->formValues.find(controlId);
+            if(existing==doc->formValues.end()||existing->second!=value){
                 doc->formValues[controlId]=std::move(value);
                 web::dirtyFormEditor=true;
             }

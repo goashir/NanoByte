@@ -304,6 +304,17 @@ struct Tree {
             if(lxb_dom_element_has_attribute(e,bytes("required"),8))item.flags|=Required;
             if((item.control==Control::Text||item.control==Control::TextArea)&&
                lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
+            if(item.control==Control::Text||item.control==Control::TextArea){
+                auto minimum=attr(e,"minlength"),maximum=attr(e,"maxlength");
+                if(!minimum.empty()){
+                    auto length=listInteger(minimum,-1);
+                    if(length>=0)item.minLength=unsigned(std::min(length,4096LL));
+                }
+                if(!maximum.empty()){
+                    auto length=listInteger(maximum,-1);
+                    if(length>=0)item.maxLength=unsigned(std::min(length,4096LL));
+                }
+            }
         }
         if(item.control!=Control::None)item.controlId=writer.out.meta.count;
         if(item.control==Control::Hidden){item.kind=Kind::Text;writer.emit(item);return;}
