@@ -1,3 +1,3 @@
 # Page navigation backlog
 
-When the page content has focus and scrollable content is available, Ctrl+Down should scroll to the end of the page. Keep Ctrl+Down in the address bar assigned to cycling search modes.
+No pending items. Ctrl+Down scrolls to the end of scrollable page content when the page has focus; in the address bar it still cycles search modes.

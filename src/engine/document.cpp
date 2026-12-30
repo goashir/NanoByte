@@ -179,6 +179,65 @@ std::wstring listMarker(ListStyle kind,long long number){
     }
     return std::to_wstring(number)+L".";
 }
+bool matchesMedia(Name raw,double viewportWidth){
+    auto trim=[](Name value){
+        while(!value.empty()&&(value.front()==' '||value.front()=='\t'||value.front()=='\r'||value.front()=='\n'||value.front()=='\f'))value.remove_prefix(1);
+        while(!value.empty()&&(value.back()==' '||value.back()=='\t'||value.back()=='\r'||value.back()=='\n'||value.back()=='\f'))value.remove_suffix(1);
+        return value;
+    };
+    raw=trim(raw);
+    if(raw.empty())return true;
+    auto normalizedRaw=lower(raw);
+    raw=normalizedRaw;
+    auto conditionMatches=[&](Name condition){
+        auto normalized=lower(trim(condition));
+        Name value=normalized;
+        bool minimum=false;
+        if(value.starts_with("min-width:")){minimum=true;value.remove_prefix(10);}
+        else if(value.starts_with("max-width:"))value.remove_prefix(10);
+        else return false;
+        value=trim(value);
+        double multiplier=1;
+        if(value.ends_with("px"))value.remove_suffix(2);
+        else if(value.ends_with("em")||value.ends_with("rem")){value.remove_suffix(value.ends_with("rem")?3:2);multiplier=16;}
+        else return false;
+        double threshold=0;
+        auto parsed=std::from_chars(value.data(),value.data()+value.size(),threshold);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(threshold)||threshold<0)return false;
+        threshold=std::min(32768.,threshold*multiplier);
+        return minimum?viewportWidth>=threshold:viewportWidth<=threshold;
+    };
+    size_t start=0;
+    while(start<raw.size()){
+        auto end=raw.find(',',start);
+        auto query=trim(raw.substr(start,end==raw.npos?raw.size()-start:end-start));
+        bool valid=!query.empty(),first=true;
+        size_t pos=0;
+        while(valid&&pos<query.size()){
+            while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
+            if(pos==query.size())break;
+            if(!first){
+                if(query.substr(pos,3)!="and"||(pos+3<query.size()&&query[pos+3]!=' '&&query[pos+3]!='\t'&&query[pos+3]!='\r'&&query[pos+3]!='\n'&&query[pos+3]!='\f')){valid=false;break;}
+                pos+=3;
+                while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
+            }
+            if(first&&(query.substr(pos,6)=="screen"||query.substr(pos,3)=="all")){
+                auto length=query.substr(pos,6)=="screen"?6u:3u;
+                if(pos+length<query.size()&&query[pos+length]!=' '&&query[pos+length]!='\t'&&query[pos+length]!='\r'&&query[pos+length]!='\n'&&query[pos+length]!='\f'){valid=false;break;}
+                pos+=length;
+            }else if(pos<query.size()&&query[pos]=='('){
+                auto close=query.find(')',pos+1);
+                if(close==query.npos||!conditionMatches(query.substr(pos+1,close-pos-1))){valid=false;break;}
+                pos=close+1;
+            }else{valid=false;break;}
+            first=false;
+        }
+        if(valid&&!first)return true;
+        if(end==raw.npos)break;
+        start=end+1;
+    }
+    return false;
+}
 struct Tree {
     Writer writer;
     Urls urls;
@@ -220,60 +279,7 @@ struct Tree {
         if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(value)||value<=0)return 0;
         return std::clamp(value*multiplier,1.,32768.);
     }
-    bool mediaMatches(Name raw) const{
-        raw=trimSize(raw);
-        if(raw.empty())return true;
-        auto normalizedRaw=lower(raw);
-        raw=normalizedRaw;
-        auto conditionMatches=[&](Name condition){
-            auto normalized=lower(trimSize(condition));
-            Name value=normalized;
-            bool minimum=false;
-            if(value.starts_with("min-width:")){minimum=true;value.remove_prefix(10);}
-            else if(value.starts_with("max-width:"))value.remove_prefix(10);
-            else return false;
-            value=trimSize(value);
-            double multiplier=1;
-            if(value.ends_with("px"))value.remove_suffix(2);
-            else if(value.ends_with("em")||value.ends_with("rem")){value.remove_suffix(value.ends_with("rem")?3:2);multiplier=16;}
-            else return false;
-            double threshold=0;
-            auto parsed=std::from_chars(value.data(),value.data()+value.size(),threshold);
-            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(threshold)||threshold<0)return false;
-            threshold=std::min(32768.,threshold*multiplier);
-            return minimum?viewportWidth>=threshold:viewportWidth<=threshold;
-        };
-        size_t start=0;
-        while(start<raw.size()){
-            auto end=raw.find(',',start);
-            auto query=trimSize(raw.substr(start,end==raw.npos?raw.size()-start:end-start));
-            bool valid=!query.empty(),first=true;
-            size_t pos=0;
-            while(valid&&pos<query.size()){
-                while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
-                if(pos==query.size())break;
-                if(!first){
-                    if(query.substr(pos,3)!="and"||(pos+3<query.size()&&query[pos+3]!=' '&&query[pos+3]!='\t'&&query[pos+3]!='\r'&&query[pos+3]!='\n'&&query[pos+3]!='\f')){valid=false;break;}
-                    pos+=3;
-                    while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
-                }
-                if(first&&(query.substr(pos,6)=="screen"||query.substr(pos,3)=="all")){
-                    auto length=query.substr(pos,6)=="screen"?6u:3u;
-                    if(pos+length<query.size()&&query[pos+length]!=' '&&query[pos+length]!='\t'&&query[pos+length]!='\r'&&query[pos+length]!='\n'&&query[pos+length]!='\f'){valid=false;break;}
-                    pos+=length;
-                }else if(pos<query.size()&&query[pos]=='('){
-                    auto close=query.find(')',pos+1);
-                    if(close==query.npos||!conditionMatches(query.substr(pos+1,close-pos-1))){valid=false;break;}
-                    pos=close+1;
-                }else{valid=false;break;}
-                first=false;
-            }
-            if(valid&&!first)return true;
-            if(end==raw.npos)break;
-            start=end+1;
-        }
-        return false;
-    }
+    bool mediaMatches(Name raw) const{return matchesMedia(raw,viewportWidth);}
     bool supportedImageType(Name raw) const{
         auto type=lower(trimSize(raw));
         if(auto parameter=type.find(';');parameter!=type.npos)type.resize(parameter);
@@ -812,7 +818,7 @@ struct Parser::State {
             auto media=lower(attr(e,"media"));
             if(!relContains(e,"stylesheet")||relContains(e,"alternate")||
                lxb_dom_element_has_attribute(e,bytes("disabled"),8)||
-               (!media.empty()&&media!="all"&&media!="screen"))continue;
+               !matchesMedia(media,viewportWidth))continue;
             auto href=urls.target(attr(e,"href"));
             if(!href.empty())links.push_back({index,std::move(href)});
         }
