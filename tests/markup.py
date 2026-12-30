@@ -1,5 +1,6 @@
 """Run after ./build.ps1 -TestBuild. No Internet connection or browser profile needed."""
 from collections import Counter
+from html import escape
 import http.server
 import os
 from pathlib import Path
@@ -45,6 +46,16 @@ second = b'\xb3' + """ایت &#x1f680; &copy; 2026<br>بخش دوم صفحه
 
 
 class Site(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', '0'))
+        payload = self.rfile.read(length).decode('ascii', errors='replace')
+        body = ('<html><title>POST received</title><p>POST: ' + escape(payload) + '</p></html>').encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=UTF-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         hits[self.path] += 1
         mime = 'text/html; charset=UTF-8'
@@ -85,13 +96,18 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<ol reversed type=A dir=ltr><li>First<li>Second</ol>'
                     '<ol reversed dir=ltr><li>Two<li>One</ol>').encode()
         elif self.path == '/forms':
-            body = ('<html><form><input value="nanobyte">'
-                    '<input type=password value=secret>'
-                    '<input type=checkbox checked><input type=radio name=choice checked>'
-                    '<input type=radio name=choice>'
-                    '<textarea>first line\nsecond line</textarea>'
-                    '<select><option value=red>Red<option value=blue selected>Blue</select>'
-                    '<button>Send</button><textarea></textarea></form></html>').encode()
+            body = ('<html><form action="/submit" method=post>'
+                    '<input name=q value="nanobyte">'
+                    '<input name=password type=password value=secret>'
+                    '<input type=checkbox name=agree value=yes checked>'
+                    '<input type=radio name=choice value=one checked>'
+                    '<input type=radio name=choice value=two>'
+                    '<textarea name=note>first line\nsecond line</textarea>'
+                    '<select name=color><option value=red>Red<option value=blue selected>Blue</select>'
+                    '<button type=submit name=go value=send>Send</button>'
+                    '<textarea name=empty></textarea><input type=hidden name=token value=abc>'
+                    '<input type=hidden name=fa value="سلام">'
+                    '</form></html>').encode()
         elif self.path == '/logical':
             body = ('<style>'
                     '.sample {margin-inline:12px 26px;padding-inline-start:19px;'

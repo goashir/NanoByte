@@ -502,6 +502,36 @@ bool checkFormSelectInteraction(HWND,web::Document& doc){
        !(doc.items[blue].flags&web::Checked)||(doc.items[red].flags&web::Checked))return false;
     return true;
 }
+bool checkFormSubmissionRequest(HWND,web::Document& doc){
+    int submitIndex=-1;
+    for(unsigned i=0;i<doc.items.size();++i)
+        if(doc.items[i].kind==web::Kind::Open&&doc.items[i].control==web::Control::Button&&
+           (doc.items[i].flags&web::Submit)){submitIndex=int(i);break;}
+    if(submitIndex<0||!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)if(box.style==&doc.items[submitIndex]){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    int x=int(std::lround((field->x+field->width*.5f)*doc.layout->scale));
+    int y=top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset;
+    if(formControlAt(x,y)!=submitIndex)return false;
+    std::wstring url,method;
+    std::string body;
+    if(!buildFormRequest(doc,submitIndex,url,method,body)||method!=L"POST"||!url.ends_with(L"/submit"))return false;
+    constexpr std::string_view expected[]={"q=nanobyte","password=secret","agree=yes","choice=one",
+        "note=typed+first%0D%0Atyped+second","color=blue","go=send","empty=empty+area","token=abc",
+        "fa=%D8%B3%D9%84%D8%A7%D9%85"};
+    if(!std::all_of(std::begin(expected),std::end(expected),[&](auto field){return body.find(field)!=body.npos;}))return false;
+    auto post=doc.items[submitIndex].formPost;
+    doc.items[submitIndex].formPost=false;
+    std::wstring getUrl,getMethod;
+    std::string getBody;
+    bool getOk=buildFormRequest(doc,submitIndex,getUrl,getMethod,getBody)&&getMethod==L"GET"&&getBody.empty()&&
+               getUrl.find(L"q=nanobyte")!=std::wstring::npos&&
+               getUrl.find(L"color=blue")!=std::wstring::npos;
+    doc.items[submitIndex].formPost=post;
+    return getOk;
+}
 bool checkFormControlInteraction(HWND window,web::Document& doc){
     if(!doc.layout)return false;
     const web::Box* checkbox=nullptr;
@@ -748,11 +778,129 @@ int formControlAt(int x,int y){
     for(const auto& box:view.boxes){
         auto control=box.style->control;
         if((control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
-            control==web::Control::Text||control==web::Control::TextArea)&&
+            control==web::Control::Text||control==web::Control::TextArea||
+            (control==web::Control::Button&&(box.style->flags&web::Submit)))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
             return int(box.style-doc->items.data());
     }
     return -1;
+}
+namespace {
+std::wstring normalizeFormText(std::wstring_view input){
+    std::wstring output;
+    output.reserve(input.size());
+    for(size_t i=0;i<input.size();++i){
+        if(input[i]==L'\r'){
+            if(i+1<input.size()&&input[i+1]==L'\n')++i;
+            output+=L"\r\n";
+        }else if(input[i]==L'\n')output+=L"\r\n";
+        else output+=input[i];
+    }
+    return output;
+}
+std::string formEncode(std::wstring_view input){
+    auto encoded=::encoded(std::wstring(input));
+    std::string output;
+    output.reserve(encoded.size());
+    for(size_t i=0;i<encoded.size();++i){
+        if(encoded[i]==L'%'&&i+2<encoded.size()&&encoded[i+1]==L'2'&&encoded[i+2]==L'0'){
+            output+='+';i+=2;
+        }else output+=char(encoded[i]);
+    }
+    return output;
+}
+std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
+    if(field.control==web::Control::Text){
+        if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
+        return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
+    }
+    if(field.control==web::Control::TextArea){
+        if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
+        std::wstring value;
+        for(size_t i=index+1;i<doc.items.size();++i){
+            const auto& child=doc.items[i];
+            if(child.kind==web::Kind::Close&&child.controlId==field.controlId)break;
+            if(child.controlId!=field.controlId)continue;
+            if(child.kind==web::Kind::Text)value+=doc.read(child.text);
+            else if(child.kind==web::Kind::Break)value+=L'\n';
+        }
+        return value;
+    }
+    if(field.control==web::Control::Checkbox||field.control==web::Control::Radio){
+        if(!(field.flags&web::Checked))return {};
+        return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"on";
+    }
+    if(field.control==web::Control::Select){
+        unsigned selected=std::numeric_limits<unsigned>::max();
+        if(auto value=doc.formSelections.find(field.controlId);value!=doc.formSelections.end())selected=value->second;
+        for(unsigned i=0;i<doc.items.size();++i){
+            const auto& option=doc.items[i];
+            if(option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=field.controlId)continue;
+            if(selected==i||(selected==std::numeric_limits<unsigned>::max()&&(option.flags&web::Checked)))
+                return std::wstring(doc.read(option.optionValue));
+        }
+        return {};
+    }
+    if(field.control==web::Control::Hidden)return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
+    if(field.control==web::Control::Button&&(field.flags&web::Submit)){
+        if(field.flags&web::HasValue)return std::wstring(doc.read(field.value));
+        return {};
+    }
+    return {};
+}
+}
+bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url,std::wstring& method,std::string& body){
+    if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
+    const auto& submitter=doc.items[submitIndex];
+    if(submitter.kind!=web::Kind::Open||submitter.control!=web::Control::Button||
+       !(submitter.flags&web::Submit)||!submitter.formId||!submitter.formValid)return false;
+    method=submitter.formPost?L"POST":L"GET";
+    url=std::wstring(doc.read(submitter.formAction));
+    if(url.empty()&&!tabs.empty())url=tabs[active].location;
+    if(!net::valid(url))return false;
+    body.clear();
+    bool first=true;
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& field=doc.items[i];
+        if(field.formId!=submitter.formId||doc.read(field.name).empty())continue;
+        if(field.flags&web::Disabled)continue;
+        if((field.control==web::Control::Checkbox||field.control==web::Control::Radio)&&!(field.flags&web::Checked))continue;
+        bool hidden=field.control==web::Control::Hidden&&field.kind==web::Kind::Text;
+        if(!hidden&&field.kind!=web::Kind::Open)continue;
+        if(field.control==web::Control::Button&&int(i)!=submitIndex)continue;
+        if(field.control==web::Control::Button&&!(field.flags&web::Submit))continue;
+        if(field.control!=web::Control::Text&&field.control!=web::Control::TextArea&&
+           field.control!=web::Control::Checkbox&&field.control!=web::Control::Radio&&
+           field.control!=web::Control::Select&&field.control!=web::Control::Button&&
+           field.control!=web::Control::Hidden)continue;
+        auto value=formFieldValue(doc,field,i);
+        if(field.control==web::Control::TextArea)value=normalizeFormText(value);
+        if(!first)body+='&';
+        first=false;
+        body+=formEncode(doc.read(field.name));
+        body+='=';
+        body+=formEncode(value);
+        if(body.size()>65536)return false;
+    }
+    if(method==L"GET"&&!body.empty()){
+        auto fragment=url.find(L'#');
+        auto suffix=fragment==url.npos?std::wstring{}:url.substr(fragment);
+        if(fragment!=url.npos)url.resize(fragment);
+        url+=url.find(L'?')==url.npos?L"?":L"&";
+        url.append(body.begin(),body.end());
+        url+=suffix;
+        body.clear();
+    }
+    return url.size()<=32767;
+}
+bool submitForm(HWND window,int submitIndex){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document)return false;
+    std::wstring url,method;
+    std::string body;
+    if(!buildFormRequest(*tab.response->document,submitIndex,url,method,body))return false;
+    navigate(window,std::move(url),true,std::move(method),std::move(body));
+    return true;
 }
 bool selectFormOption(int selectIndex,int optionIndex){
     auto& tab=tabs[active];

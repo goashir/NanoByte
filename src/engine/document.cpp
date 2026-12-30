@@ -169,7 +169,7 @@ struct Tree {
     Urls urls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
-    unsigned nodes=0;
+    unsigned nodes=0,forms=0;
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
@@ -210,24 +210,67 @@ struct Tree {
         auto style=compute(writer,e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
+        item.formId=parent.formId;
+        item.formAction=parent.formAction;
+        item.formPost=parent.formPost;
+        item.formValid=parent.formValid;
+        if(name=="form"){
+            item.formId=++forms;
+            auto action=attr(e,"action");
+            item.formValid=action.empty();
+            if(!action.empty()){
+                auto target=urls.target(action);
+                item.formValid=!target.empty();
+                if(item.formValid)item.formAction=writer.putUrl(target);
+            }
+            item.formPost=lower(attr(e,"method"))=="post";
+        }
         Name inputValue{},inputPlaceholder{};
         if(name=="input"){
             const auto type=lower(attr(e,"type"));
-            if(type=="hidden")return;
-            if(type=="checkbox")item.control=Control::Checkbox;
+            if(type=="hidden")item.control=Control::Hidden;
+            else if(type=="checkbox")item.control=Control::Checkbox;
             else if(type=="radio")item.control=Control::Radio;
-            else if(type=="button"||type=="submit"||type=="reset")item.control=Control::Button;
+            else if(type=="button"||type=="submit"||type=="reset"){
+                item.control=Control::Button;
+                if(type=="submit"){
+                    item.flags|=Submit;
+                    if(!lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                        item.flags|=HasValue;
+                        item.value=writer.put(L"Submit");
+                    }
+                }
+            }
             else item.control=Control::Text;
             if(type=="password")item.flags|=Password;
             inputValue=attr(e,"value");
             inputPlaceholder=attr(e,"placeholder");
+            item.name=writer.put(wide(attr(e,"name")));
+            if(lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                item.flags|=HasValue;
+                item.value=writer.put(wide(inputValue));
+            }
             if(inputValue.empty()&&!inputPlaceholder.empty())item.placeholder=writer.put(wide(inputPlaceholder));
-            if(item.control==Control::Radio)item.name=writer.put(wide(attr(e,"name")));
             if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked;
-        }else if(name=="textarea")item.control=Control::TextArea;
-        else if(name=="select")item.control=Control::Select;
-        else if(name=="button")item.control=Control::Button;
+        }else if(name=="textarea"){
+            item.control=Control::TextArea;
+            item.name=writer.put(wide(attr(e,"name")));
+        }else if(name=="select"){
+            item.control=Control::Select;
+            item.name=writer.put(wide(attr(e,"name")));
+        }else if(name=="button"){
+            item.control=Control::Button;
+            item.name=writer.put(wide(attr(e,"name")));
+            if(lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                item.flags|=HasValue;
+                item.value=writer.put(wide(attr(e,"value")));
+            }
+            auto type=lower(attr(e,"type"));
+            if(type.empty()||type=="submit")item.flags|=Submit;
+        }
+        if(item.control!=Control::None&&lxb_dom_element_has_attribute(e,bytes("disabled"),8))item.flags|=Disabled;
         if(item.control!=Control::None)item.controlId=writer.out.meta.count;
+        if(item.control==Control::Hidden){item.kind=Kind::Text;writer.emit(item);return;}
         if(item.flags&TableCell)
             item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"colspan"),1),1LL,64LL));
         ListCounter local{};

@@ -66,6 +66,8 @@ struct Tab {
     int color=0;
     std::wstring group,location;
     std::vector<std::wstring> back,forward;
+    std::wstring requestMethod=L"GET";
+    std::string requestBody;
     Loading load;
     bool pinned=false,sleeping=false,collapsed=false;
     unsigned long long used=0,cpuTicks=0,backgroundSince=0;

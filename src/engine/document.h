@@ -15,11 +15,12 @@ using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 struct Span { unsigned start=0,length=0; };
 enum class Kind : unsigned { Open,Close,Text,Break };
-enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button };
+enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
-    Checked=65536,Placeholder=131072,Password=262144,SelectOption=524288
+    Checked=65536,Placeholder=131072,Password=262144,SelectOption=524288,Submit=1048576,HasValue=2097152,
+    Disabled=4194304
 };
 // No pointers, handles, native font objects or process-local IDs cross IPC.
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
@@ -31,11 +32,12 @@ struct Item {
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
-    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{};
+    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1;
     Control control=Control::None;
-    unsigned controlId=0;
+    unsigned controlId=0,formId=0;
+    bool formPost=false,formValid=true;
 };
 struct Meta {
     unsigned html=0,complete=0,limited=0,count=0,used=0;

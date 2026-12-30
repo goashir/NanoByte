@@ -52,11 +52,17 @@ struct Context {
 struct Work {
     std::weak_ptr<Page> page;
     std::wstring url;
-    bool priv;
-    unsigned long long generation;
+    bool priv=false;
+    unsigned long long generation=0;
     enum class Kind { Document, Stylesheet, Icon };
     Kind kind=Kind::Document;
     unsigned sheetSlots=0;
+    std::wstring method=L"GET";
+    std::string body;
+    Work(std::weak_ptr<Page> owner={},std::wstring target={},bool privateMode=false,unsigned long long epoch=0,
+         Kind type=Kind::Document,unsigned slots=0,std::wstring requestMethod=L"GET",std::string requestBody={})
+        :page(std::move(owner)),url(std::move(target)),priv(privateMode),generation(epoch),kind(type),sheetSlots(slots),
+         method(std::move(requestMethod)),body(std::move(requestBody)){}
 };
 struct Service {
     std::mutex guard;
@@ -197,12 +203,14 @@ void trimCaches(){
     auto& s=service();std::lock_guard lock(s.guard);
     for(auto& c:s.contexts)c.cache.clear();
 }
-bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool download,const unsigned long long* expected){
+bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool download,
+                    const unsigned long long* expected,const std::wstring& method,std::string_view body){
     URL_COMPONENTS u{};
     stream.reset();
     session.reset();
     static_cast<Metadata&>(*this)={};
     error.clear();
+    if((method!=L"GET"&&method!=L"POST")||body.size()>65536){error=L"Unsupported request";return false;}
     if(!split(url,u)){error=L"Invalid HTTP or HTTPS address";return false;}
     auto& s=service();
     {
@@ -225,7 +233,7 @@ bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool 
         }
         epoch=session->epoch;
     }
-    if(!interrupted())stream=session->open(*this,url,headers,download);
+    if(!interrupted())stream=session->open(*this,url,headers,download,method,body);
     if(interrupted()){error=L"Session changed";return false;}
     return bool(stream);
 }
@@ -237,9 +245,11 @@ bool Response::read(char* buffer,DWORD capacity,DWORD& bytes){
     return ok;
 }
 namespace {
-void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation,bool css=false){
+void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation,bool css=false,
+             const std::wstring& method=L"GET",std::string_view requestBody={}){
     auto& s=service();
     auto& ctx=s.contexts[priv];
+    const bool cacheable=method==L"GET";
     page.url=url;
     page.stage=Stage::Cache;
     std::wstring encoding;
@@ -250,9 +260,9 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
         // RAM is cleared on transport changes. The shared disk cache must
         // match the advertised encoding list for Vary: Accept-Encoding.
         encoding=previewEncoding(s.backend);
-        if(auto item=ctx.cache.find(url))saved=*item;
+        if(cacheable)if(auto item=ctx.cache.find(url))saved=*item;
     }
-    bool disk=!priv&&!saved;
+    bool disk=cacheable&&!priv&&!saved;
     if(disk)saved=s.disk.get(url,encoding);
     {
         std::lock_guard lock(s.guard);
@@ -272,14 +282,17 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     // A conditional request is a hit only when we reuse the stored body.
     auto record=[&](CacheResult result){
         std::lock_guard lock(s.guard);
-        if(generation==ctx.generation&&!page.cancel.stop_requested())
+        if(cacheable&&generation==ctx.generation&&!page.cancel.stop_requested())
             ctx.record(url,result,disk,page.cache.get());
     };
     Response r(page.cancel.get_token());
     r.noRedirect=css;
     r.progress=&page.stage;
     page.percent=8;
-    if(!r.open(url,priv,old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):L"If-None-Match: "+old.etag+L"\r\n",false,&generation)){
+    auto requestHeaders=method==L"POST"?L"Content-Type: application/x-www-form-urlencoded\r\n":
+        old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):
+        L"If-None-Match: "+old.etag+L"\r\n";
+    if(!r.open(url,priv,requestHeaders,false,&generation,method,requestBody)){
         record(CacheResult::Miss);page.failed=true;page.title=r.error;return;
     }
     page.stage=Stage::Receiving;
@@ -297,10 +310,11 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     auto first=vary.find_first_not_of(L" \t");
     bool supported=vary.empty()||(first!=vary.npos&&
         vary.substr(first,vary.find_last_not_of(L" \t")-first+1)==L"accept-encoding");
-    bool eligible=r.finalUrl==url&&r.header(Header::SetCookie).empty()&&supported;
+    bool eligible=cacheable&&r.finalUrl==url&&r.header(Header::SetCookie).empty()&&supported;
     auto etag=r.header(Header::ETag);
     if(etag.size()>1024||etag.find_first_of(L"\r\n")!=etag.npos)etag.clear();
     auto store=[&](Cached entry){
+        if(!cacheable)return;
         auto cost=entry.cost();
         if(!priv&&!page.cancel.stop_requested())s.disk.put(url,&entry,ctx.generation,generation);
         std::lock_guard lock(s.guard);
@@ -326,7 +340,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
             return;
         }
     }
-    if(r.status==200||r.status==304||r.status==404||r.status==410){
+    if(cacheable&&(r.status==200||r.status==304||r.status==404||r.status==410)){
         if(!priv&&saved&&!page.cancel.stop_requested())s.disk.put(url,nullptr,ctx.generation,generation);
         std::lock_guard lock(s.guard);
         if(ctx.generation!=generation||page.cancel.stop_requested())return;
@@ -415,7 +429,7 @@ void run(std::stop_token stop){
                 continue;
             }
             try{
-                receive(*page,work.url,work.priv,work.generation);
+                receive(*page,work.url,work.priv,work.generation,false,work.method,work.body);
                 if(auto worker=page->worker.lock();worker&&!page->bytes.empty()&&
                    !worker->submit(page->bytes,page->url,page->mime,true)){
                     page->failed=true;page->title=L"Unable to deliver document";page->bytes.clear();
@@ -440,8 +454,10 @@ bool external(std::wstring url){
 #endif
     return true;
 }
-std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker> worker,std::shared_ptr<TabCache> cache){
+std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker> worker,std::shared_ptr<TabCache> cache,
+                            std::wstring method,std::string body){
     if(!external(url))return {};
+    if((method!=L"GET"&&method!=L"POST")||body.size()>65536)return {};
     if(url.find(L"://")==url.npos)url=L"https://"+url;
     if(auto pos=url.find(L'#');pos!=url.npos)url.resize(pos);
     // Match the request target and effective URL for bare origins.
@@ -458,7 +474,10 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker
     }catch(...){page->failed=true;page->title=L"Network service unavailable";page->done=true;return page;}
     std::erase_if(s.queue,[](auto& w){return w.page.expired();});
     page->generation=s.contexts[priv].generation;
-    enqueue(s,{page,std::move(url),priv,page->generation});
+    Work work{page,std::move(url),priv,page->generation};
+    work.method=std::move(method);
+    work.body=std::move(body);
+    enqueue(s,std::move(work));
     return page;
 }
 void requestStyles(const std::shared_ptr<Page>& page,bool priv){

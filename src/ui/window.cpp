@@ -465,6 +465,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
                 }
                 if(openFormEditor(w,control))return 0;
                 if(openSelectMenu(w,control,GET_X_LPARAM(lp),GET_Y_LPARAM(lp)))return 0;
+                if(submitForm(w,control))return 0;
             }
         }
         if(id<0||id!=hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))) return 0;

@@ -147,6 +147,7 @@ if(options.starts_with(L"--markup=")){
     extern bool checkFormTextareaEditing(HWND,web::Document&);
     extern bool checkEmptyFormTextareaEditing(HWND,web::Document&);
     extern bool checkFormTextareaRendered(const web::Document&);
+    extern bool checkFormSubmissionRequest(HWND,web::Document&);
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!forms||!checkFormControls(*forms))return 150;
     if(!checkFormControlInteraction(w,*forms))return 152;
@@ -159,7 +160,19 @@ if(options.starts_with(L"--markup=")){
     if(!checkEmptyFormTextareaEditing(w,*forms))return 155;
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!checkFormTextareaRendered(*forms))return 156;
+    if(!checkFormSubmissionRequest(w,*forms))return 158;
     if(!preview(dc,L"build/native-forms.png",px(680)))return 151;
+    int submitIndex=-1;
+    for(unsigned i=0;i<forms->items.size();++i)
+        if(forms->items[i].kind==web::Kind::Open&&forms->items[i].control==web::Control::Button&&
+           (forms->items[i].flags&web::Submit)){submitIndex=int(i);break;}
+    extern bool submitForm(HWND,int);
+    if(submitIndex<0||!submitForm(w,submitIndex))return 159;
+    auto submitted=wait();
+    auto responseText=submitted?text(*submitted):std::wstring{};
+    if(!submitted||responseText.find(L"POST: q=nanobyte") == std::wstring::npos||
+       responseText.find(L"note=typed+first%0D%0Atyped+second")==std::wstring::npos||
+       responseText.find(L"token=abc")==std::wstring::npos)return 160;
     navigate(w,base+L"/lists");
     auto listed=wait();
     if(!listed)return 143;

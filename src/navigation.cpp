@@ -59,6 +59,10 @@ void startLoading(HWND w){
         t.load.started=now;
         trim(w,true);
         const bool network=net::external(t.location);
+        auto method=std::move(t.requestMethod);
+        auto body=std::move(t.requestBody);
+        t.requestMethod=L"GET";
+        t.requestBody.clear();
         t.worker=web::launch(t.uid,t.location,network);
         if(!t.worker){
             t.load={};t.crashed=true;
@@ -68,7 +72,7 @@ void startLoading(HWND w){
         }
         if(network){
             if(!t.cache)t.cache=std::make_shared<net::TabCache>();
-            t.response=net::fetch(t.location,t.privateMode,t.worker,t.cache);
+            t.response=net::fetch(t.location,t.privateMode,t.worker,t.cache,std::move(method),std::move(body));
         }
         t.load.request=t.worker;
         t.load.fraction=.04f;
@@ -264,8 +268,8 @@ std::wstring searchUrl(std::wstring q){
     }
     return urls[provider]+encoded(q);
 }
-void navigate(HWND w,std::wstring url,bool record){
-    if(url.empty()||url.size()>32767) return;
+void navigate(HWND w,std::wstring url,bool record,std::wstring method,std::string body){
+    if(url.empty()||url.size()>32767||(method!=L"GET"&&method!=L"POST")||body.size()>65536)return;
     auto& t=tabs[active];
     if(record&&url!=t.location){
         t.back.push_back(t.location);
@@ -277,6 +281,8 @@ void navigate(HWND w,std::wstring url,bool record){
     t.sleeping=false;
     t.location=url;
     t.address=url;
+    t.requestMethod=std::move(method);
+    t.requestBody=std::move(body);
     t.googleSearch=false;
     activate(w,active);
     SetFocus(w);

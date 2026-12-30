@@ -57,6 +57,7 @@ struct Job {
     CURL* easy=curl_easy_init();
     curl_slist* headers=nullptr;
     curl_slist* addresses=nullptr;
+    std::string upload;
     std::wstring host;
     unsigned resolvedOn=0;
     unsigned long long epoch=0;
@@ -130,7 +131,8 @@ struct Job {
         }
         return true;
     }
-    bool prepare(const std::wstring& url,const std::wstring& proxy,const std::wstring& extra,bool download,bool secure){
+    bool prepare(const std::wstring& url,const std::wstring& proxy,const std::wstring& extra,bool download,bool secure,
+                 const std::wstring& method,std::string_view body){
         auto address=utf8(url),route=utf8(proxy);
         if(!easy||address.empty()||(!proxy.empty()&&route.empty()))return false;
         for(size_t pos=0;pos<extra.size();){
@@ -152,7 +154,7 @@ struct Job {
                 if(curl_easy_setopt(easy,CURLOPT_CAINFO,utf8(ca).c_str()))return false;
         }
 #endif
-        return !curl_easy_setopt(easy,CURLOPT_URL,address.c_str())&&
+        bool ready=!curl_easy_setopt(easy,CURLOPT_URL,address.c_str())&&
             !curl_easy_setopt(easy,CURLOPT_HTTP_VERSION,long(protocol))&&
             !curl_easy_setopt(easy,CURLOPT_SSL_OPTIONS,long(CURLSSLOPT_NATIVE_CA))&&
             !curl_easy_setopt(easy,CURLOPT_PROXY_SSL_OPTIONS,long(CURLSSLOPT_NATIVE_CA))&&
@@ -173,6 +175,14 @@ struct Job {
             !curl_easy_setopt(easy,CURLOPT_WRITEFUNCTION,write)&&
             !curl_easy_setopt(easy,CURLOPT_WRITEDATA,this)&&
             !curl_easy_setopt(easy,CURLOPT_PRIVATE,this);
+        if(!ready)return false;
+        if(method==L"POST"){
+            upload.assign(body);
+            return !curl_easy_setopt(easy,CURLOPT_POST,1L)&&
+                !curl_easy_setopt(easy,CURLOPT_POSTFIELDS,upload.data())&&
+                !curl_easy_setopt(easy,CURLOPT_POSTFIELDSIZE_LARGE,curl_off_t(upload.size()));
+        }
+        return method==L"GET";
     }
 };
 struct CurlSession;
@@ -300,7 +310,8 @@ struct CurlSession final : Session {
         }
         for(auto& j:jobs)finish(*j,CURLE_ABORTED_BY_CALLBACK);
     }
-    std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool) override;
+    std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool,
+                                 const std::wstring&,std::string_view) override;
 };
 
 CurlStream::~CurlStream(){
@@ -321,8 +332,11 @@ bool CurlStream::read(Response& r,char* data,DWORD capacity,DWORD& bytes){
     if(j.paused)owner.wake();
     return true;
 }
-std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,const std::wstring& headers,bool download){
+std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,const std::wstring& headers,bool download,
+                                          const std::wstring& method,std::string_view body){
     std::wstring url=input,extra=headers;
+    std::wstring requestMethod=method;
+    std::string requestBody(body);
     bool secure=false;
     for(int hop=0;hop<=8;++hop){
         URL_COMPONENTS u{};
@@ -345,7 +359,7 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
             r.error=L"DNS lookup failed";return {};
         }
         if(!addresses.empty())j.addresses=curl_slist_append(nullptr,addresses.c_str());
-        if((!addresses.empty()&&!j.addresses)||!j.prepare(url,route,extra,download,secure)||
+        if((!addresses.empty()&&!j.addresses)||!j.prepare(url,route,extra,download,secure,requestMethod,requestBody)||
            curl_easy_setopt(j.easy,CURLOPT_RESOLVE,j.addresses)||
            curl_easy_setopt(j.easy,CURLOPT_DNS_CACHE_TIMEOUT,800L)||
            curl_easy_setopt(j.easy,CURLOPT_IPRESOLVE,long(CURL_IPRESOLVE_WHATEVER))||
@@ -365,6 +379,11 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
         auto& location=r.header(Header::Location);
         if(r.noRedirect||location.empty()||(r.status!=301&&r.status!=302&&r.status!=303&&r.status!=307&&r.status!=308))
             return stream;
+        if(requestMethod==L"POST"&&(r.status==301||r.status==302||r.status==303)){
+            requestMethod=L"GET";
+            requestBody.clear();
+            extra.clear();
+        }
         url=redirect(r.finalUrl,location);
         // Never forward validators or range headers to another origin.
         URL_COMPONENTS next{};

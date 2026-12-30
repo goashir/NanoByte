@@ -63,7 +63,8 @@ std::wstring WinStream::query(DWORD code) const {
 struct WinSession final : Session {
     Handle pool;
     explicit WinSession(const std::wstring& proxy);
-    std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool) override;
+    std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool,
+                                 const std::wstring&,std::string_view) override;
 };
 WinSession::WinSession(const std::wstring& proxy){
     bool direct=proxy==L"direct";
@@ -81,7 +82,8 @@ WinSession::WinSession(const std::wstring& proxy){
     }
 }
 
-std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,const std::wstring& headers,bool download){
+std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,const std::wstring& headers,bool download,
+                                         const std::wstring& method,std::string_view body){
     URL_COMPONENTS u{};
     if(!split(url,u)){r.error=L"Invalid URL";return {};}
     auto stream=std::make_unique<WinStream>();
@@ -94,7 +96,7 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
     if(auto pos=path.find(L'#');pos!=path.npos)path.resize(pos);
     connection.h=WinHttpConnect(pool.h,host.c_str(),u.nPort,0);
     if(!connection.h)return fail();
-    request.h=WinHttpOpenRequest(connection.h,L"GET",path.c_str(),nullptr,nullptr,nullptr,
+    request.h=WinHttpOpenRequest(connection.h,method.c_str(),path.c_str(),nullptr,nullptr,nullptr,
         u.nScheme==INTERNET_SCHEME_HTTPS?WINHTTP_FLAG_SECURE:0);
     if(!request.h)return fail();
     DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,redirects=8;
@@ -108,7 +110,8 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
     }
     if(r.interrupted()){r.error=L"Session changed";return {};}
     r.stage(Stage::Connect);
-    if(!WinHttpSendRequest(request.h,headers.empty()?nullptr:headers.c_str(),DWORD(headers.size()),nullptr,0,0,0))return fail();
+    if(!WinHttpSendRequest(request.h,headers.empty()?nullptr:headers.c_str(),DWORD(headers.size()),
+                           body.empty()?nullptr:const_cast<char*>(body.data()),DWORD(body.size()),DWORD(body.size()),0))return fail();
     r.stage(Stage::Waiting);
     if(!WinHttpReceiveResponse(request.h,nullptr))return fail();
     DWORD n=sizeof(r.status);

@@ -31,7 +31,8 @@ struct Session {
     std::atomic<unsigned long long> epoch=0;
     virtual void interrupt(){++epoch;}
     virtual ~Session()=default;
-    virtual std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool)=0;
+    virtual std::unique_ptr<Stream> open(Response&,const std::wstring&,const std::wstring&,bool,
+                                         const std::wstring&,std::string_view)=0;
 };
 enum class Stage { Queued, Cache, Dns, Connect, Waiting, Receiving };
 struct Response : Metadata {
@@ -47,7 +48,8 @@ struct Response : Metadata {
     Response(const Response&)=delete;
     Response& operator=(const Response&)=delete;
     bool interrupted() const {return stop.stop_requested()||(session&&epoch!=session->epoch);}
-    bool open(std::wstring url,bool priv,const std::wstring& headers=L"",bool download=false,const unsigned long long* expected=nullptr);
+    bool open(std::wstring url,bool priv,const std::wstring& headers=L"",bool download=false,
+              const unsigned long long* expected=nullptr,const std::wstring& method=L"GET",std::string_view body={});
     bool read(char* buffer,DWORD capacity,DWORD& bytes);
 };
 struct StylesheetBatch;
@@ -83,7 +85,8 @@ std::wstring proxy();
 void configure(bool,const std::wstring&);
 void clear(bool priv);
 void shutdown();
-std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={});
+std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={},
+                            std::wstring method=L"GET",std::string body={});
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
 void requestStyles(const std::shared_ptr<Page>&,bool);
 void finishStyles(Page&);

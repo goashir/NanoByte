@@ -3,7 +3,8 @@
 #include "storage/sites.h"
 
 std::wstring searchUrl(std::wstring);
-void navigate(HWND,std::wstring,bool record=true);
+std::wstring encoded(std::wstring);
+void navigate(HWND,std::wstring,bool record=true,std::wstring method=L"GET",std::string body={});
 void travel(HWND,bool);
 void reloadPage(HWND);
 void stopLoading(HWND);
