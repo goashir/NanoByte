@@ -67,6 +67,11 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
 bool firstFrameReady=false;
 std::wstring pendingDocumentLink;
 bool pendingLinkContext=false;
+Identity pressedFormTab=0;
+web::DomNodeId pressedFormNode=0;
+int pressedFormIndex=-1;
+std::shared_ptr<net::Page> pressedFormPage;
+std::shared_ptr<const web::Document> pressedFormDocument;
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     static std::wstring linkStatus;
     static bool trackingLinkStatus=false;
@@ -427,6 +432,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         cancelRangeInput();
         endDocumentSelection();
         pendingDocumentLink.clear();pendingLinkContext=false;
+        pressedFormTab=0;pressedFormNode=0;pressedFormIndex=-1;pressedFormPage.reset();pressedFormDocument.reset();
         break;
     case WM_CAPTURECHANGED:
         toolDrag::cancel(w);
@@ -434,6 +440,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         cancelRangeInput();
         endDocumentSelection();
         pendingDocumentLink.clear();pendingLinkContext=false;
+        pressedFormTab=0;pressedFormNode=0;pressedFormIndex=-1;pressedFormPage.reset();pressedFormDocument.reset();
         pressed=-1;
         return 0;
     case WM_MBUTTONDOWN:
@@ -444,6 +451,20 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(library::visible()) library::hide();
         int row=rowAt(w,x,y);
         if(row>=0){ chosen=row; accept(w); return 0; }
+        pressedFormTab=0;pressedFormNode=0;pressedFormIndex=-1;pressedFormPage.reset();pressedFormDocument.reset();
+        if(msg==WM_LBUTTONDOWN){
+            int control=formControlAt(x,y);
+            if(control>=0&&tabs[active].response&&tabs[active].response->document){
+                const auto& doc=*tabs[active].response->document;
+                if(size_t(control)<doc.items.size()){
+                    pressedFormTab=tabs[active].uid;
+                    pressedFormNode=doc.items[control].domNodeId;
+                    pressedFormIndex=control;
+                    pressedFormPage=tabs[active].response;
+                    pressedFormDocument=tabs[active].response->document;
+                }
+            }
+        }
         bool newContext=false;
         auto url=documentLink(x,y,&newContext);
         dismiss(w);
@@ -495,6 +516,16 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MBUTTONUP:
     case WM_LBUTTONUP:{
+        Identity downTab=0;
+        web::DomNodeId downNode=0;
+        int downIndex=-1;
+        std::shared_ptr<net::Page> downPage;
+        std::shared_ptr<const web::Document> downDocument;
+        if(msg==WM_LBUTTONUP){
+            downTab=pressedFormTab;downNode=pressedFormNode;downIndex=pressedFormIndex;
+            downPage=pressedFormPage;downDocument=pressedFormDocument;
+            pressedFormTab=0;pressedFormNode=0;pressedFormIndex=-1;pressedFormPage.reset();pressedFormDocument.reset();
+        }
         if(movingTool>=0){
             int from=movingTool,to=toolTarget(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))-100;
             bool dragged=toolDrag::active;
@@ -540,7 +571,15 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         ReleaseCapture();
         if(msg==WM_LBUTTONUP){
             int control=formControlAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
-            if(control>=0){
+            bool sameTarget=false;
+            if(control>=0&&downTab==tabs[active].uid&&downPage&&tabs[active].response==downPage&&
+               tabs[active].response->document){
+                const auto& doc=*tabs[active].response->document;
+                if(size_t(control)<doc.items.size())
+                    sameTarget=downNode?doc.items[control].domNodeId==downNode:
+                        downDocument.get()==&doc&&control==downIndex;
+            }
+            if(control>=0&&sameTarget){
                 focusFormControl(w,control);
                 if(activateFormControl(control)){
                     InvalidateRect(w,nullptr,FALSE);
