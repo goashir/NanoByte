@@ -5,6 +5,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <climits>
@@ -678,6 +679,7 @@ struct Layout {
                 mix(item.fontStretch);
                 mix(unsigned(item.fontStyle));
                 mix(unsigned(item.textTransform));
+                mix(unsigned(item.whiteSpace));
                 mix(unsigned(item.fontVariantCaps));
                 mix(item.fontFeatureOn);mix(item.fontFeatureOff);
                 mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
@@ -732,6 +734,7 @@ struct Layout {
                             a.fontStretch==b.fontStretch&&
                             a.fontStyle==b.fontStyle&&
                             a.textTransform==b.textTransform&&
+                            a.whiteSpace==b.whiteSpace&&
                             a.fontVariantCaps==b.fontVariantCaps&&
                             a.fontFeatureOn==b.fontFeatureOn&&a.fontFeatureOff==b.fontFeatureOff&&
                             a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
@@ -748,6 +751,10 @@ struct Layout {
             if(!line.layout&&SUCCEEDED(graphics.write->CreateTextLayout(text.data(),UINT32(text.size()),format,
                 std::max(1.f,frame.width),1000000.f,&line.layout))){
                 auto layout=line.layout.Get();
+                bool noWrap=!spans.empty()&&std::all_of(spans.begin(),spans.end(),[](const Run& run){
+                    return run.item->whiteSpace==WhiteSpaceMode::NoWrap||run.item->whiteSpace==WhiteSpaceMode::Pre;
+                });
+                if(noWrap)layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
                 bool rtl=flags&Rtl;
                 if(flags&AutoDirection)rtl=firstStrongRtl(text,rtl);
                 layout->SetReadingDirection(rtl?DWRITE_READING_DIRECTION_RIGHT_TO_LEFT:DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
@@ -1929,6 +1936,8 @@ bool copyDocumentSelection(HWND window){
             if(to<=from||at+to-from>line.text.size())continue;
             if(run.item->kind==web::Kind::Image){
                 if(from==0)part.append(doc.read(run.item->imageAlt));
+            }else if(run.item->whiteSpace==web::WhiteSpaceMode::NoWrap||run.item->whiteSpace==web::WhiteSpaceMode::Pre){
+                for(size_t i=at;i<at+to-from;++i)part.push_back(line.text[i]==L'\u00a0'?L' ':line.text[i]);
             }else part.append(line.text,at,to-from);
         }
         if(!part.empty()){
@@ -1959,9 +1968,11 @@ bool findDocumentText(HWND window,std::wstring query,bool backwards,bool restart
     Match first{},last{},next{},previous{};
     bool haveFirst=false,haveNext=false,havePrevious=false;
     for(const auto& line:doc.layout->lines){
-        if(line.text.size()<query.size())continue;
-        for(size_t at=0;at+query.size()<=line.text.size();++at){
-            if(CompareStringOrdinal(line.text.data()+at,int(query.size()),query.data(),int(query.size()),TRUE)!=CSTR_EQUAL)continue;
+        std::wstring searchable=line.text;
+        std::replace(searchable.begin(),searchable.end(),L'\u00a0',L' ');
+        if(searchable.size()<query.size())continue;
+        for(size_t at=0;at+query.size()<=searchable.size();++at){
+            if(CompareStringOrdinal(searchable.data()+at,int(query.size()),query.data(),int(query.size()),TRUE)!=CSTR_EQUAL)continue;
             const auto finish=at+query.size();
             bool selectable=false;
             auto firstRun=std::lower_bound(line.runs.begin(),line.runs.end(),at,

@@ -54,6 +54,17 @@ bool fontSizeKeyword(Name raw){
     return raw=="xx-small"||raw=="x-small"||raw=="small"||raw=="medium"||raw=="large"||
            raw=="x-large"||raw=="xx-large"||raw=="xxx-large"||raw=="smaller"||raw=="larger";
 }
+std::optional<WhiteSpaceMode> whiteSpaceValue(Name raw){
+    const auto normalized=lower(trim(raw));
+    raw=normalized;
+    if(raw=="normal")return WhiteSpaceMode::Normal;
+    if(raw=="nowrap")return WhiteSpaceMode::NoWrap;
+    if(raw=="pre")return WhiteSpaceMode::Pre;
+    if(raw=="pre-wrap")return WhiteSpaceMode::PreWrap;
+    if(raw=="pre-line")return WhiteSpaceMode::PreLine;
+    if(raw=="break-spaces")return WhiteSpaceMode::BreakSpaces;
+    return {};
+}
 std::optional<unsigned> fontWeightValue(Name raw){
     raw=trim(raw);
     unsigned weight=0;
@@ -823,6 +834,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(property=="font-size")return fontSizeValue(value,16).has_value();
     if(property=="text-transform")return value=="none"||value=="capitalize"||value=="uppercase"||value=="lowercase"||
         value=="inherit"||value=="initial"||value=="unset"||value=="revert";
+    if(property=="white-space")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        whiteSpaceValue(value).has_value();
     if(property=="font-variant")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
         parseFontVariant(value,variantAllGroups).has_value();
     if(property=="font-variant-caps")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
@@ -921,7 +934,7 @@ void Writer::indexSheets(lxb_html_document_t* doc,
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
-    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext);
+    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext);
     item.strikeThrough=parent.strikeThrough;
     item.overline=parent.overline;
     item.letterSpacing=parent.letterSpacing;
@@ -933,6 +946,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.fontStretch=parent.fontStretch;
     item.fontStyle=parent.fontStyle;
     item.textTransform=parent.textTransform;
+    item.whiteSpace=parent.whiteSpace;
     item.fontVariantCaps=parent.fontVariantCaps;
     item.fontFeatureOn=parent.fontFeatureOn;
     item.fontFeatureOff=parent.fontFeatureOff;
@@ -1022,7 +1036,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.background=0xffeeeaf4;
         }
     }
-    if(tag=="textarea")item.flags|=Pre;
+    if(tag=="textarea")item.whiteSpace=WhiteSpaceMode::PreWrap;
     if(tag=="body")std::fill_n(item.margin,4,8);
     if(tag=="p"||tag=="pre"||tag=="blockquote")item.margin[0]=item.margin[2]=8;
     if(tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6'){
@@ -1035,7 +1049,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.flags|=Italic;
         item.fontStyle=FontStyle::Italic;
     }
-    if(tag=="pre")item.flags|=Pre;
+    if(tag=="pre")item.whiteSpace=WhiteSpaceMode::Pre;
     if(tag=="code"||tag=="pre")item.font=writer.put(L"Consolas");
     if(tag=="u")item.flags|=Underline;
     if(tag=="a"&&!attr(e,"href").empty()){item.color=0xff255ec4;item.flags|=Underline;}
@@ -1354,7 +1368,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="right")item.flags|=Right;
             if(value=="left")item.flags|=Left;
             if(value=="center")item.flags|=Center;
-        }else if(key=="white-space")flag(item,Pre,value.starts_with("pre"));
+        }else if(key=="white-space"){
+            if(value=="inherit"||value=="unset")item.whiteSpace=parent.whiteSpace;
+            else if(value=="initial"||value=="revert")item.whiteSpace=WhiteSpaceMode::Normal;
+            else if(auto mode=whiteSpaceValue(value))item.whiteSpace=*mode;
+        }
         else if(key=="list-style-type"||key=="list-style"){
             constexpr std::pair<Name,ListStyle> styles[]={
                 {"disc",ListStyle::Disc},{"circle",ListStyle::Circle},{"square",ListStyle::Square},

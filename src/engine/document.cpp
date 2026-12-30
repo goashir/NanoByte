@@ -550,8 +550,25 @@ struct Tree {
             auto& data=lxb_dom_interface_character_data(node)->data;
             auto value=str(data.data,data.length);
             std::string text;
-            if(parent.flags&Pre)text=value;
-            else for(char c:value){
+            auto mode=parent.whiteSpace;
+            if(mode==WhiteSpaceMode::Pre||mode==WhiteSpaceMode::PreWrap||mode==WhiteSpaceMode::BreakSpaces){
+                if(space&&!atStart)text+=' ';
+                text+=value;
+                space=false;
+                if(!value.empty())atStart=value.back()=='\n'||value.back()=='\r';
+            }else if(mode==WhiteSpaceMode::PreLine){
+                for(size_t i=0;i<value.size();++i){
+                    char c=value[i];
+                    if(c=='\r'||c=='\n'||c=='\f'){
+                        if(c=='\r'&&i+1<value.size()&&value[i+1]=='\n')++i;
+                        text+='\n';space=false;atStart=true;
+                    }else if(c==' '||c=='\t')space=!atStart;
+                    else{
+                        if(space)text+=' ';
+                        space=false;atStart=false;text+=c;
+                    }
+                }
+            }else for(char c:value){
                 if(c==' '||c=='\n'||c=='\r'||c=='\t'||c=='\f'){space=!atStart;continue;}
                 if(space)text+=' ';
                 space=atStart=false;
@@ -561,7 +578,10 @@ struct Tree {
                 Item item=parent;item.kind=Kind::Text;
                 item.domNodeId=domId(node);
                 item.parentDomNodeId=domParentId(node);
-                item.text=writer.put(wide(text));writer.emit(item);
+                auto rendered=wide(text);
+                if(mode==WhiteSpaceMode::NoWrap||mode==WhiteSpaceMode::Pre)
+                    std::replace(rendered.begin(),rendered.end(),L' ',L'\u00a0');
+                item.text=writer.put(rendered);writer.emit(item);
             }
             return;
         }

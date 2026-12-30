@@ -42,6 +42,7 @@ enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,
 enum class LineHeightKind : unsigned { Normal,Length,Number };
 enum class FontStyle : unsigned { Normal,Italic,Oblique };
 enum class TextTransform : unsigned { None,Capitalize,Uppercase,Lowercase };
+enum class WhiteSpaceMode : unsigned { Normal,NoWrap,Pre,PreWrap,PreLine,BreakSpaces };
 enum class FontVariantCaps : unsigned { Normal,SmallCaps,AllSmallCaps,PetiteCaps,AllPetiteCaps,Unicase,TitlingCaps };
 enum class FontVariantFeature : unsigned {
     StandardLigatures,ContextualLigatures,DiscretionaryLigatures,HistoricalLigatures,ContextualAlternates,
@@ -51,7 +52,7 @@ enum class FontVariantFeature : unsigned {
 };
 constexpr std::uint64_t fontVariantFeatureBit(FontVariantFeature feature){return std::uint64_t(1)<<unsigned(feature);}
 enum Flags : unsigned {
-    Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
+    Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
     Checked=65536,Placeholder=131072,Password=262144,SelectOption=524288,Submit=1048576,HasValue=2097152,
     Disabled=4194304,Required=8388608,ReadOnly=16777216,InitialChecked=33554432,Reset=67108864,
@@ -93,6 +94,7 @@ struct Item {
     unsigned fontStretch=5;
     FontStyle fontStyle=FontStyle::Normal;
     TextTransform textTransform=TextTransform::None;
+    WhiteSpaceMode whiteSpace=WhiteSpaceMode::Normal;
     FontVariantCaps fontVariantCaps=FontVariantCaps::Normal;
     std::uint64_t fontFeatureOn=0,fontFeatureOff=0;
     float borderRadius=0;
@@ -120,7 +122,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,font,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,formPost,formValid,lazyImage)==
@@ -133,7 +135,7 @@ struct Item {
                         other.radialFromRight,other.radialFromBottom,other.radialExplicitRadius,other.radialEllipse,
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
-                        other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
+                        other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.font,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
