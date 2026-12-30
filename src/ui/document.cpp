@@ -362,6 +362,39 @@ struct Layout {
         }
         return value.Get();
     }
+    bool sameInput(const Document& a,const Document& b) const{
+        if(a.text!=b.text||a.items!=b.items||a.formValues!=b.formValues||a.formSelections!=b.formSelections||
+           a.meta.limited!=b.meta.limited||a.focusedControl!=b.focusedControl||a.focusedLink!=b.focusedLink||
+           a.hasSelection!=b.hasSelection||a.selectionAnchor.item!=b.selectionAnchor.item||
+           a.selectionAnchor.offset!=b.selectionAnchor.offset||a.selectionFocus.item!=b.selectionFocus.item||
+           a.selectionFocus.offset!=b.selectionFocus.offset||a.findQuery!=b.findQuery||a.findActive!=b.findActive||
+           a.images.size()!=b.images.size())return false;
+        for(const auto& [url,image]:a.images){
+            auto other=b.images.find(url);
+            if(other==b.images.end()||other->second!=image)return false;
+        }
+        return true;
+    }
+    std::shared_ptr<Layout> rebindItems(const Document& previous,const Document& current) const{
+        if(previous.items.size()!=current.items.size())return {};
+        auto copy=std::make_shared<Layout>(*this);
+        bool valid=true;
+        auto rebind=[&](const Item* item)->const Item*{
+            if(!item)return nullptr;
+            if(previous.items.empty()){valid=false;return nullptr;}
+            const auto begin=reinterpret_cast<std::uintptr_t>(previous.items.data());
+            const auto address=reinterpret_cast<std::uintptr_t>(item);
+            const auto offset=address-begin;
+            const auto bytes=previous.items.size()*sizeof(Item);
+            if(address<begin||offset>=bytes||offset%sizeof(Item)){valid=false;return nullptr;}
+            const auto index=size_t(offset/sizeof(Item));
+            if(index>=current.items.size()){valid=false;return nullptr;}
+            return &current.items[index];
+        };
+        for(auto& box:copy->boxes)box.style=rebind(box.style);
+        for(auto& line:copy->lines)for(auto& run:line.runs)run.item=rebind(run.item);
+        return valid?copy:std::shared_ptr<Layout>{};
+    }
     void paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F rect){
         if(!style.backgroundImage.length)return;
         auto url=std::wstring(doc.read(style.backgroundImage));
@@ -1286,11 +1319,18 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(!layout||layout->width!=available||layout->viewportHeight!=viewportHeight||
        layout->scale!=scale||layout->generation!=gfx.generation){
         if(tab.worker)tab.worker->setViewport(scale,available);
-        layout=std::make_shared<web::Layout>();
+        layout.reset();
         auto previous=std::move(doc.previousLayout);
-        if(previous&&previous->layout->generation!=gfx.generation)previous.reset();
-        layout->build(doc,available,viewportHeight,scale,previous.get());
-    }
+        if(previous&&previous->layout&&previous->layout->generation==gfx.generation&&
+           previous->layout->width==available&&previous->layout->viewportHeight==viewportHeight&&
+           previous->layout->scale==scale&&previous->layout->sameInput(*previous,doc))
+            layout=previous->layout->rebindItems(*previous,doc);
+        if(!layout){
+            layout=std::make_shared<web::Layout>();
+            if(previous&&previous->layout&&previous->layout->generation!=gfx.generation)previous.reset();
+            layout->build(doc,available,viewportHeight,scale,previous.get());
+        }
+    }else doc.previousLayout.reset();
     auto& view=tab.viewport;
     view.limit=std::max(0,int(std::ceil(layout->height*scale))+start-int(client.bottom));
     // On wake, preserve the saved position while a short prefix is visible.
@@ -1319,7 +1359,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
 }
 void invalidateDocumentUpdate(HWND window,const web::Document& doc){
     auto previous=doc.previousLayout;
-    if(!previous||!previous->layout||doc.domMutations.empty()){
+    if(!previous||!previous->layout){
         InvalidateRect(window,nullptr,FALSE);
         return;
     }
@@ -1333,6 +1373,17 @@ void invalidateDocumentUpdate(HWND window,const web::Document& doc){
     const float viewportHeight=std::max(0L,client.bottom-contentTop)/factor;
     if(layout.width!=available||layout.viewportHeight!=viewportHeight||layout.scale!=factor||
        layout.generation!=web::graphics.generation){
+        InvalidateRect(window,nullptr,FALSE);
+        return;
+    }
+    if(layout.sameInput(*previous,doc)){
+        if(contentTop>0&&client.right>0&&(previous->title!=doc.title||previous->icon!=doc.icon)){
+            RECT chrome{0,0,client.right,contentTop};
+            InvalidateRect(window,&chrome,FALSE);
+        }
+        return;
+    }
+    if(doc.domMutations.empty()){
         InvalidateRect(window,nullptr,FALSE);
         return;
     }

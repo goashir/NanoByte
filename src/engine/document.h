@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -16,7 +17,7 @@ constexpr unsigned resourceBuffer=htmlLimit>stylesheetBudget?htmlLimit:styleshee
 using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
-struct Span { unsigned start=0,length=0; };
+struct Span { unsigned start=0,length=0;bool operator==(const Span&) const=default; };
 enum class DomNodeKind : std::uint8_t { Element,Text,Document,Other };
 struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0;DomNodeKind kind=DomNodeKind::Other;DomNodeId previousSibling=0; };
 enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Reordered,Updated };
@@ -41,7 +42,7 @@ enum Flags : unsigned {
 };
 // No pointers, handles or native font objects cross IPC. DOM IDs are opaque and per-document.
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
-struct BoxLength { float value=0; SizeUnit unit=SizeUnit::Auto; };
+struct BoxLength { float value=0; SizeUnit unit=SizeUnit::Auto;bool operator==(const BoxLength&) const=default; };
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 struct Item {
     Kind kind=Kind::Text;
@@ -79,6 +80,38 @@ struct Item {
     TextType textType=TextType::Plain;
     unsigned controlId=0,formId=0,minLength=0,maxLength=4096;
     bool formPost=false,formValid=true,lazyImage=false;
+    // Used to prove that rebinding an existing layout preserves its inputs.
+    bool operator==(const Item& other) const{
+        return std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
+                        objectPositionX,objectPositionY,objectOffsetX,objectOffsetY,objectFromRight,objectFromBottom,
+                        backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
+                        gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,
+                        radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
+                        backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
+                        backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
+                        backgroundFromRight,backgroundFromBottom,size,border,width,height,minWidth,maxWidth,
+                        minHeight,maxHeight,font,link,text,marker,name,placeholder,optionValue,value,formAction,
+                        elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
+                        implicitLabel,control,textType,controlId,formId,minLength,maxLength,formPost,formValid,lazyImage)==
+               std::tie(other.kind,other.domNodeId,other.parentDomNodeId,other.flags,other.color,other.background,
+                        other.borderColor,other.objectFit,other.objectPositionX,other.objectPositionY,other.objectOffsetX,
+                        other.objectOffsetY,other.objectFromRight,other.objectFromBottom,other.backgroundKind,
+                        other.gradientColors,other.gradientPositions,other.gradientStopCount,other.gradientAngle,
+                        other.gradientDirection,other.gradientRepeating,other.radialCenterX,other.radialCenterY,
+                        other.radialOffsetX,other.radialOffsetY,other.radialRadiusX,other.radialRadiusY,
+                        other.radialFromRight,other.radialFromBottom,other.radialExplicitRadius,other.radialEllipse,
+                        other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
+                        other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
+                        other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,
+                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.font,
+                        other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
+                        other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
+                        other.image,other.imageAlt,other.listStyle,other.columnSpan,other.linkId,other.implicitLabel,
+                        other.control,other.textType,other.controlId,other.formId,other.minLength,other.maxLength,
+                        other.formPost,other.formValid,other.lazyImage)&&
+               margin[0]==other.margin[0]&&margin[1]==other.margin[1]&&margin[2]==other.margin[2]&&margin[3]==other.margin[3]&&
+               padding[0]==other.padding[0]&&padding[1]==other.padding[1]&&padding[2]==other.padding[2]&&padding[3]==other.padding[3];
+    }
 };
 struct Meta {
     unsigned html=0,complete=0,limited=0,count=0,used=0,domCount=0;

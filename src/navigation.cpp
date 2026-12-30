@@ -113,7 +113,8 @@ void adoptDocument(net::Page& page,web::Document update){
         }
         for(auto& [url,image]:old->images)
             if(imageReferenced(update,url))update.images.emplace(url,image);
-        old->images.clear();
+        // A retained prior layout needs its image refs for exact-input comparison.
+        if(!old->layout)old->images.clear();
     }
     page.document=std::make_shared<web::Document>(std::move(update));
 }
