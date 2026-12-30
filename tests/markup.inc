@@ -124,6 +124,16 @@ if(options.starts_with(L"--markup=")){
     auto sizing=wait();
     extern bool checkViewportSizing(const web::Document&);
     if(!sizing||!checkViewportSizing(*sizing))return 136;
+    navigate(w,base+L"/lists");
+    auto listed=wait();
+    if(!listed)return 143;
+    std::vector<std::wstring> markers;
+    for(const auto& item:listed->items)
+        if(item.kind==web::Kind::Open&&!listed->read(item.marker).empty())
+            markers.emplace_back(listed->read(item.marker));
+    if(markers!=std::vector<std::wstring>{L"4.",L"\u25aa",L"9.",L"10.",L"B.",L"A.",L"2.",L"1."})return 144;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!preview(dc,L"build/native-lists.png",px(680)))return 145;
     navigate(w,base+L"/logical");
     auto logical=wait();
     auto checkLogical=[&](std::wstring_view label,bool rtl,int right,int left){

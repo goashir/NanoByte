@@ -67,6 +67,14 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/missing':
             self.send_error(404)
             return
+        elif self.path == '/lists':
+            body = ('<html dir=rtl lang=fa><style>ul {list-style-type:square}'
+                    '.quiet {list-style-type:none}</style>'
+                    '<h1>فهرست آزمایشی</h1><ol start=4><li>آغاز'
+                    '<ul><li>مورد تودرتو<li class=quiet>بدون نشانه</ul>'
+                    '<li value=9>نهم<li>دهم</ol>'
+                    '<ol reversed type=A dir=ltr><li>First<li>Second</ol>'
+                    '<ol reversed dir=ltr><li>Two<li>One</ol>').encode()
         elif self.path == '/logical':
             body = ('<style>'
                     '.sample {margin-inline:12px 26px;padding-inline-start:19px;'

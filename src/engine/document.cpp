@@ -4,6 +4,7 @@
 #include <lexbor/url/url.h>
 #include <windows.h>
 #include <algorithm>
+#include <charconv>
 #include <stdexcept>
 
 namespace web {
@@ -90,13 +91,62 @@ bool relContains(Element* e,Name name){
     }
     return false;
 }
+struct ListCounter {
+    bool ordered;
+    long long next;
+    int step;
+};
+long long listInteger(Name input,long long fallback){
+    const auto start=input.find_first_not_of(" \r\n\t\f");
+    if(start==input.npos)return fallback;
+    input.remove_prefix(start);
+    if(input.starts_with('+'))input.remove_prefix(1);
+    long long number=0;
+    auto parsed=std::from_chars(input.data(),input.data()+input.size(),number);
+    return parsed.ec==std::errc{}?std::clamp(number,-2147483648LL,2147483647LL):fallback;
+}
+std::wstring listMarker(ListStyle kind,long long number){
+    switch(kind){
+    case ListStyle::None:return {};
+    case ListStyle::Disc:return L"\u2022";
+    case ListStyle::Circle:return L"\u25E6";
+    case ListStyle::Square:return L"\u25AA";
+    case ListStyle::LowerAlpha:case ListStyle::UpperAlpha:
+        if(number>0){
+            std::wstring letters;
+            auto base=kind==ListStyle::UpperAlpha?L'A':L'a';
+            while(number){
+                --number;
+                letters+=wchar_t(base+number%26);
+                number/=26;
+            }
+            std::reverse(letters.begin(),letters.end());
+            return letters+L".";
+        }
+        break;
+    case ListStyle::LowerRoman:case ListStyle::UpperRoman:
+        if(number>0&&number<4000){
+            constexpr std::pair<int,std::wstring_view> digits[]={{1000,L"M"},{900,L"CM"},{500,L"D"},
+                {400,L"CD"},{100,L"C"},{90,L"XC"},{50,L"L"},{40,L"XL"},{10,L"X"},
+                {9,L"IX"},{5,L"V"},{4,L"IV"},{1,L"I"}};
+            std::wstring roman;
+            for(auto [value,symbol]:digits)
+                while(number>=value){roman+=symbol;number-=value;}
+            if(kind==ListStyle::LowerRoman)for(auto& c:roman)c+=L'a'-L'A';
+            return roman+L".";
+        }
+        break;
+    case ListStyle::Decimal:break;
+    }
+    return std::to_wstring(number)+L".";
+}
 struct Tree {
     Writer writer;
     Urls urls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
     unsigned nodes=0;
-    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth){
+    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
         if(depth>domDepthLimit||++nodes>50000){m.limited=1;return;}
@@ -136,6 +186,28 @@ struct Tree {
         auto style=compute(writer,e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
+        ListCounter local{};
+        if(name=="ol"||name=="ul"||name=="menu"){
+            local={name=="ol",1,1};
+            if(local.ordered){
+                if(lxb_dom_element_has_attribute(e,bytes("reversed"),8)){
+                    local.step=-1;
+                    local.next=0;
+                    for(auto child=node->first_child;child;child=child->next)
+                        if(child->local_name==LXB_TAG_LI)++local.next;
+                }
+                local.next=listInteger(attr(e,"start"),local.next);
+            }
+            list=&local;
+        }
+        if(style.listItem){
+            long long number=1;
+            if(list&&list->ordered){
+                number=name=="li"?listInteger(attr(e,"value"),list->next):list->next;
+                list->next=number+list->step;
+            }
+            item.marker=writer.put(listMarker(item.listStyle,number));
+        }
         if(name=="a")item.link=writer.putUrl(urls.target(attr(e,"href")));
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
@@ -149,7 +221,7 @@ struct Tree {
                 item.kind=Kind::Text;item.text=writer.put(wide(alt));writer.emit(item);
             }
         }
-        for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1);
+        for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1,list);
         if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=true;space=false;}
     }
 };

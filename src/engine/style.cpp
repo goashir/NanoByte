@@ -233,6 +233,20 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
         "div","p","pre","ul","ol","li","blockquote","form","hr","table","tr","figure","figcaption","details","summary","address"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
+    item.listStyle=parent.listStyle;
+    result.listItem=tag=="li";
+    if(tag=="ol"||tag=="ul"||tag=="menu"){
+        item.listStyle=tag=="ol"?ListStyle::Decimal:ListStyle::Disc;
+        const auto type=attr(e,"type");
+        if(type=="a")item.listStyle=ListStyle::LowerAlpha;
+        else if(type=="A")item.listStyle=ListStyle::UpperAlpha;
+        else if(type=="i")item.listStyle=ListStyle::LowerRoman;
+        else if(type=="I")item.listStyle=ListStyle::UpperRoman;
+        else if(type=="circle")item.listStyle=ListStyle::Circle;
+        else if(type=="square")item.listStyle=ListStyle::Square;
+        item.margin[0]=item.margin[2]=8;
+        result.block=true;
+    }
     if(tag=="body")std::fill_n(item.margin,4,8);
     if(tag=="p"||tag=="pre"||tag=="blockquote")item.margin[0]=item.margin[2]=8;
     if(tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6'){
@@ -276,6 +290,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.flags&=~(Rtl|AutoDirection);
         }
     }
+    if(tag=="ol"||tag=="ul"||tag=="menu")item.padding[item.flags&Rtl?1:3]=40;
     for(auto& rule:rules)if(rule.name=="font-size")
         item.size=std::clamp(length(lower(rule.value),parent.size,item.size),6,128);
     for(auto& rule:rules){
@@ -284,7 +299,9 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         Name value=normalized;
         if(key=="display"){
             if(value=="none")result.hidden=true;
-            else if(value=="inline"||value=="inline-block")result.block=false;
+            else if(value=="list-item"){result.block=true;result.listItem=true;}
+            else if(value=="inline"||value=="inline-block"){result.block=false;result.listItem=false;}
+            else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
         }else if(key=="color")item.color=color(value,parent.color);
         else if(key=="background-color"||key=="background")item.background=color(value,item.background);
@@ -307,6 +324,19 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="left")item.flags|=Left;
             if(value=="center")item.flags|=Center;
         }else if(key=="white-space")flag(item,Pre,value.starts_with("pre"));
+        else if(key=="list-style-type"||key=="list-style"){
+            constexpr std::pair<Name,ListStyle> styles[]={
+                {"disc",ListStyle::Disc},{"circle",ListStyle::Circle},{"square",ListStyle::Square},
+                {"decimal",ListStyle::Decimal},{"lower-alpha",ListStyle::LowerAlpha},
+                {"upper-alpha",ListStyle::UpperAlpha},{"lower-latin",ListStyle::LowerAlpha},
+                {"upper-latin",ListStyle::UpperAlpha},{"lower-roman",ListStyle::LowerRoman},
+                {"upper-roman",ListStyle::UpperRoman},{"none",ListStyle::None}
+            };
+            auto word=value.substr(0,value.find_first_of(" \t"));
+            for(auto [name,marker]:styles)if(word==name){item.listStyle=marker;break;}
+            if(value=="initial")item.listStyle=ListStyle::Disc;
+            else if(value=="inherit"||value=="unset")item.listStyle=parent.listStyle;
+        }
         else if(key=="box-sizing")flag(item,BorderBox,value=="border-box");
         else if(key=="width"||key=="height"||key=="min-width"||key=="max-width"||
                 key=="min-height"||key=="max-height"||key=="inline-size"||key=="block-size"||

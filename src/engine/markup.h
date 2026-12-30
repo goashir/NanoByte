@@ -27,7 +27,7 @@ struct Writer {
 };
 struct Style {
     Item item{};
-    bool block=false,hidden=false;
+    bool block=false,hidden=false,listItem=false;
 };
 Style compute(Writer&,Element*,Name,const Item&);
 }

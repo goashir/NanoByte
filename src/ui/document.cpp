@@ -218,7 +218,7 @@ struct Layout {
         while(stack.size()>1)close();
         height=std::max(y,extent)+(doc.meta.limited?42.f:0.f);
     }
-    void paint(float first,float last){
+    void paint(const Document& doc,float first,float last){
         auto target=graphics.target.Get();
         target->Clear(rgba(paper));
         for(auto& box:boxes){
@@ -230,6 +230,22 @@ struct Layout {
                 float half=s.border*.5f;
                 rect.left+=half;rect.right-=half;rect.top+=half;rect.bottom-=half;
                 target->DrawRectangle(rect,b,float(s.border));
+            }
+        }
+        for(auto& box:boxes){
+            auto& style=*box.style;
+            auto marker=doc.read(style.marker);
+            float top=box.y+style.border+style.padding[0];
+            float bottom=top+style.size*1.5f;
+            if(marker.empty()||marker.size()>24||bottom<first||top>last)continue;
+            bool rtl=style.flags&Rtl;
+            float edge=rtl?box.x+box.width+7.f:box.x-7.f;
+            const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
+            if(auto ink=brush(style.color)){
+                auto format=graphics.documentFormat.Get();
+                format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
+                target->DrawText(marker.data(),UINT32(marker.size()),format,rect,ink);
+                format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             }
         }
         auto ink=brush(0xff202124);
@@ -330,7 +346,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(SUCCEEDED(result)){
         target->BeginDraw();
         target->SetTransform(D2D1::Matrix3x2F(scale,0,0,scale,-float(dirty.left),float(start-offset-dirty.top)));
-        layout->paint((dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale);
+        layout->paint(doc,(dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale);
         result=target->EndDraw();
     }
     SetViewportOrgEx(dc,origin.x,origin.y,nullptr);
