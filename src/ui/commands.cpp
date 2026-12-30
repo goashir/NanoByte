@@ -223,6 +223,22 @@ void pageMenu(HWND w,POINT p){
     if(cmd==44) appearance::site(w);
     if(cmd==45) permissions::simulate(w);
 }
+void linkMenu(HWND w,POINT p,std::wstring url){
+    auto label=marks().contains(url)?L"Remove Bookmark":L"Bookmark Link";
+    int cmd=trackPopup(w,p,{{1,L"Open Link in New Tab",L""},{0,L"",L""},
+        {2,L"Copy Link",L""},{3,label,L""}},230);
+    if(cmd==1){
+        bool priv=tabs[active].privateMode;
+        newTab(w,false,priv);
+        navigate(w,std::move(url));
+    }else if(cmd==2)copyText(w,std::move(url));
+    else if(cmd==3){
+        auto& list=marks();
+        if(!list.erase(url))list.insert(std::move(url));
+        saveMarks(w);
+        refresh(w);
+    }
+}
 
 
 void showMenu(HWND w){

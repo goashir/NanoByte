@@ -374,10 +374,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             return 0;
         }
         if(!header||y>=px(96)){
-            dismiss(w);
             POINT pt{x,y};
             ClientToScreen(w,&pt);
-            pageMenu(w,pt);
+            auto url=documentLink(x,y);
+            dismiss(w);
+            if(url.empty())pageMenu(w,pt);
+            else linkMenu(w,pt,std::move(url));
         }else if(y>=px(46)&&x>addressEnd+px(106)){
             dismiss(w);
             POINT pt{x,y};

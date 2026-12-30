@@ -38,6 +38,7 @@ void showMenu(HWND);
 void addressMenu(HWND,POINT);
 void customize(HWND,POINT,int);
 void pageMenu(HWND,POINT);
+void linkMenu(HWND,POINT,std::wstring);
 void tabMenu(HWND,int,POINT);
 void overflowMenu(HWND,POINT);
 
