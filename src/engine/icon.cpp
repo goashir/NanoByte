@@ -52,13 +52,10 @@ bool decodeImage(const char* bytes,unsigned size,ImageData& output){
     ComPtr<IWICBitmapScaler> scaler;
     ComPtr<IWICFormatConverter> convert;
     UINT width=0,height=0;
-    GUID format{};
     if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))||
        FAILED(factory->CreateStream(&stream))||
        FAILED(stream->InitializeFromMemory((BYTE*)bytes,size))||
        FAILED(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder))||
-       FAILED(decoder->GetContainerFormat(&format))||
-       (format!=GUID_ContainerFormatPng&&format!=GUID_ContainerFormatJpeg&&format!=GUID_ContainerFormatGif)||
        FAILED(decoder->GetFrame(0,&frame))||FAILED(frame->GetSize(&width,&height))||
        !width||!height||width>32768||height>32768||std::uint64_t(width)*height>(64ull<<20))return false;
     constexpr double pixelLimit=1024.*1024.;

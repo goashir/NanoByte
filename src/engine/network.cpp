@@ -246,6 +246,10 @@ bool Response::read(char* buffer,DWORD capacity,DWORD& bytes){
     return ok;
 }
 namespace {
+bool imageMedia(std::wstring_view media){
+    return media==L"image/png"||media==L"image/jpeg"||media==L"image/gif"||
+           media==L"image/webp"||media==L"image/avif";
+}
 void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation,bool css=false,
              const std::wstring& method=L"GET",std::string_view requestBody={}){
     auto& s=service();
@@ -351,7 +355,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     if(r.status>=400&&!page.worker.expired())return;
     if(css&&(r.status!=200||type.substr(0,type.find_first_of(L"; \t"))!=L"text/css"))return;
     const auto media=type.substr(0,type.find_first_of(L"; \t"));
-    const bool image=media==L"image/png"||media==L"image/jpeg"||media==L"image/gif";
+    const bool image=imageMedia(media);
     if(!type.starts_with(L"text/")&&type.find(L"json")==type.npos&&type.find(L"xml")==type.npos&&!image){
         page.body=L"Binary response. Use Ctrl+J and Download URL to save this file.";return;
     }
@@ -424,7 +428,7 @@ void receiveImage(Page& page,const Work& work){
     media.resize(media.find_first_of(L"; \t"));
     if(!resource.failed&&(resource.httpStatus==0||resource.httpStatus==200)&&!resource.truncated&&
        !resource.bytes.empty()&&resource.bytes.size()<=web::imageLimit&&
-       (media==L"image/png"||media==L"image/jpeg"||media==L"image/gif")){
+       imageMedia(media)){
         auto result=std::make_shared<web::ImageData>();
         if(web::decodeImage(resource.bytes.data(),unsigned(resource.bytes.size()),*result))decoded=std::move(result);
     }
