@@ -289,6 +289,19 @@ void drawFittedImage(ID2D1RenderTarget* target,ID2D1Bitmap* bitmap,D2D1_RECT_F r
 }
 
 struct Layout {
+    struct GradientKey {
+        unsigned start=0,end=0;
+        float startPosition=0,endPosition=1;
+        bool operator==(const GradientKey&) const=default;
+    };
+    struct GradientHash {
+        size_t operator()(const GradientKey& key) const noexcept {
+            auto hash=std::hash<std::uint64_t>{}((std::uint64_t(key.start)<<32)|key.end);
+            hash^=std::hash<float>{}(key.startPosition)+0x9e3779b9+(hash<<6)+(hash>>2);
+            hash^=std::hash<float>{}(key.endPosition)+0x9e3779b9+(hash<<6)+(hash>>2);
+            return hash;
+        }
+    };
     float width=0,height=0,viewportHeight=0,scale=1;
     bool orderedLines=true;
     unsigned generation=0,paper=0xffffffff;
@@ -296,7 +309,7 @@ struct Layout {
     std::vector<Line> lines;
     ComPtr<IDWriteTextFormat> truncated;
     std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;
-    std::unordered_map<std::uint64_t,ComPtr<ID2D1GradientStopCollection>> gradients;
+    std::unordered_map<GradientKey,ComPtr<ID2D1GradientStopCollection>,GradientHash> gradients;
     std::unordered_map<std::wstring,ComPtr<ID2D1Bitmap>> imageBitmaps;
 
     ID2D1SolidColorBrush* brush(unsigned value){
@@ -310,11 +323,12 @@ struct Layout {
             if(style.background)if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
             float width=rect.right-rect.left,height=rect.bottom-rect.top;
             if(width<=0||height<=0)return;
-            std::uint64_t key=(std::uint64_t(style.gradientStart)<<32)|style.gradientEnd;
+            GradientKey key{style.gradientStart,style.gradientEnd,style.gradientStartPosition,style.gradientEndPosition};
             ComPtr<ID2D1GradientStopCollection> stops;
             if(auto cached=gradients.find(key);cached!=gradients.end())stops=cached->second;
             else{
-                D2D1_GRADIENT_STOP values[]={{0,rgba(style.gradientStart)},{1,rgba(style.gradientEnd)}};
+                D2D1_GRADIENT_STOP values[]={{style.gradientStartPosition,rgba(style.gradientStart)},
+                                              {style.gradientEndPosition,rgba(style.gradientEnd)}};
                 if(SUCCEEDED(target->CreateGradientStopCollection(values,2,stops.GetAddressOf()))&&gradients.size()<256)
                     gradients.emplace(key,stops);
             }

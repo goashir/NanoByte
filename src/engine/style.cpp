@@ -119,14 +119,43 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
         first=1;
     }
     if(parts.size()!=first+2)return false;
+    auto stop=[&](Name part,unsigned& result,float& position,float fallbackPosition){
+        Name colorPart=part;
+        position=fallbackPosition;
+        unsigned depth=0;
+        size_t split=Name::npos;
+        for(size_t i=0;i<part.size();++i){
+            if(part[i]=='(')++depth;
+            else if(part[i]==')'&&depth)--depth;
+            else if(!depth&&(part[i]==' '||part[i]=='\t'))split=i;
+        }
+        if(split!=Name::npos){
+            auto suffix=trim(part.substr(split));
+            if(suffix.ends_with('%')){
+                auto number=suffix.substr(0,suffix.size()-1);
+                double percent=0;
+                auto parsed=std::from_chars(number.data(),number.data()+number.size(),percent);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||
+                   !std::isfinite(percent)||percent<0||percent>100)return false;
+                position=float(percent/100.);
+                colorPart=trim(part.substr(0,split));
+            }
+        }
+        constexpr unsigned invalid=0x01020304;
+        result=color(colorPart,invalid);
+        return result!=invalid;
+    };
     constexpr unsigned invalid=0x01020304;
-    auto begin=color(parts[first],invalid),end=color(parts[first+1],invalid);
-    if(begin==invalid||end==invalid)return false;
+    unsigned begin=invalid,end=invalid;
+    float beginPosition=0.f,endPosition=1.f;
+    if(!stop(parts[first],begin,beginPosition,0.f)||!stop(parts[first+1],end,endPosition,1.f))return false;
     item.backgroundKind=BackgroundKind::LinearGradient;
     if(clearColor)item.background=0;
     item.gradientStart=begin;
     item.gradientEnd=end;
     item.gradientAngle=angle;
+    item.gradientStartPosition=beginPosition;
+    item.gradientEndPosition=std::max(beginPosition,endPosition);
     return true;
 }
 struct Rule {
