@@ -486,27 +486,73 @@ struct Layout {
         float y=0,extent=0;
         std::wstring text;
         std::vector<Run> spans;
+        constexpr unsigned appearance=Bold|Italic|Underline|Placeholder;
+        auto effectiveColor=[](const Document& owner,const Item& item){
+            unsigned color=item.color;
+            if((item.flags&Placeholder)&&item.controlId<owner.items.size())
+                if(auto value=owner.formValues.find(item.domNodeId);value!=owner.formValues.end()&&!value->second.empty())
+                    color=owner.items[item.controlId].color;
+            return color;
+        };
+        auto lineKey=[&](const Document& owner,std::wstring_view lineText,float lineWidth,unsigned flags,const std::vector<Run>& runs){
+            std::uint64_t hash=0xcbf29ce484222325ull;
+            auto mix=[&](std::uint64_t value){hash^=value+0x9e3779b97f4a7c15ull+(hash<<6)+(hash>>2);};
+            mix(std::hash<std::wstring_view>{}(lineText));mix(std::hash<float>{}(lineWidth));mix(flags);mix(runs.size());
+            for(const auto& run:runs){
+                const auto& item=*run.item;
+                mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
+                mix(item.size);mix(effectiveColor(owner,item));mix(item.flags&appearance);
+                mix(std::hash<std::wstring>{}(displayText(owner,item)));
+                mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
+            }
+            return hash;
+        };
+        std::unordered_multimap<std::uint64_t,size_t> previousLines;
+        std::vector<unsigned char> previousLineUsed;
+        if(previous&&previous->layout){
+            const auto& oldLines=previous->layout->lines;
+            previousLines.reserve(oldLines.size());
+            previousLineUsed.resize(oldLines.size());
+            for(size_t i=0;i<oldLines.size();++i){
+                const auto& line=oldLines[i];
+                if(std::any_of(line.runs.begin(),line.runs.end(),[](const Run& run){return run.item->kind==Kind::Image;}))continue;
+                previousLines.emplace(lineKey(*previous,line.text,line.width,line.alignmentFlags,line.runs),i);
+            }
+        }
         auto flush=[&]{
             if(text.empty())return;
             auto& frame=stack.back();
             constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd;
             auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
             Line line{frame.x,y,0,frame.width,flags,{},{},{}};
-            // Reuse shaping even when preceding content moves this paragraph.
-            if(previous&&lines.size()<previous->layout->lines.size()){
-                const auto& old=previous->layout->lines[lines.size()];
-                constexpr unsigned appearance=Bold|Italic|Underline;
-                bool same=old.width==frame.width&&old.alignmentFlags==flags&&old.runs.size()==spans.size();
-                for(size_t i=0;same&&i<spans.size();++i){
-                    const auto& a=*old.runs[i].item;
-                    const auto& b=*spans[i].item;
-                    same=a.kind!=Kind::Image&&b.kind!=Kind::Image&&a.kind==b.kind&&a.size==b.size&&a.color==b.color&&
-                        (a.flags&appearance)==(b.flags&appearance)&&
-                        displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
-                }
-                if(same){
-                    line.layout=old.layout;
-                    line.height=old.height;
+            // Reuse any unchanged shaped line, even after earlier DOM nodes move it.
+            bool hasImage=std::any_of(spans.begin(),spans.end(),[](const Run& run){return run.item->kind==Kind::Image;});
+            if(previous&&previous->layout&&!hasImage){
+                auto key=lineKey(doc,text,frame.width,flags,spans);
+                auto [first,last]=previousLines.equal_range(key);
+                for(auto candidate=first;candidate!=last;++candidate){
+                    auto oldIndex=candidate->second;
+                    if(previousLineUsed[oldIndex])continue;
+                    const auto& old=previous->layout->lines[oldIndex];
+                    bool same=old.text==text&&old.width==frame.width&&old.alignmentFlags==flags&&old.runs.size()==spans.size();
+                    for(size_t i=0;same&&i<spans.size();++i){
+                        const auto& oldRun=old.runs[i];
+                        const auto& currentRun=spans[i];
+                        const auto& a=*oldRun.item;
+                        const auto& b=*currentRun.item;
+                        same=oldRun.range.startPosition==currentRun.range.startPosition&&
+                            oldRun.range.length==currentRun.range.length&&a.domNodeId==b.domNodeId&&
+                            a.kind!=Kind::Image&&b.kind!=Kind::Image&&a.kind==b.kind&&a.size==b.size&&
+                            effectiveColor(*previous,a)==effectiveColor(doc,b)&&
+                            (a.flags&appearance)==(b.flags&appearance)&&
+                            displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
+                    }
+                    if(same){
+                        line.layout=old.layout;
+                        line.height=old.height;
+                        previousLineUsed[oldIndex]=1;
+                        break;
+                    }
                 }
             }
             if(!line.layout&&SUCCEEDED(graphics.write->CreateTextLayout(text.data(),UINT32(text.size()),format,
