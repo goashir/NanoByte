@@ -265,6 +265,7 @@ std::optional<std::pair<LineHeightKind,float>> lineHeightValue(Name raw,int em){
     return std::pair{LineHeightKind::Length,float(std::min(amount,8192.))};
 }
 using LinearSrgb=std::array<double,3>;
+struct UnmappedColor{LinearSrgb linearSrgb{};double alpha=1.;bool valid=false;};
 double srgbToLinear(double value){
     const double magnitude=std::abs(value);
     return magnitude<=.04045?value/12.92:
@@ -491,11 +492,21 @@ LinearSrgb mapToSrgbGamut(const LinearSrgb& rgb){
     }
     return clipped;
 }
-unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsigned depth=0){
+unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsigned depth=0,
+               UnmappedColor* unmapped=nullptr){
     const auto normalized=lower(trim(raw));
     Name s=normalized;
     if(depth>16)return fallback;
-    if(s=="currentcolor")return currentColor;
+    if(s=="currentcolor"){
+        if(unmapped){
+            unmapped->linearSrgb={srgbToLinear(double((currentColor>>16)&255u)/255.),
+                                  srgbToLinear(double((currentColor>>8)&255u)/255.),
+                                  srgbToLinear(double(currentColor&255u)/255.)};
+            unmapped->alpha=double((currentColor>>24)&255u)/255.;
+            unmapped->valid=true;
+        }
+        return currentColor;
+    }
     if(s.starts_with("color-mix(")){
         const auto open=s.find('(');
         if(open==s.npos||s.back()!=')')return fallback;
@@ -602,11 +613,13 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
                     colorText=trim(part.substr(0,lastSpace));
                 }
             }
-            const unsigned packed=color(colorText,invalid,currentColor,depth+1);
+            UnmappedColor source{};
+            const unsigned packed=color(colorText,invalid,currentColor,depth+1,&source);
             if(packed==invalid)return fallback;
-            const double alpha=double((packed>>24)&255u)/255.;
+            const double alpha=source.valid?source.alpha:double((packed>>24)&255u)/255.;
             LinearSrgb encoded={double((packed>>16)&255u)/255.,double((packed>>8)&255u)/255.,double(packed&255u)/255.};
-            LinearSrgb linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
+            LinearSrgb linear=source.valid?source.linearSrgb:
+                LinearSrgb{srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
             LinearSrgb components{};
             bool hueMissing=false;
             if(space=="srgb")components=encoded;
@@ -717,29 +730,29 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
         }
         const double alpha=std::clamp(mixed.alpha*alphaMultiplier,0.,1.);
         LinearSrgb encoded{};
+        LinearSrgb linear{};
         if(space=="srgb"){
             encoded=mixed.components;
+            linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
         }else if(space=="hsl"){
             encoded=hslToSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
+            linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
         }else if(space=="hwb"){
             encoded=hwbToSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
+            linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
         }else if(space=="lch"){
-            const auto linear=mapToSrgbGamut(lchToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=lchToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
         }else if(space=="oklch"){
-            const auto linear=mapToSrgbGamut(oklchToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=oklchToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
         }else if(space=="display-p3"||space=="display-p3-linear"){
             LinearSrgb p3=mixed.components;
             if(space=="display-p3")
                 for(auto& value:p3)value=srgbToLinear(value);
-            const auto linear=mapToSrgbGamut(xyzD65ToLinearSrgb(linearP3ToXyzD65(p3)));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=xyzD65ToLinearSrgb(linearP3ToXyzD65(p3));
         }else if(space=="a98-rgb"){
             LinearSrgb a98=mixed.components;
             for(auto& value:a98)value=std::copysign(std::pow(std::abs(value),563./256.),value);
-            const auto linear=mapToSrgbGamut(xyzD65ToLinearSrgb(linearA98ToXyzD65(a98)));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=xyzD65ToLinearSrgb(linearA98ToXyzD65(a98));
         }else if(space=="prophoto-rgb"){
             LinearSrgb prophoto=mixed.components;
             for(auto& value:prophoto){
@@ -747,24 +760,28 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
                 value=magnitude<=16./512.?value/16.:std::copysign(std::pow(magnitude,1.8),value);
             }
             const auto xyzD65=xyzD50ToD65(linearProPhotoToXyzD50(prophoto));
-            const auto linear=mapToSrgbGamut(xyzD65ToLinearSrgb(xyzD65));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=xyzD65ToLinearSrgb(xyzD65);
         }else if(space=="rec2020"){
             LinearSrgb rec2020=mixed.components;
             for(auto& value:rec2020)value=std::copysign(std::pow(std::abs(value),2.4),value);
-            const auto linear=mapToSrgbGamut(xyzD65ToLinearSrgb(linearRec2020ToXyzD65(rec2020)));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=xyzD65ToLinearSrgb(linearRec2020ToXyzD65(rec2020));
         }else if(space=="xyz"||space=="xyz-d65"||space=="xyz-d50"){
             const auto xyz=space=="xyz-d50"?xyzD50ToD65(mixed.components):mixed.components;
-            const auto linear=mapToSrgbGamut(xyzD65ToLinearSrgb(xyz));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=xyzD65ToLinearSrgb(xyz);
         }else{
-            LinearSrgb linear=space=="srgb-linear"?mapToSrgbGamut(mixed.components):
-                space=="lab"?mapToSrgbGamut(labToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2])):
-                mapToSrgbGamut(oklabToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]));
-            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+            linear=space=="srgb-linear"?mixed.components:
+                space=="lab"?labToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]):
+                oklabToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
         }
+        const auto resolvedLinear=linear;
+        linear=mapToSrgbGamut(linear);
+        for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
         auto byte=[](double value){return unsigned(std::round(std::clamp(value,0.,1.)*255.));};
+        if(unmapped){
+            unmapped->linearSrgb=resolvedLinear;
+            unmapped->alpha=alpha;
+            unmapped->valid=true;
+        }
         return (unsigned(std::round(alpha*255.))<<24)|(byte(encoded[0])<<16)|
                (byte(encoded[1])<<8)|byte(encoded[2]);
     }
@@ -1029,6 +1046,11 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
             }
         }
         LinearSrgb linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
+        if(unmapped){
+            unmapped->linearSrgb=linear;
+            unmapped->alpha=alpha;
+            unmapped->valid=true;
+        }
         linear=mapToSrgbGamut(linear);
         encoded={linearToSrgb(linear[0]),linearToSrgb(linear[1]),linearToSrgb(linear[2])};
         return (unsigned(std::round(alpha*255.))<<24)|(byte(encoded[0])<<16)|
