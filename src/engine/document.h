@@ -9,7 +9,7 @@
 
 namespace web {
 constexpr unsigned htmlLimit=1024*1024, textLimit=64*1024, iconLimit=256*1024, imageLimit=4*1024*1024;
-constexpr unsigned sheetLimit=16, sheetBytes=128*1024, domDepthLimit=160;
+constexpr unsigned sheetLimit=16, sheetBytes=128*1024, domDepthLimit=160, domNodeLimit=50000;
 constexpr unsigned stylesheetBudget=sheetLimit*sheetBytes;
 constexpr unsigned resourceBuffer=htmlLimit>stylesheetBudget?htmlLimit:stylesheetBudget;
 using Sheets=std::array<std::string,sheetLimit>;
@@ -37,6 +37,7 @@ struct BoxLength { float value=0; SizeUnit unit=SizeUnit::Auto; };
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 struct Item {
     Kind kind=Kind::Text;
+    std::uint32_t domNodeId=0;
     unsigned flags=0,color=0xff202124,background=0,borderColor=0xff202124;
     ObjectFit objectFit=ObjectFit::Fill;
     float objectPositionX=.5f,objectPositionY=.5f;

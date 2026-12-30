@@ -241,6 +241,8 @@ bool matchesMedia(Name raw,double viewportWidth){
 struct Tree {
     Writer writer;
     Urls urls;
+    std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& domIds;
+    std::uint32_t& nextDomId;
     double targetDensity=1;
     double viewportWidth=1280;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
@@ -250,7 +252,9 @@ struct Tree {
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
-    Tree(Packet& packet,Name url,float density,float width):writer{packet},urls(url),
+    Tree(Packet& packet,Name url,float density,float width,
+         std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& ids,std::uint32_t& nextId):
+        writer{packet},urls(url),domIds(ids),nextDomId(nextId),
         targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){
         writer.resolveUrl=[this](Name reference,std::wstring_view base){
             if(base.empty())return urls.target(reference);
@@ -260,6 +264,13 @@ struct Tree {
                 found=stylesheetUrls.emplace(key,std::make_unique<Urls>(utf8(base))).first;
             return found->second->target(reference);
         };
+    }
+    std::uint32_t domId(const lxb_dom_node_t* node){
+        if(auto found=domIds.find(node);found!=domIds.end())return found->second;
+        if(!nextDomId||nextDomId>domNodeLimit)return 0;
+        auto id=nextDomId++;
+        domIds.emplace(node,id);
+        return id;
     }
     static Name trimSize(Name value){
         while(!value.empty()&&(value.front()==' '||value.front()=='\t'||value.front()=='\r'||value.front()=='\n'||value.front()=='\f'))value.remove_prefix(1);
@@ -407,7 +418,7 @@ struct Tree {
         return selected.empty()?L"":urls.target(selected);
     }
     void indexForms(lxb_dom_node_t* node,unsigned depth=0){
-        if(!node||depth>domDepthLimit||++formScanNodes>50000)return;
+        if(!node||depth>domDepthLimit||++formScanNodes>domNodeLimit)return;
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             auto element=lxb_dom_interface_element(node);
             auto name=tag(element);
@@ -462,7 +473,7 @@ struct Tree {
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
-        if(depth>domDepthLimit||++nodes>50000){m.limited=1;return;}
+        if(depth>domDepthLimit||++nodes>domNodeLimit){m.limited=1;return;}
         if(node->type==LXB_DOM_NODE_TYPE_TEXT){
             auto& data=lxb_dom_interface_character_data(node)->data;
             auto value=str(data.data,data.length);
@@ -476,6 +487,7 @@ struct Tree {
             }
             if(!text.empty()){
                 Item item=parent;item.kind=Kind::Text;
+                item.domNodeId=domId(node);
                 item.text=writer.put(wide(text));writer.emit(item);
             }
             return;
@@ -499,6 +511,7 @@ struct Tree {
         auto style=compute(writer,e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
+        item.domNodeId=domId(node);
         auto elementId=attr(e,"id");
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
         if(name=="label"){
@@ -762,8 +775,9 @@ struct Tree {
 };
 }
 void display(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth,
-             const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& sheetBases){
-    Tree tree(packet,url,density,viewportWidth);
+             const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& sheetBases,
+             std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& domIds,std::uint32_t& nextDomId){
+    Tree tree(packet,url,density,viewportWidth,domIds,nextDomId);
     tree.writer.indexSheets(doc,sheetBases);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
@@ -788,6 +802,8 @@ struct Parser::State {
     bool html=false,complete=false;
     lxb_html_document_t* doc=nullptr;
     std::unordered_map<const lxb_css_stylesheet_t*,std::wstring> sheetBases;
+    std::unordered_map<const lxb_dom_node_t*,std::uint32_t> domIds;
+    std::uint32_t nextDomId=1;
     struct SheetLink {size_t index;std::wstring href;};
     std::vector<SheetLink> links;
     const lxb_encoding_data_t* encoding=nullptr;
@@ -938,7 +954,8 @@ void Parser::snapshot(Packet& output){
     output.meta.encoding=writer.put(wide(reinterpret_cast<const char*>(state->encoding->name)));
     output.meta.pendingStyles=unsigned(state->links.size());
     for(size_t i=0;i<state->links.size();++i)output.meta.sheets[i]=writer.putUrl(state->links[i].href);
-    if(state->html)display(output,state->doc,state->url,state->density,state->viewportWidth,state->sheetBases);
+    if(state->html)display(output,state->doc,state->url,state->density,state->viewportWidth,
+                           state->sheetBases,state->domIds,state->nextDomId);
     else {
         Item text;
         text.text=writer.put(state->plain);
