@@ -843,6 +843,10 @@ void updateSelection(web::Document& doc,web::TextPoint point){
 }
 }
 bool documentSelectionActive(){return web::selectingText;}
+bool documentHasSelection(){
+    return tabs[active].response&&tabs[active].response->document&&
+           tabs[active].response->document->hasSelection;
+}
 bool beginDocumentSelection(int x,int y){
     auto& tab=tabs[active];
     if(!tab.response||!tab.response->document)return false;

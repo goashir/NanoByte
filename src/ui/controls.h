@@ -21,6 +21,7 @@ std::wstring documentLink(int,int,bool* newContext=nullptr);
 bool beginDocumentSelection(int,int);
 bool updateDocumentSelection(HWND,int,int);
 bool documentSelectionActive();
+bool documentHasSelection();
 void endDocumentSelection();
 void clearDocumentSelection(HWND);
 bool selectAllDocumentText(HWND);

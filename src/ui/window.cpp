@@ -64,6 +64,8 @@ LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_
     return result;
 }
 bool firstFrameReady=false;
+std::wstring pendingDocumentLink;
+bool pendingLinkContext=false;
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg){
     case WM_CHAR:
@@ -395,11 +397,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_CANCELMODE:
         if(GetCapture()==w) ReleaseCapture();
+        endDocumentSelection();
+        pendingDocumentLink.clear();pendingLinkContext=false;
         break;
     case WM_CAPTURECHANGED:
         toolDrag::cancel(w);
         drag::cancel(w);
         endDocumentSelection();
+        pendingDocumentLink.clear();pendingLinkContext=false;
         pressed=-1;
         return 0;
     case WM_MBUTTONDOWN:
@@ -414,12 +419,23 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         dismiss(w);
         if(!url.empty()){
             clearDocumentSelection(w);
-            if(msg==WM_MBUTTONDOWN||newContext)newTab(w,false,tabs[active].privateMode);
+            if(msg==WM_MBUTTONDOWN){
+                newTab(w,false,tabs[active].privateMode);
+                navigate(w,std::move(url));
+                return 0;
+            }
+            pendingDocumentLink.clear();pendingLinkContext=false;
+            if(beginDocumentSelection(x,y)){
+                pendingDocumentLink=std::move(url);pendingLinkContext=newContext;
+                SetFocus(w);SetCapture(w);return 0;
+            }
+            if(newContext)newTab(w,false,tabs[active].privateMode);
             navigate(w,std::move(url));
             return 0;
         }
         if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
             clearDocumentSelection(w);
+            pendingDocumentLink.clear();pendingLinkContext=false;
             if(beginDocumentSelection(x,y)){
                 SetFocus(w);SetCapture(w);return 0;
             }
@@ -472,8 +488,21 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(msg==WM_LBUTTONUP&&documentSelectionActive()){
             updateDocumentSelection(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            bool selected=documentHasSelection();
+            auto pending=std::move(pendingDocumentLink);
+            pendingDocumentLink.clear();
+            bool pendingContext=pendingLinkContext;
+            pendingLinkContext=false;
             endDocumentSelection();
             if(GetCapture()==w)ReleaseCapture();
+            if(!selected&&!pending.empty()){
+                bool newContext=false;
+                auto url=documentLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp),&newContext);
+                if(url==pending){
+                    if(newContext||pendingContext)newTab(w,false,tabs[active].privateMode);
+                    navigate(w,std::move(url));
+                }
+            }
             return 0;
         }
         ReleaseCapture();
