@@ -185,19 +185,55 @@ struct Tree {
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
     Tree(Packet& packet,Name url,float density,float width):writer{packet},urls(url),
         targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){}
-    double sourceSize(Name sizes) const{
-        while(!sizes.empty()&&(sizes.front()==' '||sizes.front()=='\t'||sizes.front()=='\r'||sizes.front()=='\n'))sizes.remove_prefix(1);
-        while(!sizes.empty()&&(sizes.back()==' '||sizes.back()=='\t'||sizes.back()=='\r'||sizes.back()=='\n'))sizes.remove_suffix(1);
-        if(sizes.empty())return viewportWidth;
+    static Name trimSize(Name value){
+        while(!value.empty()&&(value.front()==' '||value.front()=='\t'||value.front()=='\r'||value.front()=='\n'||value.front()=='\f'))value.remove_prefix(1);
+        while(!value.empty()&&(value.back()==' '||value.back()=='\t'||value.back()=='\r'||value.back()=='\n'||value.back()=='\f'))value.remove_suffix(1);
+        return value;
+    }
+    double sizeLength(Name raw) const{
+        auto normalized=lower(trimSize(raw));
+        Name size=normalized;
         double value=0;
-        Name number=sizes;
+        Name number=size;
         double multiplier=1;
-        if(sizes.ends_with("vw")){number.remove_suffix(2);multiplier=viewportWidth/100.;}
-        else if(sizes.ends_with("px"))number.remove_suffix(2);
-        else return viewportWidth;
+        if(size.ends_with("vw")){number.remove_suffix(2);multiplier=viewportWidth/100.;}
+        else if(size.ends_with("px"))number.remove_suffix(2);
+        else return 0;
         auto parsed=std::from_chars(number.data(),number.data()+number.size(),value);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(value)||value<=0)return viewportWidth;
+        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(value)||value<=0)return 0;
         return std::clamp(value*multiplier,1.,32768.);
+    }
+    double sourceSize(Name sizes) const{
+        if(trimSize(sizes).empty())return viewportWidth;
+        size_t start=0;
+        while(start<sizes.size()){
+            auto end=sizes.find(',',start);
+            auto entry=trimSize(sizes.substr(start,end==sizes.npos?sizes.size()-start:end-start));
+            if(end==sizes.npos)start=sizes.size();else start=end+1;
+            Name length=entry;
+            bool matches=true;
+            if(!entry.empty()&&entry.front()=='('){
+                auto close=entry.find(')');
+                if(close==entry.npos){continue;}
+                auto normalized=lower(trimSize(entry.substr(1,close-1)));
+                constexpr std::string_view maxWidth="max-width:",minWidth="min-width:";
+                bool maximum=normalized.starts_with(maxWidth),minimum=normalized.starts_with(minWidth);
+                if(!maximum&&!minimum)continue;
+                auto condition=trimSize(Name(normalized).substr(maximum?maxWidth.size():minWidth.size()));
+                if(!condition.ends_with("px"))continue;
+                condition.remove_suffix(2);
+                double threshold=0;
+                auto parsed=std::from_chars(condition.data(),condition.data()+condition.size(),threshold);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=condition.data()+condition.size()||!std::isfinite(threshold)||threshold<0)continue;
+                matches=maximum?viewportWidth<=threshold:viewportWidth>=threshold;
+                length=trimSize(entry.substr(close+1));
+            }
+            if(matches){
+                auto value=sizeLength(length);
+                if(value>0)return value;
+            }
+        }
+        return viewportWidth;
     }
     std::wstring densityImage(Name sourceSet,Name sizes){
         Name bestAbove,bestBelow;
