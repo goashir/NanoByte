@@ -19,7 +19,12 @@ constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
 struct Span { unsigned start=0,length=0;bool operator==(const Span&) const=default; };
 enum class DomNodeKind : std::uint8_t { Element,Text,Document,Other };
-struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0;DomNodeKind kind=DomNodeKind::Other;DomNodeId previousSibling=0; };
+struct DomNodeRecord {
+    DomNodeId id=0,parent=0;
+    std::uint64_t fingerprint=0;
+    DomNodeKind kind=DomNodeKind::Other;
+    DomNodeId previousSibling=0,firstChild=0,nextSibling=0;
+};
 enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Reordered,TextChanged,AttributesChanged,Updated };
 struct DomMutation {
     DomMutationKind kind=DomMutationKind::Inserted;

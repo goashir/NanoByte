@@ -133,6 +133,7 @@ struct Process final : Worker {
         }
         std::vector<unsigned char> seenDomIds(domNodeLimit+1);
         std::vector<DomNodeId> parentById(domNodeLimit+1);
+        std::vector<DomNodeId> firstChildByParent(domNodeLimit+1),nextSiblingById(domNodeLimit+1);
         DomNodeId maxDomId=0;
         for(unsigned i=0;i<meta.domCount;++i){
             const auto& node=packet.domNodes[i];
@@ -152,11 +153,31 @@ struct Process final : Worker {
                 TerminateProcess(process,6);
                 return false;
             }
+            if(node.parent){
+                if(node.previousSibling){
+                    if(nextSiblingById[node.previousSibling]){
+                        TerminateProcess(process,6);
+                        return false;
+                    }
+                    nextSiblingById[node.previousSibling]=node.id;
+                }else{
+                    if(firstChildByParent[node.parent]){
+                        TerminateProcess(process,6);
+                        return false;
+                    }
+                    firstChildByParent[node.parent]=node.id;
+                }
+            }
         }
         doc.meta=meta;
         doc.text.assign(packet.text,meta.used);
         doc.domNodes.assign(std::size_t(maxDomId)+1,{});
-        for(unsigned i=0;i<meta.domCount;++i)doc.domNodes[packet.domNodes[i].id]=packet.domNodes[i];
+        for(unsigned i=0;i<meta.domCount;++i){
+            auto node=packet.domNodes[i];
+            node.firstChild=firstChildByParent[node.id];
+            node.nextSibling=nextSiblingById[node.id];
+            doc.domNodes[node.id]=node;
+        }
         doc.items.assign(packet.items,packet.items+meta.count);
         InterlockedExchange(&data->ready,0);
         SetEvent(changed);
@@ -297,7 +318,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=42;
+    p->data->version=43;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
@@ -348,7 +369,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=42||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=43||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;
