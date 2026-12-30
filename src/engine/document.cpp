@@ -433,6 +433,10 @@ struct Tree {
             item.linkId=item.link.length?++linkIds:0;
             if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
         }
+        if(name=="img"){
+            item.image=writer.putUrl(urls.target(attr(e,"src")));
+            item.imageAlt=writer.put(wide(attr(e,"alt")));
+        }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
             item.kind=Kind::Open;
@@ -451,12 +455,6 @@ struct Tree {
             }else if(item.control==Control::Button&&(item.flags&HasValue)){
                 Item text=item;text.kind=Kind::Text;text.text=item.value;
                 if(text.text.length)writer.emit(text);
-            }
-        }
-        if(name=="img"){
-            auto alt=attr(e,"alt");
-            if(!alt.empty()){
-                item.kind=Kind::Text;item.text=writer.put(wide(alt));writer.emit(item);
             }
         }
         if(name=="select"){

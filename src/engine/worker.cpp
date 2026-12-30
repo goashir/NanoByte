@@ -134,6 +134,8 @@ struct Process final : Worker {
             if(item.labelFor.start>meta.used||item.labelFor.length>meta.used-item.labelFor.start)item.labelFor={};
             for(auto* value:{&item.minValue,&item.maxValue,&item.stepValue})
                 if(value->start>meta.used||value->length>meta.used-value->start)*value={};
+            for(auto* value:{&item.image,&item.imageAlt})
+                if(value->start>meta.used||value->length>meta.used-value->start)*value={};
             if(item.control>Control::Range)item.control=Control::None;
             if(item.textType>TextType::Number)item.textType=TextType::Plain;
             if(item.controlId>=itemLimit)item.controlId=0;
@@ -217,7 +219,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=12;
+    p->data->version=13;
     p->data->network=network;
     p->data->tab=tab;
     if(!network)std::copy(url.begin(),url.end(),p->data->url);
@@ -266,7 +268,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=12||!c->tab||c->url[32767]) return 3;
+    if(c->version!=13||!c->tab||c->url[32767]) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;
         size_t consumed=0;

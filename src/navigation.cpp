@@ -3,6 +3,7 @@
 #include <psapi.h>
 #include <tuple>
 #include "engine/network.h"
+#include "engine/document.h"
 
 namespace {
 void release(Tab& t){
@@ -119,6 +120,25 @@ void maintainEngines(HWND w){
         t.response->waitingIcon=false;
         refresh(w);
     }
+    for(auto& t:tabs)if(t.response&&t.response->document){
+        auto& response=*t.response;
+        auto& doc=*response.document;
+        bool changed=false;
+        {
+            std::lock_guard lock(response.imageGuard);
+            for(auto& image:response.images)if(image.ready&&!image.consumed){
+                image.consumed=true;
+                if(image.decoded&&image.decoded->width&&image.decoded->height){
+                    doc.images[image.url]=std::move(image.decoded);
+                    changed=true;
+                }
+            }
+        }
+        if(changed){
+            doc.layout.reset();
+            if(t.uid==tabs[active].uid)InvalidateRect(w,nullptr,FALSE);
+        }
+    }
     for(auto& t:tabs) if(t.worker&&!t.worker->alive()){
         release(t);
         t.crashed=true;
@@ -166,6 +186,7 @@ void tickLoads(HWND w,web::Time now){
                     if(doc.meta.html){
                         doc.meta.limited|=p.truncated;
                         if(!doc.icon.empty())p.waitingIcon=net::requestIcon(t.response,doc.icon,t.privateMode);
+                        if(!p.imagesRequested)net::requestImages(t.response,t.privateMode);
                     }else if(!doc.items.empty()){
                         p.body=doc.read(doc.items.front().text);
                         if(p.truncated)p.body+=L"\n\n[Preview limited to 64 KiB]";

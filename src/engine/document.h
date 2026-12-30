@@ -34,7 +34,7 @@ struct Item {
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
-    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{};
+    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{},image{},imageAlt{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1,linkId=0,implicitLabel=0;
     Control control=Control::None;
@@ -54,6 +54,7 @@ struct Packet {
     wchar_t text[charLimit];
 };
 struct Layout;
+struct ImageData {unsigned width=0,height=0;std::vector<std::uint32_t> pixels;};
 struct TextPoint { unsigned item=0,offset=0; };
 struct Document {
     Meta meta;
@@ -61,6 +62,7 @@ struct Document {
     std::vector<Item> items;
     std::unordered_map<unsigned,std::wstring> formValues;
     std::unordered_map<unsigned,unsigned> formSelections;
+    std::unordered_map<std::wstring,std::shared_ptr<const ImageData>> images;
     unsigned focusedControl=~0u;
     unsigned focusedLink=0;
     TextPoint selectionAnchor{},selectionFocus{};
@@ -88,4 +90,5 @@ public:
     void snapshot(Packet& output);
 };
 bool decodeIcon(const char*,unsigned,std::uint32_t*);
+bool decodePng(const char*,unsigned,ImageData&);
 }

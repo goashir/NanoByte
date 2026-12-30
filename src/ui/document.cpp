@@ -231,6 +231,7 @@ struct Layout {
     std::vector<Line> lines;
     ComPtr<IDWriteTextFormat> truncated;
     std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;
+    std::unordered_map<std::wstring,ComPtr<ID2D1Bitmap>> imageBitmaps;
 
     ID2D1SolidColorBrush* brush(unsigned value){
         auto& b=colors[value];
@@ -337,6 +338,7 @@ struct Layout {
         std::unordered_set<unsigned> replacedTextareas;
         for(size_t index=0;index<doc.items.size();++index){
             const auto& s=doc.items[index];
+            const bool imageElement=s.image.length||s.imageAlt.length;
             if(s.kind==Kind::Text||s.kind==Kind::Break){
                 if(s.flags&SelectOption)continue;
                 if(s.control==Control::TextArea){
@@ -375,7 +377,13 @@ struct Layout {
             float widthEdges=borderBox?edges:0.f;
             float minWidth=std::max(0.f,bound(s.minWidth,parent.width,0.f)-widthEdges);
             float maxWidth=std::max(minWidth,bound(s.maxWidth,parent.width,1e9f)-widthEdges);
-            float contentWidth=bound(s.width,parent.width,-1.f);
+            float intrinsicWidth=300.f,intrinsicHeight=150.f;
+            if(s.image.length)if(auto image=doc.images.find(std::wstring(doc.read(s.image)));image!=doc.images.end()&&image->second){
+                intrinsicWidth=float(image->second->width);
+                intrinsicHeight=float(image->second->height);
+            }
+            float imageWidth=imageElement?std::min(intrinsicWidth,std::max(0.f,outer-edges)):-1.f;
+            float contentWidth=bound(s.width,parent.width,imageWidth);
             if(contentWidth<0)contentWidth=std::max(0.f,outer-edges);
             else contentWidth=std::max(0.f,contentWidth-widthEdges);
             float boxWidth=std::clamp(contentWidth,minWidth,maxWidth)+edges;
@@ -383,7 +391,8 @@ struct Layout {
             float heightEdges=borderBox?verticalEdges:0.f;
             float minHeight=std::max(0.f,bound(s.minHeight,parent.contentHeight,0.f)-heightEdges);
             float maxHeight=std::max(minHeight,bound(s.maxHeight,parent.contentHeight,1e9f)-heightEdges);
-            float contentHeight=bound(s.height,parent.contentHeight,-1.f);
+            float imageHeight=imageElement?intrinsicHeight*contentWidth/std::max(1.f,intrinsicWidth):-1.f;
+            float contentHeight=bound(s.height,parent.contentHeight,imageHeight);
             if(contentHeight>=0)contentHeight=std::clamp(contentHeight-heightEdges,minHeight,maxHeight);
             float x=parent.x+s.margin[3];
             float remaining=outer-boxWidth;
@@ -423,6 +432,20 @@ struct Layout {
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             if(s.background)if(auto b=brush(s.background))target->FillRectangle(rect,b);
+            if(s.image.length||s.imageAlt.length){
+                auto url=std::wstring(doc.read(s.image));
+                if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())
+                    target->DrawBitmap(image->second.Get(),rect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                else{
+                    if(auto b=brush(s.background?s.background:0xffe8e5eb))target->FillRectangle(rect,b);
+                    auto alt=doc.read(s.imageAlt);
+                    if(!alt.empty()&&graphics.documentFormat)
+                        target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),rect,
+                                         brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                if(s.border)if(auto b=brush(s.borderColor))target->DrawRectangle(rect,b,float(s.border));
+                continue;
+            }
             if(s.border){
                 if(auto b=brush(s.borderColor)){
                     if(s.control==Control::Radio){
@@ -572,6 +595,18 @@ struct Layout {
                 area.left+=12;area.top+=8;
                 target->DrawText(message,UINT32(std::size(message)-1),truncated.Get(),area,label);
             }
+        }
+    }
+    void prepareImages(const Document& doc){
+        for(const auto& [url,image]:doc.images){
+            if(!image||!image->width||!image->height||image->pixels.size()!=size_t(image->width)*image->height||
+               imageBitmaps.contains(url))continue;
+            ComPtr<ID2D1Bitmap> bitmap;
+            auto properties=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                                                                     D2D1_ALPHA_MODE_PREMULTIPLIED),96,96);
+            if(SUCCEEDED(graphics.target->CreateBitmap(D2D1::SizeU(image->width,image->height),image->pixels.data(),
+                image->width*sizeof(std::uint32_t),properties,bitmap.GetAddressOf())))
+                imageBitmaps.emplace(url,std::move(bitmap));
         }
     }
 };
@@ -899,6 +934,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(doc.meta.complete)view.offset=offset;
     if(web::formEditor&&web::formEditorTab!=tab.uid)hideFormEditor(window);
     web::positionFormEditor(tab,*layout);
+    layout->prepareImages(doc);
     dirty.top=std::max<LONG>(dirty.top,top);
     if(IsRectEmpty(&dirty))return true;
     POINT origin{};

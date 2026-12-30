@@ -11,6 +11,7 @@
 #include "../storage/lru.h"
 #include <optional>
 #include <cwctype>
+#include <unordered_set>
 namespace net {
 struct StylesheetBatch {
     std::mutex guard;
@@ -54,14 +55,15 @@ struct Work {
     std::wstring url;
     bool priv=false;
     unsigned long long generation=0;
-    enum class Kind { Document, Stylesheet, Icon };
+    enum class Kind { Document, Stylesheet, Icon, Image };
     Kind kind=Kind::Document;
     unsigned sheetSlots=0;
+    unsigned imageSlot=0;
     std::wstring method=L"GET";
     std::string body;
     Work(std::weak_ptr<Page> owner={},std::wstring target={},bool privateMode=false,unsigned long long epoch=0,
-         Kind type=Kind::Document,unsigned slots=0,std::wstring requestMethod=L"GET",std::string requestBody={})
-        :page(std::move(owner)),url(std::move(target)),priv(privateMode),generation(epoch),kind(type),sheetSlots(slots),
+         Kind type=Kind::Document,unsigned slots=0,std::wstring requestMethod=L"GET",std::string requestBody={},unsigned image=0)
+        :page(std::move(owner)),url(std::move(target)),priv(privateMode),generation(epoch),kind(type),sheetSlots(slots),imageSlot(image),
          method(std::move(requestMethod)),body(std::move(requestBody)){}
 };
 struct Service {
@@ -412,6 +414,42 @@ void receiveIcon(Page& page,const Work& work){
     }
     if(auto worker=page.worker.lock())worker->submitIcon(data);
 }
+void receiveImage(Page& page,const Work& work){
+    std::shared_ptr<web::ImageData> decoded;
+    Response r(page.cancel.get_token());
+    std::string bytes;
+    if(r.open(work.url,work.priv,L"",false,&work.generation)&&r.status==200){
+        auto type=lower(r.header(Header::Type));
+        if(type.substr(0,type.find_first_of(L"; \t"))==L"image/png"){
+            char buffer[8192];DWORD n=0;
+            for(;;){
+                if(page.cancel.stop_requested()||!r.read(buffer,sizeof(buffer),n)||bytes.size()+n>(4u<<20)){
+                    bytes.clear();break;
+                }
+                if(!n)break;
+                bytes.append(buffer,n);
+            }
+            if(!bytes.empty()){
+                auto result=std::make_shared<web::ImageData>();
+                if(web::decodePng(bytes.data(),unsigned(bytes.size()),*result))decoded=std::move(result);
+            }
+        }
+    }
+    std::lock_guard lock(page.imageGuard);
+    if(work.imageSlot<page.images.size()){
+        auto& image=page.images[work.imageSlot];
+        auto cost=decoded?decoded->pixels.size()*sizeof(std::uint32_t):0;
+        if(cost<=(8u<<20)-std::min(page.imageBytes,size_t(8u<<20))){
+            image.decoded=std::move(decoded);
+            page.imageBytes+=cost;
+        }
+        image.ready=true;
+    }
+}
+void failImage(Page& page,unsigned slot){
+    std::lock_guard lock(page.imageGuard);
+    if(slot<page.images.size())page.images[slot].ready=true;
+}
 void run(std::stop_token stop){
     auto& s=service();
     for(;;){
@@ -426,6 +464,10 @@ void run(std::stop_token stop){
             }
             if(work.kind==Work::Kind::Icon){
                 try{receiveIcon(*page,work);}catch(...){if(auto worker=page->worker.lock())worker->submitIcon({});}
+                continue;
+            }
+            if(work.kind==Work::Kind::Image){
+                try{receiveImage(*page,work);}catch(...){failImage(*page,work.imageSlot);}
                 continue;
             }
             try{
@@ -516,6 +558,33 @@ bool requestIcon(const std::shared_ptr<Page>& page,std::wstring url,bool priv){
     if(s.disconnected)return false;
     enqueue(s,{page,std::move(url),priv,page->generation,Work::Kind::Icon});
     return true;
+}
+void requestImages(const std::shared_ptr<Page>& page,bool priv){
+    if(!page||!page->document)return;
+    std::vector<std::wstring> urls;
+    std::unordered_set<std::wstring> seen;
+    for(const auto& item:page->document->items){
+        if(item.kind!=web::Kind::Open||!item.image.length)continue;
+        auto raw=page->document->read(item.image);
+        if(raw.empty()||raw.size()>4096||urls.size()>=8)continue;
+        std::wstring url(raw.substr(0,raw.find(L'#')));
+        if(external(url)&&seen.insert(url).second)urls.push_back(std::move(url));
+    }
+    std::vector<Work> requests;
+    {
+        std::lock_guard lock(page->imageGuard);
+        if(page->imagesRequested)return;
+        page->imagesRequested=true;
+        for(auto& url:urls){
+            unsigned slot=unsigned(page->images.size());
+            page->images.push_back({url,{},false,false});
+            requests.emplace_back(page,url,priv,page->generation,Work::Kind::Image,0,L"GET",std::string{},slot);
+        }
+    }
+    if(requests.empty())return;
+    auto& s=service();
+    std::lock_guard lock(s.guard);
+    for(auto& work:requests)enqueue(s,std::move(work));
 }
 void shutdown(){
     configure(true,L"");

@@ -5,11 +5,12 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <stop_token>
 #include <string>
 #include <vector>
 #include <cstdint>
-namespace web {class Worker;struct Document;}
+namespace web {class Worker;struct Document;struct ImageData;}
 namespace net {
 enum class Backend { Curl, WinHttp };
 Backend backend();
@@ -53,6 +54,11 @@ struct Response : Metadata {
     bool read(char* buffer,DWORD capacity,DWORD& bytes);
 };
 struct StylesheetBatch;
+struct ImageResource {
+    std::wstring url;
+    std::shared_ptr<web::ImageData> decoded;
+    bool ready=false,consumed=false;
+};
 struct Page {
     std::atomic<bool> done=false;
     std::stop_source cancel;
@@ -68,6 +74,10 @@ struct Page {
     std::shared_ptr<web::Document> document;
     std::vector<std::uint32_t> icon;
     bool waitingIcon=false;
+    std::mutex imageGuard;
+    std::vector<ImageResource> images;
+    size_t imageBytes=0;
+    bool imagesRequested=false;
     std::stop_source stylesCancel;
     std::shared_ptr<StylesheetBatch> styles;
     unsigned long long stylesDeadline=0,generation=0;
@@ -88,6 +98,7 @@ void shutdown();
 std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={},
                             std::wstring method=L"GET",std::string body={});
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
+void requestImages(const std::shared_ptr<Page>&,bool);
 void requestStyles(const std::shared_ptr<Page>&,bool);
 void finishStyles(Page&);
 }
