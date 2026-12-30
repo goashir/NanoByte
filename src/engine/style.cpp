@@ -556,6 +556,18 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 }
 }
 namespace {
+bool supportsCondition(Name condition){
+    condition=trim(condition);
+    if(condition.size()<3||condition.front()!='('||condition.back()!=')')return false;
+    condition=trim(condition.substr(1,condition.size()-2));
+    auto colon=condition.find(':');
+    if(colon==condition.npos)return false;
+    auto property=lower(trim(condition.substr(0,colon)));
+    auto value=lower(trim(condition.substr(colon+1)));
+    if(property!="display")return false;
+    return value=="block"||value=="inline"||value=="inline-block"||value=="list-item"||
+           value=="none"||value=="contents";
+}
 void indexRuleList(Writer& writer,lxb_css_rule_list_t* list,size_t& order,
                    const std::wstring* base,unsigned depth=0){
     if(!list||depth>64)return;
@@ -573,7 +585,12 @@ void indexRuleList(Writer& writer,lxb_css_rule_list_t* list,size_t& order,
         }else if(rule->type==LXB_CSS_RULE_AT_RULE){
             auto at=lxb_css_rule_at(rule);
             if(at->type==LXB_CSS_AT_RULE__UNDEF&&at->u.undef)nested=at->u.undef->block;
-            else if(at->type==LXB_CSS_AT_RULE__CUSTOM&&at->u.custom)nested=at->u.custom->block;
+            else if(at->type==LXB_CSS_AT_RULE__CUSTOM&&at->u.custom){
+                auto name=lower(str(at->u.custom->name.data,at->u.custom->name.length));
+                if(name!="supports"||supportsCondition(str(at->u.custom->prelude.data,
+                                                            at->u.custom->prelude.length)))
+                    nested=at->u.custom->block;
+            }
             else if(at->type==LXB_CSS_AT_RULE_MEDIA&&at->u.media)nested=at->u.media->block;
         }
         if(declarations){
