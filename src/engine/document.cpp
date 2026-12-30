@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -174,13 +175,14 @@ std::wstring listMarker(ListStyle kind,long long number){
 struct Tree {
     Writer writer;
     Urls urls;
+    double targetDensity=1;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
     unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0,formScanNodes=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
-    Tree(Packet& packet,Name url):writer{packet},urls(url){}
+    Tree(Packet& packet,Name url,float density):writer{packet},urls(url),targetDensity(std::clamp(double(density),.25,16.)){}
     std::wstring densityImage(Name sourceSet,bool widthFallback){
         Name bestAbove,bestBelow;
         double above=std::numeric_limits<double>::infinity(),below=0;
@@ -221,8 +223,8 @@ struct Tree {
                 if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||density<=0||density>16)continue;
             }
             if(url.empty()||url.size()>4096)continue;
-            if(density>=1&&density<above){above=density;bestAbove=url;}
-            else if(density<1&&density>below){below=density;bestBelow=url;}
+            if(density>=targetDensity&&density<above){above=density;bestAbove=url;}
+            else if(density<targetDensity&&density>below){below=density;bestBelow=url;}
         }
         auto selected=bestAbove.empty()?bestBelow:bestAbove;
         if(selected.empty()&&widthFallback)selected=smallestWidth;
@@ -574,8 +576,8 @@ struct Tree {
     }
 };
 }
-void display(Packet& packet,lxb_html_document_t* doc,Name url){
-    Tree tree(packet,url);
+void display(Packet& packet,lxb_html_document_t* doc,Name url,float density){
+    Tree tree(packet,url,density);
     tree.writer.indexSheets(doc);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
@@ -595,6 +597,7 @@ using namespace markup;
 struct Parser::State {
     std::string url,mime,preamble;
     std::wstring plain;
+    float density=1.f;
     bool html=false,complete=false;
     lxb_html_document_t* doc=nullptr;
     struct SheetLink {size_t index;std::wstring href;};
@@ -602,7 +605,8 @@ struct Parser::State {
     const lxb_encoding_data_t* encoding=nullptr;
     lxb_encoding_decode_t decoder{};
     lxb_codepoint_t buffer[4096]{},replacement=0xfffd;
-    State(std::wstring_view address,std::wstring_view type):url(utf8(address)),mime(lower(utf8(type))){
+    State(std::wstring_view address,std::wstring_view type,float scale):url(utf8(address)),mime(lower(utf8(type))),
+        density(std::isfinite(scale)?std::clamp(scale,.25f,16.f):1.f){
         html=mime.substr(0,mime.find_first_of("; \t"))=="text/html";
     }
     ~State(){
@@ -727,7 +731,7 @@ struct Parser::State {
         return last||(doc&&doc->body);
     }
 };
-Parser::Parser(std::wstring_view url,std::wstring_view mime):state(std::make_unique<State>(url,mime)){}
+Parser::Parser(std::wstring_view url,std::wstring_view mime,float density):state(std::make_unique<State>(url,mime,density)){}
 Parser::~Parser()=default;
 bool Parser::feed(std::string_view chunk,bool last){return state->feed(chunk,last);}
 void Parser::apply(const Sheets& sheets){if(!state->links.empty())state->cascade(sheets);}
@@ -739,7 +743,7 @@ void Parser::snapshot(Packet& output){
     output.meta.encoding=writer.put(wide(reinterpret_cast<const char*>(state->encoding->name)));
     output.meta.pendingStyles=unsigned(state->links.size());
     for(size_t i=0;i<state->links.size();++i)output.meta.sheets[i]=writer.putUrl(state->links[i].href);
-    if(state->html)display(output,state->doc,state->url);
+    if(state->html)display(output,state->doc,state->url,state->density);
     else {
         Item text;
         text.text=writer.put(state->plain);
