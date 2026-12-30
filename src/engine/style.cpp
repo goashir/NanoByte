@@ -793,6 +793,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
         fontStretchValue(value).has_value();
     if(property=="font-style")return value=="normal"||value=="italic"||value=="oblique"||
         value=="inherit"||value=="initial"||value=="unset"||value=="revert";
+    if(property=="text-transform")return value=="none"||value=="capitalize"||value=="uppercase"||value=="lowercase"||
+        value=="inherit"||value=="initial"||value=="unset"||value=="revert";
     if(property=="font-variant")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
         parseFontVariant(value,variantAllGroups).has_value();
     if(property=="font-variant-caps")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
@@ -902,6 +904,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.fontWeight=parent.fontWeight;
     item.fontStretch=parent.fontStretch;
     item.fontStyle=parent.fontStyle;
+    item.textTransform=parent.textTransform;
     item.fontVariantCaps=parent.fontVariantCaps;
     item.fontFeatureOn=parent.fontFeatureOn;
     item.fontFeatureOff=parent.fontFeatureOff;
@@ -1251,6 +1254,13 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="italic")item.fontStyle=FontStyle::Italic;
             else if(value=="oblique")item.fontStyle=FontStyle::Oblique;
             flag(item,Italic,item.fontStyle!=FontStyle::Normal);
+        }
+        else if(key=="text-transform"){
+            if(value=="inherit"||value=="unset")item.textTransform=parent.textTransform;
+            else if(value=="initial"||value=="revert"||value=="none")item.textTransform=TextTransform::None;
+            else if(value=="capitalize")item.textTransform=TextTransform::Capitalize;
+            else if(value=="uppercase")item.textTransform=TextTransform::Uppercase;
+            else if(value=="lowercase")item.textTransform=TextTransform::Lowercase;
         }
         else if(key=="font-family"){
             auto name=trim(Name(rule.value).substr(0,rule.value.find(',')));

@@ -7,11 +7,13 @@
 #include <wrl/client.h>
 #include <atomic>
 #include <charconv>
+#include <climits>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace {bool parseFiniteNumber(std::wstring_view,double&);}
 
@@ -170,36 +172,78 @@ bool firstStrongRtl(std::wstring_view text,bool inherited){
     return inherited;
 }
 D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
+std::wstring mapCase(std::wstring_view text,DWORD flags){
+    if(text.empty()||text.size()>INT_MAX)return std::wstring(text);
+    constexpr DWORD casing=LCMAP_LINGUISTIC_CASING;
+    int needed=LCMapStringEx(LOCALE_NAME_INVARIANT,flags|casing,text.data(),int(text.size()),nullptr,0,nullptr,nullptr,0);
+    if(needed<=0)return std::wstring(text);
+    std::wstring result(size_t(needed),L'\0');
+    int written=LCMapStringEx(LOCALE_NAME_INVARIANT,flags|casing,text.data(),int(text.size()),result.data(),needed,nullptr,nullptr,0);
+    if(written<=0)return std::wstring(text);
+    result.resize(size_t(written));
+    return result;
+}
+std::wstring capitalizeText(std::wstring_view text){
+    if(text.empty()||text.size()>INT_MAX)return std::wstring(text);
+    std::vector<WORD> types(text.size());
+    std::vector<WORD> marks(text.size());
+    if(!GetStringTypeW(CT_CTYPE1,text.data(),int(text.size()),types.data()))return std::wstring(text);
+    if(!GetStringTypeW(CT_CTYPE3,text.data(),int(text.size()),marks.data()))return std::wstring(text);
+    std::wstring result;
+    result.reserve(text.size());
+    bool wordStart=true;
+    for(size_t i=0;i<text.size();++i){
+        WORD type=types[i];
+        if(type&(C1_ALPHA|C1_DIGIT)){
+            if(wordStart)result+=mapCase(text.substr(i,1),LCMAP_UPPERCASE);
+            else result.push_back(text[i]);
+            wordStart=false;
+        }else{
+            result.push_back(text[i]);
+            if(!(marks[i]&(C3_NONSPACING|C3_DIACRITIC|C3_VOWELMARK|C3_LEXICAL)))wordStart=true;
+        }
+    }
+    return result;
+}
+std::wstring transformedText(std::wstring text,TextTransform transform){
+    if(transform==TextTransform::Uppercase)return mapCase(text,LCMAP_UPPERCASE);
+    if(transform==TextTransform::Lowercase)return mapCase(text,LCMAP_LOWERCASE);
+    if(transform==TextTransform::Capitalize)return capitalizeText(text);
+    return text;
+}
 std::wstring displayText(const Document& doc,const Item& item){
     auto value=doc.read(item.text);
+    std::wstring result;
     if(item.control==Control::Select&&!(item.flags&SelectOption)){
         if(item.flags&Multiple){
-            std::wstring selected;
             bool first=true;
             for(const auto& option:doc.items){
                 if(option.control!=Control::Select||!(option.flags&SelectOption)||
                    option.controlId!=item.controlId||!(option.flags&Checked))continue;
-                if(!first)selected+=L", ";
-                selected+=doc.read(option.text);
+                if(!first)result+=L", ";
+                result+=doc.read(option.text);
                 first=false;
-                if(selected.size()>512){selected.resize(509);selected+=L"...";break;}
+                if(result.size()>512){result.resize(509);result+=L"...";break;}
             }
-            return selected;
+        }else{
+            auto current=doc.formSelections.find(item.domNodeId);
+            bool found=false;
+            if(current!=doc.formSelections.end())for(const auto& option:doc.items)
+                if(option.domNodeId==current->second&&option.control==Control::Select&&
+                   (option.flags&SelectOption)&&option.controlId==item.controlId){
+                    result=doc.read(option.text);
+                    found=true;
+                    break;
+                }
+            if(!found)result=value;
         }
-        auto current=doc.formSelections.find(item.domNodeId);
-        if(current!=doc.formSelections.end())for(const auto& option:doc.items)
-            if(option.domNodeId==current->second&&option.control==Control::Select&&
-               (option.flags&SelectOption)&&option.controlId==item.controlId)
-                return std::wstring(doc.read(option.text));
-        return std::wstring(value);
-    }
-    if(item.control!=Control::Text)return std::wstring(value);
-    auto current=doc.formValues.find(item.domNodeId);
-    if(current==doc.formValues.end())return std::wstring(value);
-    if(item.flags&Password)return std::wstring(current->second.size(),L'\u2022');
-    if(current->second.empty()&&(item.flags&Placeholder)&&item.controlId<doc.items.size())
-        return std::wstring(doc.read(doc.items[item.controlId].placeholder));
-    return current->second;
+    }else if(item.control!=Control::Text)result=value;
+    else if(auto current=doc.formValues.find(item.domNodeId);current==doc.formValues.end())result=value;
+    else if(item.flags&Password)result.assign(current->second.size(),L'\u2022');
+    else if(current->second.empty()&&(item.flags&Placeholder)&&item.controlId<doc.items.size())
+        result=doc.read(doc.items[item.controlId].placeholder);
+    else result=current->second;
+    return transformedText(std::move(result),item.textTransform);
 }
 RangeState rangeParameters(const Document& doc,const Item& item){
     RangeState state;
@@ -633,6 +677,7 @@ struct Layout {
                 mix(item.fontWeight);
                 mix(item.fontStretch);
                 mix(unsigned(item.fontStyle));
+                mix(unsigned(item.textTransform));
                 mix(unsigned(item.fontVariantCaps));
                 mix(item.fontFeatureOn);mix(item.fontFeatureOff);
                 mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
@@ -686,6 +731,7 @@ struct Layout {
                             a.fontWeight==b.fontWeight&&
                             a.fontStretch==b.fontStretch&&
                             a.fontStyle==b.fontStyle&&
+                            a.textTransform==b.textTransform&&
                             a.fontVariantCaps==b.fontVariantCaps&&
                             a.fontFeatureOn==b.fontFeatureOn&&a.fontFeatureOff==b.fontFeatureOff&&
                             a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
