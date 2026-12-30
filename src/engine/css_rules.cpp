@@ -2,6 +2,9 @@
 #include "css_values.h"
 #include <algorithm>
 #include <tuple>
+#include <lexbor/selectors/selectors.h>
+#include <lexbor/dom/interfaces/character_data.h>
+#include <memory>
 
 namespace web::markup {
 namespace {
@@ -11,43 +14,113 @@ lxb_status_t append(const lxb_char_t* data,size_t n,void* context){
     result+=str(data,n);
     return LXB_STATUS_OK;
 }
+struct MatchContext {const Writer& writer;std::vector<Rule>& rules;};
 lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void* context,
                      lxb_css_selector_specificity_t specificity,bool weak){
     // Unparsed var() values share a single UNDEF slot across properties.
     // Only that slot needs the shadowed declarations for our cascade.
-    if(weak&&declaration->type!=LXB_CSS_PROPERTY__UNDEF)return LXB_STATUS_OK;
-    auto& rules=*static_cast<std::vector<Rule>*>(context);
+    auto& match=*static_cast<MatchContext*>(context);
+    if(match.writer.blocked.contains(declaration->rule.parent))return LXB_STATUS_OK;
+    if(weak&&match.writer.blocked.empty()&&declaration->type!=LXB_CSS_PROPERTY__UNDEF)return LXB_STATUS_OK;
+    auto& rules=match.rules;
     if(rules.size()>=96)return LXB_STATUS_OK;
     Rule rule{{},{},specificity,declaration->rule.parent,declaration->offset.name_begin};
     if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&rule.name)||
        lxb_css_property_serialize(declaration->u.user,declaration->type,append,&rule.value))return LXB_STATUS_OK;
     if(rule.name.starts_with("--"))return LXB_STATUS_OK;
-    if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&!trim(rule.value).starts_with("var(")&&!isFlexProperty(rule.name)&&!isPositionProperty(rule.name))return LXB_STATUS_OK;
+    if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&rule.value.find("var(")==std::string::npos&&
+       !isFlexProperty(rule.name)&&!isPositionProperty(rule.name)&&!isGridProperty(rule.name)&&
+       lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
     return LXB_STATUS_OK;
 }
-// Whole-value var() references, including inherited custom properties and
-// fallbacks. A short chain limit prevents cycles from expanding indefinitely.
-std::string variable(Element* element,Name expr,unsigned depth=0){
-    expr=trim(expr);
-    if(!expr.starts_with("var("))return std::string(expr);
-    if(depth>=8||!expr.ends_with(')'))return {};
-    expr=expr.substr(4,expr.size()-5);
-    auto comma=expr.find(',');
-    auto key=trim(expr.substr(0,comma));
-    if(!key.starts_with("--")||key.size()>128)return {};
-    for(auto node=lxb_dom_interface_node(element);node;node=node->parent){
-        if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
-        auto e=lxb_dom_interface_element(node);
-        auto decl=lxb_dom_element_style_by_name(e,bytes(key),key.size());
-        if(!decl||decl->type!=LXB_CSS_PROPERTY__CUSTOM)continue;
-        auto& value=decl->u.custom->value;
-        if(value.length>1024)return {};
-        auto resolved=variable(e,str(value.data,value.length),depth+1);
-        if(!resolved.empty())return resolved;
-        break;
+struct CustomValue {
+    const Writer& writer;
+    Name name;
+    const lxb_css_rule_declaration_t* best=nullptr;
+    lxb_css_selector_specificity_t priority=0;
+    size_t order=0;
+};
+lxb_status_t customValue(Element*,const lxb_css_rule_declaration_t* declaration,void* context,
+                          lxb_css_selector_specificity_t priority,bool){
+    auto& match=*static_cast<CustomValue*>(context);
+    if(declaration->type!=LXB_CSS_PROPERTY__CUSTOM||!declaration->u.custom||
+       match.writer.blocked.contains(declaration->rule.parent))return LXB_STATUS_OK;
+    const auto& name=declaration->u.custom->name;
+    if(str(name.data,name.length)!=match.name)return LXB_STATUS_OK;
+    const auto found=match.writer.order.find(declaration->rule.parent);
+    const size_t order=found==match.writer.order.end()?0:found->second;
+    if(!match.best||std::tie(priority,order,declaration->offset.name_begin)>
+       std::tie(match.priority,match.order,match.best->offset.name_begin)){
+        match.best=declaration;match.priority=priority;match.order=order;
     }
-    return comma==expr.npos?std::string{}:variable(element,expr.substr(comma+1),depth+1);
+    return LXB_STATUS_OK;
+}
+
+const lxb_css_rule_declaration_t* findVariable(const Writer& writer,Element* element,Name key){
+    if(writer.blocked.empty()&&writer.conditional.empty())
+        return lxb_dom_element_style_by_name(element,bytes(key),key.size());
+    CustomValue match{writer,key};
+    lxb_dom_element_style_walk(element,customValue,&match,true);
+    if(auto found=writer.conditional.find(element);found!=writer.conditional.end()){
+        for(const auto& entry:found->second)for(auto rule=entry.declarations->first;rule;rule=rule->next){
+            if(rule->type!=LXB_CSS_RULE_DECLARATION)continue;
+            auto declaration=lxb_css_rule_declaration(rule);
+            auto priority=entry.specificity;
+            lxb_css_selector_sp_set_i(priority,declaration->important?1:0);
+            customValue(element,declaration,&match,priority,false);
+        }
+    }
+    return match.best;
+}
+
+// Expand bounded var() references inside calculations, including conditional overrides.
+std::string variable(const Writer& writer,Element* element,Name expr,unsigned depth=0){
+    expr=trim(expr);
+    if(depth>=8||expr.size()>1024)return {};
+    std::string output;
+    char quote=0;
+    for(size_t i=0;i<expr.size();){
+        if(quote){
+            if(expr[i]=='\\'&&i+1<expr.size())output+=expr[i++];
+            else if(expr[i]==quote)quote=0;
+            output+=expr[i++];
+            continue;
+        }
+        if(expr[i]=='"'||expr[i]=='\''){quote=expr[i];output+=expr[i++];continue;}
+        if(!expr.substr(i).starts_with("var(")){output+=expr[i++];continue;}
+        size_t end=i+4,comma=Name::npos;
+        unsigned level=1;
+        char nestedQuote=0;
+        for(;end<expr.size();++end){
+            const char c=expr[end];
+            if(nestedQuote){
+                if(c=='\\'&&end+1<expr.size())++end;
+                else if(c==nestedQuote)nestedQuote=0;
+            }else if(c=='"'||c=='\'')nestedQuote=c;
+            else if(c=='(')++level;
+            else if(c==')'&&!--level)break;
+            else if(c==','&&level==1&&comma==Name::npos)comma=end;
+        }
+        if(end==expr.size())return {};
+        const auto key=trim(expr.substr(i+4,(comma==Name::npos?end:comma)-i-4));
+        if(!key.starts_with("--")||key.size()>128)return {};
+        std::string resolved;
+        for(auto node=lxb_dom_interface_node(element);node;node=node->parent){
+            if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
+            auto e=lxb_dom_interface_element(node);
+            auto declaration=findVariable(writer,e,key);
+            if(!declaration||declaration->type!=LXB_CSS_PROPERTY__CUSTOM)continue;
+            const auto& value=declaration->u.custom->value;
+            resolved=variable(writer,e,str(value.data,value.length),depth+1);
+            break;
+        }
+        if(resolved.empty()&&comma!=Name::npos)resolved=variable(writer,element,expr.substr(comma+1,end-comma-1),depth+1);
+        if(resolved.empty()||output.size()+resolved.size()>1024)return {};
+        output+=resolved;
+        i=end+1;
+    }
+    return output;
 }
 void expandFont(const Rule& rule,std::vector<Rule>& out){
     Name rest=trim(rule.value),weight="normal",stretch="normal",style="normal";
@@ -181,7 +254,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="initial"||value=="unset"||value=="revert";
     if(property=="display")
         return value=="block"||value=="inline"||value=="inline-block"||value=="list-item"||
-               value=="none"||value=="contents"||value=="flex"||value=="inline-flex";
+               value=="none"||value=="contents"||value=="flex"||value=="inline-flex"||value=="grid"||value=="inline-grid";
+    if(isGridProperty(property)){return supportsGridProperty(property,value);}
     if(isPositionProperty(property)){Item item;return applyPositionProperty(item,Item{},property,value);}
     if(isFlexProperty(property)){Item item;return applyFlexProperty(item,Item{},property,value);}
     static constexpr Name lengths[]={"width","height","min-width","max-width","min-height","max-height",
@@ -194,50 +268,104 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(std::find(std::begin(lengths),std::end(lengths),property)==std::end(lengths))return false;
     return value=="inherit"||boxLength(value,16).has_value();
 }
-void indexRuleList(Writer& writer,lxb_css_rule_list_t* list,size_t& order,
-                   const std::wstring* base,unsigned depth=0){
-    if(!list||depth>64)return;
-    for(auto rule=list->first;rule;rule=rule->next){
-        lxb_css_rule_list_t* nested=nullptr;
-        lxb_css_rule_declaration_list_t* declarations=nullptr;
-        if(rule->type==LXB_CSS_RULE_STYLE){
-            auto style=lxb_css_rule_style(rule);
-            declarations=style->declarations;
-            nested=style->child;
-        }else if(rule->type==LXB_CSS_RULE_BAD_STYLE){
-            auto style=lxb_css_rule_bad_style(rule);
-            declarations=style->declarations;
-            nested=style->child;
-        }else if(rule->type==LXB_CSS_RULE_AT_RULE){
-            auto at=lxb_css_rule_at(rule);
-            if(at->type==LXB_CSS_AT_RULE__UNDEF&&at->u.undef)nested=at->u.undef->block;
-            else if(at->type==LXB_CSS_AT_RULE__CUSTOM&&at->u.custom){
-                auto name=lower(str(at->u.custom->name.data,at->u.custom->name.length));
-                if(name!="supports"||supportsCondition(str(at->u.custom->prelude.data,
-                                                            at->u.custom->prelude.length)))
-                    nested=at->u.custom->block;
-            }
-            else if(at->type==LXB_CSS_AT_RULE_MEDIA&&at->u.media)nested=at->u.media->block;
-        }
-        if(declarations){
-            auto key=&declarations->rule;
-            writer.order.emplace(key,++order);
-            if(base)writer.urlBases.emplace(key,*base);
-        }
-        indexRuleList(writer,nested,order,base,depth+1);
-    }
+struct ConditionalMatch {
+    Writer& writer;
+    const lxb_css_rule_declaration_list_t* declarations;
+    size_t& budget;
+};
+lxb_status_t collectConditional(lxb_dom_node_t* node,lxb_css_selector_specificity_t specificity,void* context){
+    auto& match=*static_cast<ConditionalMatch*>(context);
+    if(!match.budget)return LXB_STATUS_STOP;
+    --match.budget;
+    if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)return LXB_STATUS_OK;
+    auto& rules=match.writer.conditional[lxb_dom_interface_element(node)];
+    if(!rules.empty()&&rules.back().declarations==match.declarations)
+        rules.back().specificity=std::max(rules.back().specificity,specificity);
+    else if(rules.size()<96)rules.push_back({match.declarations,specificity});
+    return LXB_STATUS_OK;
 }
+
+struct SheetIndex {
+    Writer& writer;
+    lxb_dom_node_t* root;
+    Name source;
+    const std::wstring* base;
+    size_t& order;
+    size_t& budget;
+    lxb_selectors_t* selectors;
+
+    void scan(lxb_css_rule_list_t* list,bool enabled,bool nested,unsigned depth=0){
+        if(!list||depth>48)return;
+        for(auto rule=list->first;rule;rule=rule->next){
+            if(rule->type==LXB_CSS_RULE_STYLE){
+                auto style=lxb_css_rule_style(rule);
+                if(auto declarations=style->declarations){
+                    auto key=&declarations->rule;
+                    writer.order.emplace(key,++order);
+                    if(base)writer.urlBases.emplace(key,*base);
+                    if(!enabled)writer.blocked.insert(key);
+                    else if(nested&&selectors&&budget){
+                        ConditionalMatch match{writer,declarations,budget};
+                        lxb_selectors_find(selectors,root,style->selector,collectConditional,&match);
+                    }
+                }
+            }else if(rule->type==LXB_CSS_RULE_AT_RULE){
+                auto at=lxb_css_rule_at(rule);
+                if(at->type==LXB_CSS_AT_RULE_MEDIA&&at->u.media){
+                    Name prelude;
+                    if(at->prelude_end>at->prelude_begin&&at->prelude_end<=source.size())
+                        prelude=source.substr(at->prelude_begin,at->prelude_end-at->prelude_begin);
+                    scan(at->u.media->block,enabled&&!prelude.empty()&&matchesMedia(prelude,writer.viewport),true,depth+1);
+                }else if(at->type==LXB_CSS_AT_RULE__CUSTOM&&at->u.custom){
+                    const auto& name=at->u.custom->name;
+                    const auto& prelude=at->u.custom->prelude;
+                    auto kind=lower(str(name.data,name.length));
+                    if(kind=="supports")
+                        scan(at->u.custom->block,enabled&&supportsCondition(str(prelude.data,prelude.length)),true,depth+1);
+                    else if(kind=="media")
+                        scan(at->u.custom->block,enabled&&matchesMedia(str(prelude.data,prelude.length),writer.viewport),true,depth+1);
+                }
+            }
+        }
+    }
+};
+
+struct SelectorDeleter {
+    void operator()(lxb_selectors_t* value) const{if(value)lxb_selectors_destroy(value,true);}
+};
 } // namespace
 
-void Writer::indexSheets(lxb_html_document_t* doc,
-                         const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& bases){
+void Writer::indexSheets(lxb_html_document_t* doc,const SheetInputs& inputs){
     auto sheets=doc->dom_document.css->stylesheets;
-    size_t next=0;
+    size_t next=0,budget=64000;
+    std::unique_ptr<lxb_selectors_t,SelectorDeleter> selectors;
     for(size_t i=0;i<lexbor_array_length(sheets);++i){
         auto sheet=static_cast<lxb_css_stylesheet_t*>(lexbor_array_get(sheets,i));
         if(!sheet||!sheet->root||sheet->root->type!=LXB_CSS_RULE_LIST)continue;
-        auto base=bases.find(sheet);
-        indexRuleList(*this,lxb_css_rule_list(sheet->root),next,base==bases.end()?nullptr:&base->second);
+        std::string inlineSource;
+        Name source,media;
+        auto input=inputs.find(sheet);
+        const std::wstring* base=nullptr;
+        if(input!=inputs.end()){
+            source=input->second.source;
+            media=input->second.media;
+            base=&input->second.url;
+        }else if(sheet->element){
+            auto element=static_cast<lxb_dom_node_t*>(sheet->element);
+            media=attr(lxb_dom_interface_element(element),"media");
+            for(auto child=element->first_child;child;child=child->next)if(child->type==LXB_DOM_NODE_TYPE_TEXT){
+                const auto& text=lxb_dom_interface_character_data(child)->data;
+                inlineSource.append(str(text.data,text.length));
+            }
+            source=inlineSource;
+        }
+        const auto list=lxb_css_rule_list(sheet->root);
+        for(auto rule=list->first;!selectors&&rule;rule=rule->next)if(rule->type==LXB_CSS_RULE_AT_RULE){
+            selectors.reset(lxb_selectors_create());
+            if(selectors&&lxb_selectors_init(selectors.get())!=LXB_STATUS_OK)selectors.reset();
+        }
+        SheetIndex index{*this,lxb_dom_interface_node(&doc->dom_document),source,base,next,budget,selectors.get()};
+        index.scan(list,matchesMedia(media,viewport),false);
     }
 }
 
@@ -245,9 +373,21 @@ std::vector<Rule> orderedDeclarations(const Writer& writer,Element* e){
     // Lexbor supplies matches and specificity, including inline and !important
     // declarations. The style pass resolves inheritance and relative values.
     std::vector<Rule> found,rules;
-    lxb_dom_element_style_walk(e,matched,&found,true);
+    MatchContext context{writer,found};
+    lxb_dom_element_style_walk(e,matched,&context,true);
+    if(auto extra=writer.conditional.find(e);extra!=writer.conditional.end()){
+        for(const auto& entry:extra->second){
+            for(auto rule=entry.declarations->first;rule;rule=rule->next){
+                if(rule->type!=LXB_CSS_RULE_DECLARATION)continue;
+                const auto declaration=lxb_css_rule_declaration(rule);
+                auto specificity=entry.specificity;
+                lxb_css_selector_sp_set_i(specificity,declaration->important?1:0);
+                matched(e,declaration,&context,specificity,false);
+            }
+        }
+    }
     for(auto& rule:found){
-        if(trim(rule.value).starts_with("var("))rule.value=variable(e,rule.value);
+        if(rule.value.find("var(")!=std::string::npos)rule.value=variable(writer,e,rule.value);
         if(rule.value.empty())continue;
         if(rule.name=="font")expandFont(rule,rules);
         else rules.push_back(std::move(rule));

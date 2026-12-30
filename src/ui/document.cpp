@@ -41,7 +41,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     float viewportHeight=std::max(0L,client.bottom-start)/scale;
     auto& layout=doc.layout;
     if(!layout||!compatible(*layout,available,viewportHeight,scale)){
-        if(tab.worker)tab.worker->setViewport(scale,available);
+        if(tab.worker)tab.worker->setViewport(scale,available,viewportHeight);
         reflow(doc,available,viewportHeight,scale);
     }else doc.previousLayout.reset();
     auto& view=tab.viewport;

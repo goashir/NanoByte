@@ -263,6 +263,32 @@ if(options.starts_with(L"--markup=")){
        std::abs(fixed->y-fixedY-scroll/positionLayout->scale)>.05f||
        std::abs(sticky->y-12-scroll/positionLayout->scale)>.05f)return 183;
     if(!preview(dc,L"build/native-position-scrolled.png",px(680)))return 184;
+    navigate(w,base+L"/responsive");
+    auto responsive=wait();
+    extern bool checkResponsiveLayout(const web::Document&,bool);
+    if(!responsive||!checkResponsiveLayout(*responsive,false))return 185;
+    auto* responsiveWorker=tabs[active].worker.get();
+    const auto responsivePage=tabs[active].response;
+    SetWindowPos(w,nullptr,0,0,px(540),px(800),SWP_NOACTIVATE);
+    paintContent(w,dc,{0,px(96),width,px(620)});
+    auto responsiveSnapshot=[&](const std::shared_ptr<web::Document>& previous,bool narrow){
+        for(int i=0;i<400;++i){
+            maintainEngines(w);
+            auto page=tabs[active].response->document;
+            if(page&&page!=previous&&checkResponsiveLayout(*page,narrow))return true;
+            Sleep(10);
+        }
+        return false;
+    };
+    if(!responsiveWorker||!responsiveSnapshot(responsive,true)||tabs[active].worker.get()!=responsiveWorker||
+       tabs[active].response!=responsivePage)return 186;
+    paintContent(w,dc,{0,px(96),width,px(620)});
+    if(!preview(dc,L"build/native-responsive-grid.png",px(620)))return 187;
+    auto narrowPage=tabs[active].response->document;
+    SetWindowPos(w,nullptr,0,0,px(960),px(680),SWP_NOACTIVATE);
+    paintContent(w,dc,{0,px(96),width,px(620)});
+    if(!responsiveSnapshot(narrowPage,false)||tabs[active].worker.get()!=responsiveWorker||
+       tabs[active].response!=responsivePage)return 188;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;

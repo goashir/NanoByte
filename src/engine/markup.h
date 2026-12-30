@@ -4,9 +4,13 @@
 #include <lexbor/style/style.h>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace web::markup {
 using Element=lxb_dom_element_t;
+struct MediaViewport {double width=1280,height=720,density=1;};
+struct SheetInput {std::wstring url;std::string media,source;};
+using SheetInputs=std::unordered_map<const lxb_css_stylesheet_t*,SheetInput>;
 inline const lxb_char_t* bytes(Name s){ return reinterpret_cast<const lxb_char_t*>(s.data()); }
 inline Name str(const lxb_char_t* s,size_t n){return s?Name(reinterpret_cast<const char*>(s),n):Name{};}
 inline Name attr(Element* e,Name key){
@@ -19,7 +23,15 @@ struct Writer {
     std::unordered_map<const lxb_css_rule_t*,size_t> order{};
     std::unordered_map<const lxb_css_rule_t*,std::wstring> urlBases{};
     std::function<std::wstring(Name,std::wstring_view)> resolveUrl{};
-    void indexSheets(lxb_html_document_t*,const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>&);
+    struct FilteredRule {
+        const lxb_css_rule_declaration_list_t* declarations;
+        lxb_css_selector_specificity_t specificity;
+    };
+    MediaViewport viewport{};
+    std::unordered_set<const lxb_css_rule_t*> blocked{};
+    std::unordered_map<Element*,std::vector<FilteredRule>> conditional{};
+    void indexSheets(lxb_html_document_t*,const SheetInputs&);
+    std::unordered_map<std::string,Span> gridValues{};
     Span put(std::wstring_view);
     Span putUrl(std::wstring_view);
     Span putUrlReference(Name,const lxb_css_rule_t*);
@@ -30,10 +42,9 @@ struct Style {
     bool block=false,hidden=false,listItem=false;
 };
 Style compute(Writer&,Element*,Name,const Item&);
-bool matchesMedia(Name raw,double viewportWidth);
+bool matchesMedia(Name raw,MediaViewport viewport);
 // The returned view borrows the HTML attributes of the image or its picture.
-Name responsiveSource(lxb_dom_node_t* image,double density,double viewportWidth);
-void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth,
-                   const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& sheetBases,
+Name responsiveSource(lxb_dom_node_t* image,MediaViewport viewport);
+void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,MediaViewport viewport,const SheetInputs& sheets,
                    std::unordered_map<const lxb_dom_node_t*,DomNodeId>& domIds,DomNodeId& nextDomId);
 } // namespace web::markup

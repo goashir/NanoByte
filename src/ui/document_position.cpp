@@ -12,6 +12,10 @@ std::optional<float> positionInset(BoxLength length,float basis,float viewportWi
     case SizeUnit::Percent:if(basis<0)return {};value*=basis*.01f;break;
     case SizeUnit::ViewWidth:value*=viewportWidth*.01f;break;
     case SizeUnit::ViewHeight:value*=viewportHeight*.01f;break;
+    case SizeUnit::Calculated:
+        if(basis<0&&length.percent!=0)return {};
+        value+=(length.percent*std::max(0.f,basis)+length.vw*viewportWidth+length.vh*viewportHeight)*.01f;
+        break;
     }
     return std::clamp(value,-8192.f,8192.f);
 }

@@ -26,7 +26,7 @@ void Layout::buildPaintPasses(){
         const auto context=parent==Block::root?0:contexts[parent];
         const auto& style=boxes[i].style->position;
         const bool positionedBox=style.mode!=PositionMode::Static;
-        const bool flexItem=parent!=Block::root&&boxes[parent].style->flex.container;
+        const bool flexItem=parent!=Block::root&&(boxes[parent].style->flex.container||boxes[parent].style->grid.container);
         const bool explicitZ=!style.zAuto&&(positionedBox||flexItem);
         const bool ownContext=explicitZ||style.mode==PositionMode::Fixed||style.mode==PositionMode::Sticky;
         if(!positionedBox&&!ownContext){

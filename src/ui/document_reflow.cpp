@@ -17,6 +17,13 @@ bool equivalentItem(const Document& oldDoc,const Item& oldItem,
         if(oldDoc.read(oldItem.*field)!=doc.read(item.*field))return false;
         normalized.*field=item.*field;
     }
+    constexpr Span GridStyle::* gridFields[]={&GridStyle::columns,&GridStyle::rows,&GridStyle::autoColumns,
+        &GridStyle::autoRows,&GridStyle::areas,&GridStyle::area,&GridStyle::columnStart,&GridStyle::columnEnd,
+        &GridStyle::rowStart,&GridStyle::rowEnd};
+    for(auto field:gridFields){
+        if(oldDoc.read(oldItem.grid.*field)!=doc.read(item.grid.*field))return false;
+        normalized.grid.*field=item.grid.*field;
+    }
     return normalized==item;
 }
 
@@ -30,7 +37,7 @@ bool paintsBox(const Box& box,const Document& doc){
 } // namespace
 
 bool Layout::independentItem(const Item& item){
-    return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
+    return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&!item.grid.container&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
         !item.detailsElement&&!item.summaryElement&&item.kind!=Kind::Image&&
         !item.image.length&&!item.imageAlt.length&&!item.backgroundImage.length;
 }

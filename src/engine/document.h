@@ -62,10 +62,11 @@ enum Flags : unsigned {
 };
 // No pointers, handles or native font objects cross IPC. DOM IDs are opaque and per-document.
 enum class InlineAlign : unsigned { Baseline, Middle, Sub, Super, Offset };
-enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
+enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight, Calculated };
 struct BoxLength {
     float value=0;
     SizeUnit unit=SizeUnit::Auto;
+    float percent=0,vw=0,vh=0;
     constexpr BoxLength()=default;
     constexpr BoxLength(int px):value(float(px)),unit(SizeUnit::Pixels){}
     constexpr BoxLength(float amount,SizeUnit type):value(amount),unit(type){}
@@ -87,12 +88,19 @@ struct FlexStyle {
     bool container=false,inlineContainer=false,basisContent=false;
     FlexDirection direction=FlexDirection::Row;
     FlexWrap wrap=FlexWrap::NoWrap;
-    FlexAlign justify=FlexAlign::Start,items=FlexAlign::Stretch;
+    FlexAlign justify=FlexAlign::Auto,items=FlexAlign::Stretch;
     FlexAlign content=FlexAlign::Stretch,self=FlexAlign::Auto;
     int order=0;
     float grow=0,shrink=1;
     BoxLength basis,rowGap,colGap;
     bool operator==(const FlexStyle&) const=default;
+};
+struct GridStyle {
+    bool container=false,inlineContainer=false,columnFlow=false,dense=false;
+    FlexAlign justifyItems=FlexAlign::Stretch,justifySelf=FlexAlign::Auto;
+    Span columns,rows,autoColumns,autoRows,areas,area;
+    Span columnStart,columnEnd,rowStart,rowEnd;
+    bool operator==(const GridStyle&) const=default;
 };
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 struct Item {
@@ -138,6 +146,7 @@ struct Item {
     float lineHeight=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     FlexStyle flex;
+    GridStyle grid;
     PositionStyle position;
     InlineAlign inlineAlign=InlineAlign::Baseline;
     BoxLength inlineOffset;
@@ -154,7 +163,7 @@ struct Item {
     bool detailsElement=false,detailsOpen=false,summaryElement=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
-        return position==other.position&&flex==other.flex&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
+        return position==other.position&&flex==other.flex&&grid==other.grid&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
                         objectPositionX,objectPositionY,objectOffsetX,objectOffsetY,objectFromRight,objectFromBottom,
                         backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
                         gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,
@@ -279,11 +288,11 @@ class Parser {
     struct State;
     std::unique_ptr<State> state;
 public:
-    Parser(std::wstring_view url,std::wstring_view mime,float density=1.f,float viewportWidth=1280.f);
+    Parser(std::wstring_view url,std::wstring_view mime,float density=1.f,float viewportWidth=1280.f,float viewportHeight=720.f);
     ~Parser();
     bool feed(std::string_view chunk,bool last);
     void apply(const Sheets&);
-    void setViewport(float density,float viewportWidth);
+    void setViewport(float density,float viewportWidth,float viewportHeight);
     void snapshot(Packet& output);
 };
 bool decodeIcon(const char*,unsigned,std::uint32_t*);

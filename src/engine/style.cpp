@@ -2,6 +2,7 @@
 #include "css_values.h"
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 
 namespace web::markup {
 namespace {
@@ -199,8 +200,18 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }
     }
     if(tag=="ol"||tag=="ul"||tag=="menu")item.padding[item.flags&Rtl?1:3]=40;
-    for(auto& rule:rules)if(rule.name=="font-size")
-        if(auto size=fontSizeValue(rule.value,parent.size))item.size=*size;
+    auto computedCalc=[&](Name value,int em)->std::optional<float>{
+        if(!value.starts_with("calc("))return {};
+        auto length=calculatedLength(value,em);
+        if(!length)return {};
+        return float(length->value+(length->percent*em+length->vw*writer.viewport.width+
+            length->vh*writer.viewport.height)*.01);
+    };
+    for(auto& rule:rules)if(rule.name=="font-size"){
+        auto value=lower(trim(rule.value));
+        if(auto size=fontSizeValue(value,parent.size))item.size=*size;
+        else if(auto size=computedCalc(value,parent.size))item.size=int(std::lround(std::clamp(*size,6.f,128.f)));
+    }
     // Resolve color before other declarations because currentColor refers to
     // the element's final color regardless of declaration order.
     for(auto& rule:rules)if(rule.name=="color"){
@@ -221,15 +232,20 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         Name value=normalized;
         if(key=="color")continue;
         if(key=="display"){
+            item.grid.container=value=="grid"||value=="inline-grid"||
+                (value=="inherit"&&parent.grid.container);
+            item.grid.inlineContainer=value=="inline-grid"||(value=="inherit"&&parent.grid.inlineContainer);
             item.flex.container=value=="flex"||value=="inline-flex"||
                 (value=="inherit"&&parent.flex.container);
             item.flex.inlineContainer=value=="inline-flex"||(value=="inherit"&&parent.flex.inlineContainer);
-            if(item.flex.container){result.block=true;result.listItem=false;}
+            if(item.flex.container||item.grid.container){result.block=true;result.listItem=false;}
             else if(value=="none")result.hidden=true;
             else if(value=="list-item"){result.block=true;result.listItem=true;}
             else if(value=="inline"||value=="inline-block"){result.block=false;result.listItem=false;}
             else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
+        }else if(isGridProperty(key)){
+            applyGridProperty(writer,item,parent,key,trim(rule.value));
         }else if(isPositionProperty(key)){
             applyPositionProperty(item,parent,key,value);
         }else if(isFlexProperty(key)){
@@ -458,6 +474,9 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             }else if(auto height=lineHeightValue(value,item.size)){
                 item.lineHeightKind=height->first;
                 item.lineHeight=height->second;
+            }else if(auto height=computedCalc(value,item.size)){
+                item.lineHeightKind=LineHeightKind::Length;
+                item.lineHeight=std::clamp(*height,0.f,8192.f);
             }
         }else if(key=="text-decoration"||key=="text-decoration-line"){
             if(value=="inherit"){

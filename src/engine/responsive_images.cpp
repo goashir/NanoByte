@@ -1,4 +1,5 @@
 #include "markup.h"
+#include "css_values.h"
 #include <lexbor/dom/interface.h>
 #include <algorithm>
 #include <charconv>
@@ -6,79 +7,23 @@
 #include <limits>
 
 namespace web::markup {
-bool matchesMedia(Name raw,double viewportWidth){
-    raw=trim(raw);
-    if(raw.empty())return true;
-    auto normalizedRaw=lower(raw);
-    raw=normalizedRaw;
-    auto conditionMatches=[&](Name condition){
-        auto normalized=lower(trim(condition));
-        Name value=normalized;
-        bool minimum=false;
-        if(value.starts_with("min-width:")){minimum=true;value.remove_prefix(10);}
-        else if(value.starts_with("max-width:"))value.remove_prefix(10);
-        else return false;
-        value=trim(value);
-        double multiplier=1;
-        if(value.ends_with("px"))value.remove_suffix(2);
-        else if(value.ends_with("em")||value.ends_with("rem")){value.remove_suffix(value.ends_with("rem")?3:2);multiplier=16;}
-        else return false;
-        double threshold=0;
-        auto parsed=std::from_chars(value.data(),value.data()+value.size(),threshold);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(threshold)||threshold<0)return false;
-        threshold=std::min(32768.,threshold*multiplier);
-        return minimum?viewportWidth>=threshold:viewportWidth<=threshold;
-    };
-    size_t start=0;
-    while(start<raw.size()){
-        auto end=raw.find(',',start);
-        auto query=trim(raw.substr(start,end==raw.npos?raw.size()-start:end-start));
-        bool valid=!query.empty(),first=true;
-        size_t pos=0;
-        while(valid&&pos<query.size()){
-            while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
-            if(pos==query.size())break;
-            if(!first){
-                if(query.substr(pos,3)!="and"||(pos+3<query.size()&&query[pos+3]!=' '&&query[pos+3]!='\t'&&query[pos+3]!='\r'&&query[pos+3]!='\n'&&query[pos+3]!='\f')){valid=false;break;}
-                pos+=3;
-                while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
-            }
-            if(first&&(query.substr(pos,6)=="screen"||query.substr(pos,3)=="all")){
-                auto length=query.substr(pos,6)=="screen"?6u:3u;
-                if(pos+length<query.size()&&query[pos+length]!=' '&&query[pos+length]!='\t'&&query[pos+length]!='\r'&&query[pos+length]!='\n'&&query[pos+length]!='\f'){valid=false;break;}
-                pos+=length;
-            }else if(pos<query.size()&&query[pos]=='('){
-                auto close=query.find(')',pos+1);
-                if(close==query.npos||!conditionMatches(query.substr(pos+1,close-pos-1))){valid=false;break;}
-                pos=close+1;
-            }else{valid=false;break;}
-            first=false;
-        }
-        if(valid&&!first)return true;
-        if(end==raw.npos)break;
-        start=end+1;
-    }
-    return false;
-}
-
 namespace {
 struct ImageCandidates {
-    double targetDensity;
-    double viewportWidth;
+    MediaViewport viewport;
     double sizeLength(Name raw) const{
         auto normalized=lower(trim(raw));
-        Name size=normalized;
-        double value=0;
-        Name number=size;
-        double multiplier=1;
-        if(size.ends_with("vw")){number.remove_suffix(2);multiplier=viewportWidth/100.;}
-        else if(size.ends_with("px"))number.remove_suffix(2);
-        else return 0;
-        auto parsed=std::from_chars(number.data(),number.data()+number.size(),value);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(value)||value<=0)return 0;
-        return std::clamp(value*multiplier,1.,32768.);
+        auto length=boxLength(normalized,16);
+        if(!length||length->unit==SizeUnit::Auto||length->unit==SizeUnit::Percent)return 0;
+        double value=length->value;
+        if(length->unit==SizeUnit::ViewWidth)value*=viewport.width*.01;
+        if(length->unit==SizeUnit::ViewHeight)value*=viewport.height*.01;
+        if(length->unit==SizeUnit::Calculated){
+            if(length->percent)return 0;
+            value+=(length->vw*viewport.width+length->vh*viewport.height)*.01;
+        }
+        return value>0?std::clamp(value,1.,32768.):0;
     }
-    bool mediaMatches(Name raw) const{return matchesMedia(raw,viewportWidth);}
+    bool mediaMatches(Name raw) const{return matchesMedia(raw,viewport);}
     bool supportedImageType(Name raw) const{
         auto type=lower(trim(raw));
         if(auto parameter=type.find(';');parameter!=type.npos)type.resize(parameter);
@@ -89,42 +34,15 @@ struct ImageCandidates {
     }
     std::pair<Name,Name> splitSizeEntry(Name entry) const{
         entry=trim(entry);
-        if(entry.empty())return {{},{}};
-        auto skip=[&](size_t pos){
-            while(pos<entry.size()&&(entry[pos]==' '||entry[pos]=='\t'||entry[pos]=='\r'||entry[pos]=='\n'||entry[pos]=='\f'))++pos;
-            return pos;
-        };
-        auto hasAnd=[&](size_t pos){
-            return entry.substr(pos,3)=="and"&&(pos+3==entry.size()||entry[pos+3]==' '||entry[pos+3]=='\t'||entry[pos+3]=='\r'||entry[pos+3]=='\n'||entry[pos+3]=='\f');
-        };
-        auto mediaType=[&](Name value){
-            if(entry.size()<value.size()||lower(entry.substr(0,value.size()))!=value)return false;
-            return entry.size()==value.size()||entry[value.size()]==' '||entry[value.size()]=='\t'||entry[value.size()]=='\r'||entry[value.size()]=='\n'||entry[value.size()]=='\f';
-        };
-        size_t pos=0,mediaEnd=0;
-        if(entry.front()=='('){}
-        else if(mediaType("screen")){
-            pos=6;mediaEnd=pos;
-        }else if(mediaType("all")){
-            pos=3;mediaEnd=pos;
-        }else return {{},entry};
-        pos=skip(pos);
-        if(mediaEnd&&pos<entry.size()){
-            if(!hasAnd(pos))return {entry.substr(0,mediaEnd),entry.substr(pos)};
-            pos=skip(pos+3);
+        size_t split=Name::npos;
+        unsigned depth=0;
+        for(size_t i=0;i<entry.size();++i){
+            if(entry[i]=='(')++depth;
+            else if(entry[i]==')'){if(!depth)return {};--depth;}
+            else if(!depth&&(entry[i]==' '||entry[i]=='\t'||entry[i]=='\n'))split=i;
         }
-        for(;;){
-            if(pos>=entry.size()||entry[pos]!='(')return {entry.substr(0,mediaEnd),{}};
-            auto close=entry.find(')',pos+1);
-            if(close==entry.npos)return {entry.substr(0,mediaEnd),{}};
-            mediaEnd=close+1;
-            pos=skip(mediaEnd);
-            if(hasAnd(pos)){
-                pos=skip(pos+3);
-                continue;
-            }
-            return {entry.substr(0,mediaEnd),entry.substr(pos)};
-        }
+        if(depth)return {};
+        return split==Name::npos?std::pair{Name{},entry}:std::pair{trim(entry.substr(0,split)),trim(entry.substr(split+1))};
     }
     std::pair<Name,Name> pictureSource(lxb_dom_node_t* image) const{
         auto picture=image?image->parent:nullptr;
@@ -142,7 +60,7 @@ struct ImageCandidates {
         return {};
     }
     double sourceSize(Name sizes) const{
-        if(trim(sizes).empty())return viewportWidth;
+        if(trim(sizes).empty())return viewport.width;
         size_t start=0;
         while(start<sizes.size()){
             auto end=sizes.find(',',start);
@@ -153,14 +71,14 @@ struct ImageCandidates {
             auto value=sizeLength(length);
             if(value>0)return value;
         }
-        return viewportWidth;
+        return viewport.width;
     }
     Name densityImage(Name sourceSet,Name sizes) const{
         Name bestAbove,bestBelow;
         double above=std::numeric_limits<double>::infinity(),below=0;
         Name bestWidthAbove,bestWidthBelow;
         double widthAbove=std::numeric_limits<double>::infinity(),widthBelow=0;
-        const double wantedWidth=sourceSize(sizes)*targetDensity;
+        const double wantedWidth=sourceSize(sizes)*viewport.density;
         size_t pos=0;
         for(unsigned count=0;count<32&&pos<sourceSet.size();++count){
             while(pos<sourceSet.size()&&(sourceSet[pos]==','||sourceSet[pos]==' '||sourceSet[pos]=='\t'||
@@ -198,8 +116,8 @@ struct ImageCandidates {
                 if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||density<=0||density>16)continue;
             }
             if(url.empty()||url.size()>4096)continue;
-            if(density>=targetDensity&&density<above){above=density;bestAbove=url;}
-            else if(density<targetDensity&&density>below){below=density;bestBelow=url;}
+            if(density>=viewport.density&&density<above){above=density;bestAbove=url;}
+            else if(density<viewport.density&&density>below){below=density;bestBelow=url;}
         }
         auto selected=bestAbove.empty()?bestBelow:bestAbove;
         if(selected.empty())selected=bestWidthAbove.empty()?bestWidthBelow:bestWidthAbove;
@@ -208,8 +126,8 @@ struct ImageCandidates {
 };
 } // namespace
 
-Name responsiveSource(lxb_dom_node_t* image,double density,double viewportWidth){
-    const ImageCandidates candidates{density,viewportWidth};
+Name responsiveSource(lxb_dom_node_t* image,MediaViewport viewport){
+    const ImageCandidates candidates{viewport};
     auto [sourceSet,sizes]=candidates.pictureSource(image);
     if(sourceSet.empty()){
         auto element=lxb_dom_interface_element(image);

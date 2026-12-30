@@ -96,8 +96,7 @@ struct Tree {
     std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& domIds;
     std::uint32_t& nextDomId;
     std::vector<std::uint8_t> domRecorded;
-    double targetDensity=1;
-    double viewportWidth=1280;
+    MediaViewport viewport;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
@@ -155,10 +154,11 @@ struct Tree {
         if(node->type==LXB_DOM_NODE_TYPE_DOCUMENT)return DomNodeKind::Document;
         return DomNodeKind::Other;
     }
-    Tree(Packet& packet,Name url,float density,float width,
+    Tree(Packet& packet,Name url,MediaViewport view,
          std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& ids,std::uint32_t& nextId):
         writer{packet},urls(url),domIds(ids),nextDomId(nextId),domRecorded(domNodeLimit+1),
-        targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){
+        viewport(view){
+        writer.viewport=view;
         writer.resolveUrl=[this](Name reference,std::wstring_view base){
             if(base.empty())return urls.target(reference);
             auto key=std::wstring(base);
@@ -333,12 +333,13 @@ struct Tree {
             item.detailsOpen=lxb_dom_element_has_attribute(e,bytes("open"),4);
         }
         item.summaryElement=summary;
-        if(item.detailsElement||item.summaryElement||parent.flex.container)style.block=true;
-        if(parent.flex.container)item.flex.inlineContainer=false;
+        if(item.detailsElement||item.summaryElement||parent.flex.container||parent.grid.container)style.block=true;
+        if(parent.flex.container||parent.grid.container){item.flex.inlineContainer=false;item.grid.inlineContainer=false;}
         const bool priorStart=atStart,priorSpace=space;
         if(item.position.outOfFlow()){
             style.block=true;
             item.flex.inlineContainer=false;
+            item.grid.inlineContainer=false;
         }else if(!style.block&&item.position.mode!=PositionMode::Static&&name!="br"){
             item.position.inlineBox=true;
             style.block=true;
@@ -509,7 +510,7 @@ struct Tree {
         }
         if(name=="img"){
             auto fallback=urls.target(attr(e,"src"));
-            auto source=urls.target(responsiveSource(node,targetDensity,viewportWidth));
+            auto source=urls.target(responsiveSource(node,viewport));
             if(source.empty())source=std::move(fallback);
             // Match the network cache key for both intrinsic sizing and paint.
             if(auto fragment=source.find(L'#');fragment!=source.npos)source.resize(fragment);
@@ -525,7 +526,7 @@ struct Tree {
         }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
-            if((item.flex.inlineContainer||item.position.inlineBox)&&space&&!atStart){
+            if((item.flex.inlineContainer||item.grid.inlineContainer||item.position.inlineBox)&&space&&!atStart){
                 Item gap=parent;
                 gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);
                 gap.text=writer.put(L" ");
@@ -644,18 +645,17 @@ struct Tree {
         if(style.block){
             item.kind=Kind::Close;
             writer.emit(item);
-            atStart=item.position.outOfFlow()?priorStart:!(item.flex.inlineContainer||item.position.inlineBox);
+            atStart=item.position.outOfFlow()?priorStart:!(item.flex.inlineContainer||item.grid.inlineContainer||item.position.inlineBox);
             space=item.position.outOfFlow()&&priorSpace;
         }
     }
 };
 }
 
-void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth,
-                   const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& sheetBases,
+void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,MediaViewport viewport,const SheetInputs& sheets,
                    std::unordered_map<const lxb_dom_node_t*,DomNodeId>& domIds,DomNodeId& nextDomId){
-    Tree tree(packet,url,density,viewportWidth,domIds,nextDomId);
-    tree.writer.indexSheets(doc,sheetBases);
+    Tree tree(packet,url,viewport,domIds,nextDomId);
+    tree.writer.indexSheets(doc,sheets);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
     packet.meta.title=tree.writer.put(wide(str(title,std::min<size_t>(length,2048))));

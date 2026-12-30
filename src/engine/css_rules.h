@@ -11,6 +11,9 @@ struct Rule {
 };
 bool applyFlexProperty(Item& item,const Item& parent,Name key,Name value);
 bool isFlexProperty(Name key);
+bool isGridProperty(Name key);
+bool supportsGridProperty(Name key,Name value);
+bool applyGridProperty(Writer& writer,Item& item,const Item& parent,Name key,Name value);
 bool isPositionProperty(Name key);
 bool applyPositionProperty(Item& item,const Item& parent,Name key,Name value);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);

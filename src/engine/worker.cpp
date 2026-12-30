@@ -21,7 +21,7 @@ struct Channel {
     LONG progress;
     bool network;
     float density;
-    float viewportWidth;
+    float viewportWidth,viewportHeight;
     LONG viewportSequence;
     // The renderer receives bytes, never a network or storage handle.
     wchar_t mime[512];
@@ -78,13 +78,16 @@ struct Process final : Worker {
         if(data) UnmapViewOfFile(data);
     }
     bool inBackground=false;
-    void setViewport(float density,float viewportWidth) override {
+    void setViewport(float density,float viewportWidth,float viewportHeight) override {
         if(!parsesDocuments||!data)return;
         density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
         viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
-        if(std::abs(data->density-density)<.001f&&std::abs(data->viewportWidth-viewportWidth)<.25f)return;
+        viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
+        if(std::abs(data->density-density)<.001f&&std::abs(data->viewportWidth-viewportWidth)<.25f&&
+           std::abs(data->viewportHeight-viewportHeight)<.25f)return;
         data->density=density;
         data->viewportWidth=viewportWidth;
+        data->viewportHeight=viewportHeight;
         InterlockedIncrement(&data->viewportSequence);
         SetEvent(changed);
     }
@@ -210,9 +213,16 @@ struct Process final : Worker {
             if(item.controlId>=itemLimit)item.controlId=0;
             item.minLength=std::min(item.minLength,4096u);
             item.maxLength=std::min(item.maxLength,4096u);
+            auto validLength=[](BoxLength& length,float minimum){
+                if(!std::isfinite(length.value)||length.unit>SizeUnit::Calculated){length={};return;}
+                auto coefficient=[](float n){return std::isfinite(n)?std::clamp(n,-8192.f,8192.f):0.f;};
+                length.value=std::clamp(length.value,length.unit==SizeUnit::Calculated?-8192.f:minimum,8192.f);
+                length.percent=coefficient(length.percent);
+                length.vw=coefficient(length.vw);
+                length.vh=coefficient(length.vh);
+            };
             for(auto* size:{&item.width,&item.height,&item.minWidth,&item.maxWidth,&item.minHeight,&item.maxHeight}){
-                if(!std::isfinite(size->value)||size->unit>SizeUnit::ViewHeight)*size={};
-                else size->value=std::clamp(size->value,0.f,8192.f);
+                validLength(*size,0.f);
             }
             for(auto* size:{&item.backgroundWidth,&item.backgroundHeight}){
                 if(!std::isfinite(size->value)||size->unit>SizeUnit::Percent)*size={};
@@ -222,9 +232,13 @@ struct Process final : Worker {
             if(position.mode>PositionMode::Sticky)position={};
             position.z=std::clamp(position.z,-1000000,1000000);
             for(auto& length:position.inset){
-                if(!std::isfinite(length.value)||length.unit>SizeUnit::ViewHeight)length={};
-                else length.value=std::clamp(length.value,-8192.f,8192.f);
+                validLength(length,-8192.f);
             }
+            auto& grid=item.grid;
+            if(grid.justifyItems>FlexAlign::Baseline||grid.justifySelf>FlexAlign::Baseline)grid={};
+            for(auto* span:{&grid.columns,&grid.rows,&grid.autoColumns,&grid.autoRows,&grid.areas,
+                            &grid.area,&grid.columnStart,&grid.columnEnd,&grid.rowStart,&grid.rowEnd})
+                if(span->start>meta.used||span->length>meta.used-span->start||span->length>1024)*span={};
             auto& flex=item.flex;
             if(flex.direction>FlexDirection::ColumnReverse||flex.wrap>FlexWrap::WrapReverse||
                flex.justify>FlexAlign::Baseline||flex.items>FlexAlign::Baseline||
@@ -233,14 +247,10 @@ struct Process final : Worker {
             flex.grow=std::isfinite(flex.grow)?std::clamp(flex.grow,0.f,10000.f):0.f;
             flex.shrink=std::isfinite(flex.shrink)?std::clamp(flex.shrink,0.f,10000.f):1.f;
             for(auto* length:{&flex.basis,&flex.rowGap,&flex.colGap}){
-                if(!std::isfinite(length->value)||length->unit>SizeUnit::ViewHeight)*length={};
-                else length->value=std::clamp(length->value,0.f,8192.f);
+                validLength(*length,0.f);
             }
             item.border=std::clamp(item.border,0,64);
-            auto edge=[](BoxLength& length,float minimum){
-                if(!std::isfinite(length.value)||length.unit>SizeUnit::ViewHeight)length=0;
-                else length.value=std::clamp(length.value,minimum,8192.f);
-            };
+            auto edge=[&](BoxLength& length,float minimum){validLength(length,minimum);};
             if(item.inlineAlign>InlineAlign::Offset)item.inlineAlign=InlineAlign::Baseline;
             edge(item.inlineOffset,-8192.f);
             for(auto& length:item.margin)edge(length,-8192.f);
@@ -303,7 +313,7 @@ struct Process final : Worker {
     }
 };
 }
-std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool network,float density,float viewportWidth){
+std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool network,float density,float viewportWidth,float viewportHeight){
     if(!tab||url.empty()||url.size()>=32768) return {};
     auto p=std::make_shared<Process>(network);
     p->job=CreateJobObject(nullptr,nullptr);
@@ -321,9 +331,10 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=43;
+    p->data->version=44;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
+    p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
     p->data->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
     p->data->tab=tab;
     if(!network)std::copy(url.begin(),url.end(),p->data->url);
@@ -372,8 +383,9 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=43||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
-       !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f) return 3;
+    if(c->version!=44||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+       !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
+       !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;
         size_t consumed=0;
@@ -389,7 +401,7 @@ int runWorker(const wchar_t* args){
                 bool final=size<0;
                 auto length=final?size_t(-1LL-size):size_t(size);
                 if(length>sizeof(c->input)||length<consumed)return 6;
-                if(!parser)parser=std::make_unique<Parser>(c->url,c->mime,c->density,c->viewportWidth);
+                if(!parser)parser=std::make_unique<Parser>(c->url,c->mime,c->density,c->viewportWidth,c->viewportHeight);
                 if(final||length>consumed){
                     pending=parser->feed({c->input+consumed,length-consumed},final);
                     complete=final;
@@ -408,7 +420,7 @@ int runWorker(const wchar_t* args){
             }
             auto viewportSequence=InterlockedCompareExchange(&c->viewportSequence,0,0);
             if(parser&&viewportSequence!=viewportApplied){
-                parser->setViewport(c->density,c->viewportWidth);
+                parser->setViewport(c->density,c->viewportWidth,c->viewportHeight);
                 viewportApplied=viewportSequence;
                 pending=true;
             }

@@ -1,6 +1,7 @@
 #include "document_layout.h"
 #include "document_graphics.h"
 #include "flex_layout.h"
+#include "grid_layout.h"
 #include <algorithm>
 #include <atomic>
 #include <climits>
@@ -31,6 +32,7 @@ struct Frame {
     size_t firstCharacter=0;
     float previousMargin=0,bottomMargin=0;
     std::unique_ptr<FlexLayout> flex{};
+    std::unique_ptr<GridLayout> grid{};
     std::unique_ptr<SuspendedFlow> inlineFlow{};
 };
 std::vector<unsigned> tableColumns(const Document& doc){
@@ -61,6 +63,10 @@ float resolve(BoxLength length,float basis,float viewportWidth,float viewportHei
     case SizeUnit::Percent:if(basis<0)return fallback;value*=basis/100;break;
     case SizeUnit::ViewWidth:value*=viewportWidth/100;break;
     case SizeUnit::ViewHeight:value*=viewportHeight/100;break;
+    case SizeUnit::Calculated:
+        if(basis<0&&length.percent!=0)return fallback;
+        value+=(length.percent*std::max(0.f,basis)+length.vw*viewportWidth+length.vh*viewportHeight)*.01f;
+        break;
     }
     return std::clamp(value,minimum,8192.f);
 }
@@ -339,8 +345,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     stack.push_back({0,width,0,nullptr});
     std::vector<size_t> blockEnds;
     size_t intrinsicBudget=itemLimit*8;
-    size_t flexDepth=0,positionDepth=0;
-    bool hasFlex=false;
+    size_t flexDepth=0,gridDepth=0,positionDepth=0;
+    bool hasCoupledLayout=false;
     float y=0,extent=0;
     struct IntrinsicRun {float width=0,minWidth=0,height=0;bool visible=false;};
     std::vector<std::optional<IntrinsicRun>> intrinsicRuns;
@@ -533,8 +539,114 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             begin=next;
         }
         plan->resolveMain();
-        hasFlex=true;
+        hasCoupledLayout=true;
         frame.flex=std::move(plan);
+    };
+    auto makeGrid=[&](Frame& frame,size_t open,bool shrinkToFit=false){
+        indexBlocks();
+        const auto& item=*frame.style;
+        auto grid=std::make_unique<GridLayout>();
+        auto& columns=grid->columns;
+        auto& rows=grid->rows;
+        grid->vw=width;grid->vh=viewportHeight;
+        grid->rtl=bool(item.flags&Rtl);
+        grid->dense=item.grid.dense;grid->columnFlow=item.grid.columnFlow;
+        grid->contentTop=y;
+        columns.available=shrinkToFit?-1.f:frame.width;
+        rows.available=frame.contentHeight;
+        columns.gap=resolve(item.flex.colGap,frame.width,width,viewportHeight,0);
+        rows.gap=resolve(item.flex.rowGap,frame.contentHeight,width,viewportHeight,0);
+        columns.align=item.flex.justify==FlexAlign::Auto?FlexAlign::Stretch:item.flex.justify;
+        rows.align=item.flex.content;
+        auto tracks=[&](Span span,const GridAxis& axis){
+            return markup::parseGridTracks(markup::utf8(doc.read(span)),item.size,
+                {axis.available,axis.gap,width,viewportHeight}).value_or(markup::GridTracks{});
+        };
+        columns.explicitTracks=tracks(item.grid.columns,columns);
+        rows.explicitTracks=tracks(item.grid.rows,rows);
+        columns.implicitTracks=tracks(item.grid.autoColumns,columns);
+        rows.implicitTracks=tracks(item.grid.autoRows,rows);
+        const auto areas=markup::parseGridAreas(markup::utf8(doc.read(item.grid.areas))).value_or(markup::GridAreas{});
+        columns.explicitCount=std::max(areas.columns,columns.explicitTracks.tracks.size());
+        rows.explicitCount=std::max(areas.rows,rows.explicitTracks.tracks.size());
+        for(const auto& area:areas.named){
+            auto nameLines=[&](GridAxis& axis,size_t begin,size_t span){
+                auto& names=axis.explicitTracks.names;
+                if(names.size()<=begin+span)names.resize(begin+span+1);
+                names[begin].push_back(area.name+"-start");
+                names[begin+span].push_back(area.name+"-end");
+            };
+            nameLines(columns,area.column,area.columns);nameLines(rows,area.row,area.rows);
+        }
+        const size_t end=blockEnds[open];
+        for(size_t first=open+1;first<end;){
+            const auto& child=doc.items[first];
+            if(child.kind==Kind::Open&&child.position.outOfFlow()){
+                first=std::min(end,blockEnds[first]+1);
+                continue;
+            }
+            if(item.detailsElement&&!item.detailsOpen&&!(child.summaryElement&&child.parentDomNodeId==item.domNodeId)){
+                first=child.kind==Kind::Open?std::min(end,blockEnds[first]+1):first+1;
+                continue;
+            }
+            GridSlot slot;
+            slot.first=first;
+            slot.anonymous=child.kind!=Kind::Open;
+            size_t next=first+1;
+            if(slot.anonymous){
+                bool visible=false;
+                while(next<end&&doc.items[next].kind!=Kind::Open&&doc.items[next].kind!=Kind::Close)++next;
+                for(size_t i=first;i<next;++i){
+                    const auto& part=doc.items[i];
+                    if(part.kind==Kind::Text&&!(part.flags&SelectOption)){
+                        auto intrinsic=measureText(i);
+                        slot.preferredWidth+=intrinsic.width;
+                        slot.minWidth=std::max(slot.minWidth,intrinsic.minWidth);
+                        slot.preferredHeight=std::max(slot.preferredHeight,intrinsic.height);
+                        visible|=intrinsic.visible;
+                    }else if(part.kind==Kind::Break)visible=true;
+                    else if(part.kind==Kind::Image){
+                        const auto image=measureBox(doc,part,frame,width,viewportHeight,true);
+                        slot.preferredWidth+=image.width+image.horizontalEdges;
+                        slot.minWidth=std::max(slot.minWidth,image.width+image.horizontalEdges);
+                        slot.preferredHeight=std::max(slot.preferredHeight,image.height+image.verticalEdges);
+                        visible=true;
+                    }
+                }
+                if(!visible){first=next;continue;}
+            }else{
+                next=std::min(end,blockEnds[first]+1);
+                const bool replaced=child.image.length||child.imageAlt.length;
+                const auto dimensions=measureBox(doc,child,frame,width,viewportHeight,replaced);
+                slot.order=child.flex.order;
+                slot.margin=dimensions.margin;
+                slot.autoMargin={child.margin[0].unit==SizeUnit::Auto,bool(child.flags&AutoRight),
+                    child.margin[2].unit==SizeUnit::Auto,bool(child.flags&AutoLeft)};
+                slot.autoWidth=resolve(child.width,frame.width,width,viewportHeight,-1)<0&&!replaced;
+                slot.autoHeight=resolve(child.height,frame.contentHeight,width,viewportHeight,-1)<0;
+                slot.minWidth=dimensions.minWidth+dimensions.horizontalEdges;
+                slot.maxWidth=dimensions.maxWidth+dimensions.horizontalEdges;
+                slot.minHeight=dimensions.minHeight+dimensions.verticalEdges;
+                slot.maxHeight=dimensions.maxHeight+dimensions.verticalEdges;
+                slot.preferredWidth=slot.autoWidth?
+                    std::clamp(shrinkWidth(first,1e6f)+dimensions.horizontalEdges,slot.minWidth,slot.maxWidth):
+                    dimensions.width+dimensions.horizontalEdges;
+                slot.width=slot.preferredWidth;
+                slot.preferredHeight=std::max(dimensions.minHeight,dimensions.height)+dimensions.verticalEdges;
+                slot.height=slot.preferredHeight;
+                GridLayout::resolvePlacement(slot,child,doc,columns,rows,areas);
+            }
+            slot.end=next;
+            slot.justify=!slot.anonymous&&child.grid.justifySelf!=FlexAlign::Auto?child.grid.justifySelf:item.grid.justifyItems;
+            slot.align=!slot.anonymous&&child.flex.self!=FlexAlign::Auto?child.flex.self:item.flex.items;
+            grid->slots.push_back(slot);
+            first=next;
+        }
+        grid->place();
+        grid->sizeColumns();
+        grid->sizeRows();
+        frame.grid=std::move(grid);
+        hasCoupledLayout=true;
     };
     std::wstring text;
     std::vector<Run> spans;
@@ -587,6 +699,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         auto& frame=stack.back();
         frame.previousMargin=0;
         FlexSlot* slot=nullptr;
+        GridSlot* gridSlot=nullptr;
         if(frame.flex){
             const auto index=size_t(spans.front().item-doc.items.data());
             auto& candidates=frame.flex->slots;
@@ -599,7 +712,20 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             slot->firstLine=lines.size();
             y=frame.flex->contentTop;
         }
-        const float lineWidth=slot?(frame.flex->column?slot->cross:slot->main):frame.width;
+        if(frame.grid){
+            const auto item=size_t(spans.front().item-doc.items.data());
+            auto& candidates=frame.grid->slots;
+            auto found=std::upper_bound(candidates.begin(),candidates.end(),item,
+                [](size_t index,const GridSlot& candidate){return index<candidate.first;});
+            if(found==candidates.begin()||!(--found)->anonymous||item>=found->end){
+                text.clear();spans.clear();return;
+            }
+            gridSlot=&*found;
+            gridSlot->firstLine=lines.size();
+            y=frame.grid->contentTop;
+        }
+        const float lineWidth=gridSlot?gridSlot->width:slot?
+            (frame.flex->column?slot->cross:slot->main):frame.width;
         constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd|Justify;
         auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
         Line line{frame.x,y,0,lineWidth,flags,{},{},{},{}};
@@ -779,6 +905,12 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 slot->baseline=line.lineBoxes.empty()?line.height:line.lineBoxes.front().baseline;
                 slot->endLine=lines.size()+1;
             }
+            if(gridSlot){
+                gridSlot->measured=true;
+                gridSlot->preferredHeight=gridSlot->height=line.height;
+                gridSlot->baseline=line.lineBoxes.empty()?line.height:line.lineBoxes.front().baseline;
+                gridSlot->endLine=lines.size()+1;
+            }
             for(const auto& run:line.runs)if(run.inlineEndBox){
                 if(auto bounds=line.objectBounds(run)){
                     const auto& box=boxes[run.inlineBox];
@@ -798,10 +930,11 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         order.resize(size);
         std::iota(order.begin()+old,order.end(),old);
     };
-    auto orderFragments=[&](const FlexLayout& plan){
-        std::vector<const FlexSlot*> ordered;
+    auto orderFragments=[&](const auto& plan){
+        using Slot=typename std::decay_t<decltype(plan.slots)>::value_type;
+        std::vector<const Slot*> ordered;
         for(const auto& slot:plan.slots)if(slot.measured)ordered.push_back(&slot);
-        auto before=[](const FlexSlot* a,const FlexSlot* b){return a->order<b->order;};
+        auto before=[](const Slot* a,const Slot* b){return a->order<b->order;};
         if(std::is_sorted(ordered.begin(),ordered.end(),before))return;
         std::stable_sort(ordered.begin(),ordered.end(),before);
         auto reorder=[&](std::vector<size_t>& order,size_t size,bool boxFragments){
@@ -867,6 +1000,33 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         }
         return plan.column?(plan.mainSize>=0?plan.mainSize:mainHeight):plan.crossSize;
     };
+    auto finishGrid=[&](Frame& frame){
+        auto& grid=*frame.grid;
+        grid.sizeRows();
+        if(grid.rows.available<0){
+            const float natural=grid.rows.extent;
+            const float clamped=std::clamp(natural,frame.minHeight,frame.maxHeight);
+            if(clamped!=natural){grid.rows.available=clamped;grid.sizeRows();}
+        }
+        orderFragments(grid);
+        for(const auto& slot:grid.slots){
+            if(!slot.measured)continue;
+            const float left=frame.x+grid.x(slot),top=grid.contentTop+grid.y(slot);
+            if(slot.anonymous){
+                if(slot.firstLine>=slot.endLine)continue;
+                float dx=left-lines[slot.firstLine].x,dy=top-lines[slot.firstLine].y;
+                for(size_t i=slot.firstLine;i<slot.endLine;++i){lines[i].x+=dx;lines[i].y+=dy;}
+            }else{
+                auto& box=boxes[slot.box];
+                const auto& block=blocks[slot.box];
+                float dx=left-box.x,dy=top-box.y;
+                for(size_t i=slot.box;i<block.endBox;++i){boxes[i].x+=dx;boxes[i].y+=dy;}
+                for(size_t i=block.firstLine;i<block.endLine;++i){lines[i].x+=dx;lines[i].y+=dy;}
+                box.width=slot.width;box.height=slot.height;
+            }
+        }
+        return grid.rows.extent;
+    };
     auto close=[&](size_t endItem){
         if(stack.size()==1)return;
         auto frame=std::move(stack.back());stack.pop_back();
@@ -877,6 +1037,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(frame.flex){
             content=finishFlex(frame);
             --flexDepth;
+        }
+        if(frame.grid){
+            content=finishGrid(frame);
+            --gridDepth;
         }
         if(s.flags&TableRow){
             y=std::max(y,frame.rowBottom);
@@ -913,6 +1077,14 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 }
                 slot->cross=box.width;
             }else slot->cross=box.height;
+            slot->baseline=block.firstLine<block.endLine&&!lines[block.firstLine].lineBoxes.empty()?
+                lines[block.firstLine].y-box.y+lines[block.firstLine].lineBoxes.front().baseline:box.height;
+        }
+        if(parent.grid)if(auto* slot=parent.grid->find(block.firstItem)){
+            slot->measured=true;
+            slot->box=frame.box;
+            slot->height=slot->preferredHeight=box.height;
+            slot->width=box.width;
             slot->baseline=block.firstLine<block.endLine&&!lines[block.firstLine].lineBoxes.empty()?
                 lines[block.firstLine].y-box.y+lines[block.firstLine].lineBoxes.front().baseline:box.height;
         }
@@ -961,7 +1133,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     // Bound failed comparisons on deeply nested or substantially changed pages.
     size_t comparisons=doc.items.size()*8;
     auto reuse=[&](size_t index)->size_t{
-        if(oldBlocks.empty()||flexDepth||positionDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
+        if(oldBlocks.empty()||flexDepth||gridDepth||positionDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
         auto& parent=stack.back();
         if(parent.columns||(parent.style&&(parent.style->flags&TableRow)))return 0;
         const auto [first,last]=oldBlocks.equal_range(doc.items[index].domNodeId);
@@ -1045,17 +1217,19 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             continue;
         }
         const bool detached=s.kind==Kind::Open&&s.position.outOfFlow();
-        const bool inlineBox=s.kind==Kind::Open&&(s.flex.inlineContainer||s.position.inlineBox)&&!stack.back().flex;
-        if(!inlineBox&&(!detached||stack.back().flex))flush();
+        const bool inlineBox=s.kind==Kind::Open&&(s.flex.inlineContainer||s.grid.inlineContainer||s.position.inlineBox)&&!stack.back().flex&&!stack.back().grid;
+        if(!inlineBox&&(!detached||stack.back().flex||stack.back().grid))flush();
         if(s.kind==Kind::Close){close(index+1);continue;}
         if(s.kind!=Kind::Open||stack.size()>web::domDepthLimit+2)break;
         if(auto count=reuse(index)){index+=count-1;continue;}
         auto& parent=stack.back();
         auto* flexSlot=parent.flex?parent.flex->find(index):nullptr;
+        auto* gridSlot=parent.grid?parent.grid->find(index):nullptr;
         if(flexSlot)y=parent.flex->contentTop;
+        if(gridSlot)y=parent.grid->contentTop;
         blocks.push_back({parent.style?parent.box:LayoutBlock::root,index,0,0,lines.size(),0,0,
                           parent.x,parent.width,parent.contentHeight,y,0,0,
-                          independentItem(s)&&!flexDepth&&!positionDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
+                          independentItem(s)&&!flexDepth&&!gridDepth&&!positionDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
                           !(parent.style&&(parent.style->flags&TableRow))});
         if(!detached&&!inlineBox&&stack.size()<=2&&paperBox==LayoutBlock::root&&
            s.backgroundKind==BackgroundKind::Solid&&s.background){
@@ -1075,7 +1249,30 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 break;
             }
         }
-        auto dimensions=measureBox(doc,s,detached?containing:parent,width,viewportHeight,imageElement);
+        Frame gridArea{0,0,0,nullptr};
+        if(gridSlot){
+            auto& grid=*parent.grid;
+            gridArea.width=grid.columns.span(size_t(gridSlot->column),gridSlot->columns);
+            bool definite=true;
+            for(size_t row=size_t(gridSlot->row);row<size_t(gridSlot->row)+gridSlot->rows;++row){
+                const auto& track=grid.rows.tracks[row];
+                definite&=track.min.kind==markup::GridSizing::Fixed&&track.max.kind==markup::GridSizing::Fixed&&
+                    bool(positionInset(track.min.length,grid.rows.available,width,viewportHeight))&&
+                    bool(positionInset(track.max.length,grid.rows.available,width,viewportHeight));
+            }
+            if(definite||grid.rows.available>=0)gridArea.contentHeight=grid.rows.span(size_t(gridSlot->row),gridSlot->rows);
+        }
+        auto dimensions=measureBox(doc,s,detached?containing:gridSlot?gridArea:parent,width,viewportHeight,imageElement);
+        if(gridSlot){
+            gridSlot->margin=dimensions.margin;
+            const float horizontal=dimensions.horizontalEdges,vertical=dimensions.verticalEdges;
+            if(!gridSlot->autoWidth)gridSlot->width=dimensions.width+horizontal;
+            else dimensions.width=std::max(0.f,gridSlot->width-horizontal);
+            if(gridArea.contentHeight>=0&&gridSlot->autoHeight&&gridSlot->align==FlexAlign::Stretch&&
+               !gridSlot->autoMargin[0]&&!gridSlot->autoMargin[2])
+                dimensions.height=std::clamp(gridArea.contentHeight-vertical-dimensions.margin[0]-dimensions.margin[2],
+                    dimensions.minHeight,dimensions.maxHeight);
+        }
         if(detached){
             const auto& in=s.position.inset;
             const auto top=positionInset(in[0],containing.contentHeight,width,viewportHeight);
@@ -1091,7 +1288,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 dimensions.height=std::clamp(containing.contentHeight-*top-*bottom-dimensions.margin[0]-
                     dimensions.margin[2]-dimensions.verticalEdges,dimensions.minHeight,dimensions.maxHeight);
         }
-        if(inlineBox&&!s.flex.container&&!imageElement&&s.width.unit==SizeUnit::Auto)
+        if(inlineBox&&!s.flex.container&&!s.grid.container&&!imageElement&&s.width.unit==SizeUnit::Auto)
             dimensions.width=std::clamp(shrinkWidth(index,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
         if(flexSlot){
             if(parent.flex->column){
@@ -1120,7 +1317,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             if(s.flags&AutoLeft)x+=remaining*((s.flags&AutoRight)?.5f:1.f);
         }else if((parent.style?parent.style->flags:s.flags)&Rtl)x+=remaining;
         float topMargin=margin[0];
-        if(!flexSlot&&canCollapseSibling(s))
+        if(!flexSlot&&!gridSlot&&canCollapseSibling(s))
             topMargin=collapseMargins(parent.previousMargin,topMargin)-parent.previousMargin;
         if(!detached&&(s.flags&TableCell)&&parent.columns&&parent.style&&(parent.style->flags&TableRow)){
             const float track=parent.width/parent.columns;
@@ -1133,7 +1330,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             parent.cells.push_back(boxes.size());
         }
         std::unique_ptr<SuspendedFlow> inlineFlow;
-        if(flexSlot||inlineBox){x=parent.x;topMargin=0;}
+        if(flexSlot||gridSlot||inlineBox){x=parent.x;topMargin=0;}
         if(inlineBox||detached){
             inlineFlow=std::make_unique<SuspendedFlow>();
             inlineFlow->text=std::move(text);
@@ -1182,13 +1379,23 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 boxes[frame.box].width=frame.width+dimensions.horizontalEdges;
                 makeFlex(frame,index);
             }
+        }else if(s.grid.container){
+            ++gridDepth;
+            const bool shrink=frame.inlineFlow&&!frame.inlineFlow->detached&&s.width.unit==SizeUnit::Auto;
+            makeGrid(frame,index,shrink);
+            if(shrink){
+                frame.width=std::clamp(std::min(frame.width,frame.grid->columns.extent),
+                    dimensions.minWidth,dimensions.maxWidth);
+                boxes[frame.box].width=frame.width+dimensions.horizontalEdges;
+                makeGrid(frame,index);
+            }
         }
     }
     flush();
     while(stack.size()>1){close(0);flush();}
     if(!boxPaintOrder.empty())extendOrder(boxPaintOrder,boxes.size());
     if(!linePaintOrder.empty())extendOrder(linePaintOrder,lines.size());
-    if(hasFlex){
+    if(hasCoupledLayout){
         // Provisional coordinates used during measurement must not extend the scroll range.
         extent=0;
         orderedLines=true;

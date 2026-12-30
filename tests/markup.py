@@ -170,6 +170,30 @@ class Site(http.server.BaseHTTPRequestHandler):
                 '<div id=fixed>Fixed</div><div id=hidden><div id=fixed-in-clip>Visible</div></div>'
                 '<div>Before <span id=inline-relative>inline</span> after</div><div id=tall></div>'
             ).encode()
+        elif self.path == '/responsive.css':
+            body = b'#calc {color:#c02020} #responsive {row-gap:10px}'
+            mime = 'text/css'
+        elif self.path == '/responsive':
+            body = (
+                '<style>'
+                '#responsive {display:grid;width:320px;grid-template-columns:1fr 2fr;'
+                'grid-template-rows:40px 50px;grid-template-areas:"side main" "foot foot";gap:10px 20px}'
+                '#side {grid-area:side} #main {grid-area:main} #foot {grid-area:foot}'
+                '#calc {--inset:10px;width:calc((50% - var(--inset, 10px)) * 2 / 2 + 5vw);height:calc(10vh + 5px);color:#204080}'
+                '#fit {display:grid;width:320px;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px}'
+                '#inline-grid {display:inline-grid;grid-template-columns:24px 30px;column-gap:6px}'
+                '@media screen and (max-width:620px) {'
+                '#responsive {width:calc(100% - 24px);grid-template-columns:1fr;'
+                'grid-template-rows:repeat(3,36px);grid-template-areas:"side" "main" "foot"}'
+                ' @media (orientation:portrait) {#calc {padding-top:7px;--inset:12px}}}'
+                '@media (400px <= width < 620px) and (height > 620px) {#calc {margin-left:9px}}'
+                '@media print {#responsive {display:none}}'
+                '</style><link rel=stylesheet href=/responsive.css media="(max-width:620px)">'
+                '<main id=responsive><div id=side>Side</div><div id=main>Main</div>'
+                '<div id=foot>Foot</div></main><div id=calc>Calculation</div>'
+                '<section id=fit><span id=fit-a>A</span><span id=fit-b>B</span></section>'
+                '<p>Before <span id=inline-grid><span>I</span><span>II</span></span> after</p>'
+            ).encode()
         elif self.path == '/sizing':
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'
@@ -253,6 +277,7 @@ if __name__ == '__main__':
                 assert hits['/photo.png'] == 1
                 assert hits['/missing'] == hits['/server-error'] == 1
                 assert hits['/docs/base.css'] == hits['/last.css'] == hits['/large'] == 1
+                assert hits['/responsive'] == hits['/responsive.css'] == 1
                 assert not hits['/unexpected.css'] and hits['/foreign.css'] == 1
                 print(backend, 'sandboxed HTML, CSS, streaming, favicon, RTL, links and cache checks passed')
         finally:

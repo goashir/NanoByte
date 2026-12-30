@@ -3,6 +3,9 @@
 #include "../src/ui/flex_layout.h"
 #include "../src/ui/document_graphics.h"
 #include "../src/engine/network.h"
+#include "../src/engine/css_values.h"
+#include "../src/engine/markup.h"
+#include "../src/ui/grid_layout.h"
 
 bool checkTableLayout(const web::Document& doc){
     if(!web::documentGraphics().init())return false;
@@ -492,4 +495,48 @@ bool checkPositionLayout(const web::Document& doc){
         return origin&&closeEnough(inlineBox->x-origin->left,5)&&closeEnough(inlineBox->y-origin->top,-4);
     }
     return false;
+}
+
+bool checkResponsiveLayout(const web::Document& doc,bool narrow){
+    using namespace web;
+    auto approx=[](float a,float b){return std::abs(a-b)<.05f;};
+    auto expression=markup::boxLength("calc((50% - 10px) * 2 / 2 + 5vw)",16);
+    if(!expression||expression->unit!=SizeUnit::Calculated||expression->value!=-10||
+       expression->percent!=50||expression->vw!=5||markup::boxLength("calc(10px * 2px)",16)||
+       markup::boxLength("calc(10px / 0)",16))return false;
+    const markup::MediaViewport viewport{540,800,2};
+    if(!markup::matchesMedia("screen and (400px <= width < 620px) and (orientation: portrait)",viewport)||
+       !markup::matchesMedia("(min-resolution: 192dpi) and (max-aspect-ratio: 1/1)",viewport)||
+       markup::matchesMedia("print, (height < 600px)",viewport)||
+       markup::matchesMedia("not screen and (width > 600px)",{800,600,1}))return false;
+
+    GridLayout dense;
+    dense.columns.explicitCount=3;dense.dense=true;
+    dense.slots.resize(3);
+    dense.slots[0].column=1;dense.slots[0].row=0;
+    dense.slots[1].columns=2;
+    dense.place();
+    if(dense.slots[1].row!=1||dense.slots[2].row!=0||dense.slots[2].column!=0)return false;
+
+    Layout layout;
+    const float width=narrow?540.f:800.f,height=narrow?800.f:600.f;
+    layout.build(doc,width,height,1,nullptr);
+    auto find=[&](std::wstring_view id)->const Box*{
+        for(const auto& box:layout.boxes)if(doc.read(box.style->elementId)==id)return &box;
+        return nullptr;
+    };
+    auto grid=find(L"responsive"),side=find(L"side"),main=find(L"main"),foot=find(L"foot");
+    if(!grid||!side||!main||!foot||!grid->style->grid.container)return false;
+    const float gridWidth=narrow?500.f:320.f;
+    if(!approx(grid->width,gridWidth)||!approx(side->x,grid->x)||
+       !approx(side->width,narrow?gridWidth:100)||!approx(main->x-grid->x,narrow?0:120)||
+       !approx(main->y-grid->y,narrow?46:0)||!approx(foot->y-grid->y,narrow?92:50)||
+       !approx(foot->width,gridWidth)||!approx(grid->height,narrow?128:100))return false;
+    auto calc=find(L"calc"),fit=find(L"fit"),fitA=find(L"fit-a"),fitB=find(L"fit-b");
+    if(!calc||!fit||!fitA||!fitB||!approx(calc->width,narrow?277:422)||
+       !approx(calc->height,narrow?92:65)||!approx(calc->padding[0],narrow?7:0)||!approx(calc->margin[3],narrow?9:0)||
+       calc->style->color!=(narrow?0xffc02020:0xff204080)||
+       !approx(fitA->width,155)||!approx(fitB->x-fit->x,165))return false;
+    auto inlined=find(L"inline-grid");
+    return inlined&&inlined->style->grid.inlineContainer&&approx(inlined->width,60);
 }

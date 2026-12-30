@@ -184,6 +184,8 @@ std::optional<FontVariantState> parseFontVariant(Name raw,unsigned allowed){
 }
 
 std::optional<BoxLength> boxLength(Name raw,int em,bool negative){
+    raw=trim(raw);
+    if(raw.starts_with("calc("))return calculatedLength(raw,em);
     if(raw.empty())return {};
     if(raw.front()=='+'){
         raw.remove_prefix(1);

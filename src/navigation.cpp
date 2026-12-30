@@ -238,7 +238,11 @@ void startLoading(HWND w){
         t.requestBody.clear();
         const float imageDensity=(dpi/96.f)*(t.zoom/100.f);
         const float imageViewport=std::max(1.f,width/imageDensity);
-        t.worker=web::launch(t.uid,t.location,network,imageDensity,imageViewport);
+        RECT client{};
+        GetClientRect(w,&client);
+        const int contentTop=full?0:header?px(bookmarksBar?128:96):0;
+        const float imageViewportHeight=std::max(1.f,(client.bottom-contentTop)/imageDensity);
+        t.worker=web::launch(t.uid,t.location,network,imageDensity,imageViewport,imageViewportHeight);
         if(!t.worker){
             t.load={};t.crashed=true;
             browser().events.emit({EventType::Crashed,t.uid});

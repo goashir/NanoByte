@@ -62,20 +62,21 @@ struct Parser::State {
     std::string url,mime,preamble;
     std::wstring plain;
     float density=1.f;
-    float viewportWidth=1280.f;
+    float viewportWidth=1280.f,viewportHeight=720.f;
     bool html=false,complete=false;
     lxb_html_document_t* doc=nullptr;
-    std::unordered_map<const lxb_css_stylesheet_t*,std::wstring> sheetBases;
+    SheetInputs sheetInputs;
     std::unordered_map<const lxb_dom_node_t*,std::uint32_t> domIds;
     std::uint32_t nextDomId=1;
-    struct SheetLink {size_t index;std::wstring href;};
+    struct SheetLink {size_t index;std::wstring href;std::string media;};
     std::vector<SheetLink> links;
     const lxb_encoding_data_t* encoding=nullptr;
     lxb_encoding_decode_t decoder{};
     lxb_codepoint_t buffer[4096]{},replacement=0xfffd;
-    State(std::wstring_view address,std::wstring_view type,float scale,float width):url(utf8(address)),mime(lower(utf8(type))),
+    State(std::wstring_view address,std::wstring_view type,float scale,float width,float height):url(utf8(address)),mime(lower(utf8(type))),
         density(std::isfinite(scale)?std::clamp(scale,.25f,16.f):1.f),
-        viewportWidth(std::isfinite(width)?std::clamp(width,1.f,32768.f):1280.f){
+        viewportWidth(std::isfinite(width)?std::clamp(width,1.f,32768.f):1280.f),
+        viewportHeight(std::isfinite(height)?std::clamp(height,1.f,32768.f):720.f){
         html=mime.substr(0,mime.find_first_of("; \t"))=="text/html";
     }
     ~State(){
@@ -98,9 +99,9 @@ struct Parser::State {
             auto media=lower(attr(e,"media"));
             if(!relContains(e,"stylesheet")||relContains(e,"alternate")||
                lxb_dom_element_has_attribute(e,bytes("disabled"),8)||
-               !matchesMedia(media,viewportWidth))continue;
+               (media=="print"||media=="speech"||media=="not all"))continue;
             auto href=urls.target(attr(e,"href"));
-            if(!href.empty())links.push_back({index,std::move(href)});
+            if(!href.empty())links.push_back({index,std::move(href),std::move(media)});
         }
     }
     void cascade(const Sheets& sheets){
@@ -115,7 +116,7 @@ struct Parser::State {
             auto sheet=lxb_css_stylesheet_create(css->memory);
             if(!sheet)throw std::bad_alloc();
             if(lxb_css_stylesheet_parse(sheet,css->parser,bytes(data),data.size()))continue;
-            sheetBases.emplace(sheet,links[i].href);
+            sheetInputs.emplace(sheet,SheetInput{links[i].href,links[i].media,std::string(data)});
             auto position=std::min(links[i].index+inserted,lexbor_array_length(css->stylesheets));
             if(lexbor_array_insert(css->stylesheets,position,sheet))throw std::bad_alloc();
             ++inserted;
@@ -201,12 +202,13 @@ struct Parser::State {
         return last||(doc&&doc->body);
     }
 };
-Parser::Parser(std::wstring_view url,std::wstring_view mime,float density,float viewportWidth):
-    state(std::make_unique<State>(url,mime,density,viewportWidth)){}
+Parser::Parser(std::wstring_view url,std::wstring_view mime,float density,float viewportWidth,float viewportHeight):
+    state(std::make_unique<State>(url,mime,density,viewportWidth,viewportHeight)){}
 Parser::~Parser()=default;
 bool Parser::feed(std::string_view chunk,bool last){return state->feed(chunk,last);}
 void Parser::apply(const Sheets& sheets){if(!state->links.empty())state->cascade(sheets);}
-void Parser::setViewport(float density,float viewportWidth){
+void Parser::setViewport(float density,float viewportWidth,float viewportHeight){
+    state->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
     state->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     state->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
 }
@@ -218,8 +220,8 @@ void Parser::snapshot(Packet& output){
     output.meta.encoding=writer.put(wide(reinterpret_cast<const char*>(state->encoding->name)));
     output.meta.pendingStyles=unsigned(state->links.size());
     for(size_t i=0;i<state->links.size();++i)output.meta.sheets[i]=writer.putUrl(state->links[i].href);
-    if(state->html)buildSnapshot(output,state->doc,state->url,state->density,state->viewportWidth,
-                                 state->sheetBases,state->domIds,state->nextDomId);
+    if(state->html)buildSnapshot(output,state->doc,state->url,{state->viewportWidth,state->viewportHeight,state->density},
+                                 state->sheetInputs,state->domIds,state->nextDomId);
     else {
         Item text;
         text.text=writer.put(state->plain);
