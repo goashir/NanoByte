@@ -231,7 +231,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     }else if(dir=="auto")item.flags|=AutoDirection;
     if(lxb_dom_element_has_attribute(e,bytes("hidden"),6))result.hidden=true;
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
-        "div","p","pre","ul","ol","li","blockquote","form","hr","table","tr","th","td","caption","figure","figcaption","details","summary","address"};
+        "div","p","pre","ul","ol","li","blockquote","form","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
     item.listStyle=parent.listStyle;
     result.listItem=tag=="li";
@@ -262,6 +262,35 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.flags|=Center;
         item.margin[2]=4;
     }
+    if(tag=="input"||tag=="textarea"||tag=="select"||tag=="button"){
+        item.flags|=BorderBox;
+        item.border=1;
+        item.borderColor=0xff85828a;
+        item.background=0xfffaf9fc;
+        std::fill_n(item.padding,4,5);
+        item.width={tag=="textarea"?320.f:220.f,SizeUnit::Pixels};
+        item.height={tag=="textarea"?84.f:32.f,SizeUnit::Pixels};
+        if(tag=="input"){
+            const auto type=lower(attr(e,"type"));
+            if(type=="checkbox"||type=="radio"){
+                item.width={18,SizeUnit::Pixels};
+                item.height={18,SizeUnit::Pixels};
+                std::fill_n(item.padding,4,0);
+            }else if(type=="button"||type=="submit"||type=="reset"){
+                item.flags&=~(Left|Right|AlignEnd);
+                item.flags|=Center|Bold;
+                item.width={100,SizeUnit::Pixels};
+                item.background=0xffeeeaf4;
+            }
+        }
+        if(tag=="button"){
+            item.flags&=~(Left|Right|AlignEnd);
+            item.flags|=Center|Bold;
+            item.width={100,SizeUnit::Pixels};
+            item.background=0xffeeeaf4;
+        }
+    }
+    if(tag=="textarea")item.flags|=Pre;
     if(tag=="body")std::fill_n(item.margin,4,8);
     if(tag=="p"||tag=="pre"||tag=="blockquote")item.margin[0]=item.margin[2]=8;
     if(tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6'){

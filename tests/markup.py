@@ -84,6 +84,13 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<li value=9>نهم<li>دهم</ol>'
                     '<ol reversed type=A dir=ltr><li>First<li>Second</ol>'
                     '<ol reversed dir=ltr><li>Two<li>One</ol>').encode()
+        elif self.path == '/forms':
+            body = ('<html><form><input value="nanobyte">'
+                    '<input type=password value=secret>'
+                    '<input type=checkbox checked><input type=radio>'
+                    '<textarea>first line\nsecond line</textarea>'
+                    '<select><option>Red<option selected>Blue</select>'
+                    '<button>Send</button></form></html>').encode()
         elif self.path == '/logical':
             body = ('<style>'
                     '.sample {margin-inline:12px 26px;padding-inline-start:19px;'

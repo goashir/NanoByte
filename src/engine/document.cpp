@@ -186,6 +186,17 @@ struct Tree {
         auto style=compute(writer,e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
+        if(name=="input"){
+            const auto type=lower(attr(e,"type"));
+            if(type=="hidden")return;
+            if(type=="checkbox")item.control=Control::Checkbox;
+            else if(type=="radio")item.control=Control::Radio;
+            else if(type=="button"||type=="submit"||type=="reset")item.control=Control::Button;
+            else item.control=Control::Text;
+            if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked;
+        }else if(name=="textarea")item.control=Control::TextArea;
+        else if(name=="select")item.control=Control::Select;
+        else if(name=="button")item.control=Control::Button;
         if(item.flags&TableCell)
             item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"colspan"),1),1LL,64LL));
         ListCounter local{};
@@ -217,13 +228,35 @@ struct Tree {
             if(!writer.emit(item))return;
             atStart=true;space=false;
         }
+        if(name=="input"){
+            auto value=attr(e,"value");
+            if(value.empty())value=attr(e,"placeholder");
+            if(item.control==Control::Text&&value.size()<=4096){
+                auto rendered=wide(value);
+                if(lower(attr(e,"type"))=="password")std::fill(rendered.begin(),rendered.end(),L'\u2022');
+                Item text=item;text.kind=Kind::Text;text.text=writer.put(rendered);
+                if(text.text.length)writer.emit(text);
+            }
+        }
         if(name=="img"){
             auto alt=attr(e,"alt");
             if(!alt.empty()){
                 item.kind=Kind::Text;item.text=writer.put(wide(alt));writer.emit(item);
             }
         }
-        for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1,list);
+        if(name=="select"){
+            lxb_dom_node_t* first=nullptr;
+            lxb_dom_node_t* chosen=nullptr;
+            for(auto child=node->first_child;child;child=child->next){
+                if(child->type!=LXB_DOM_NODE_TYPE_ELEMENT||child->local_name!=LXB_TAG_OPTION)continue;
+                if(!first)first=child;
+                auto option=lxb_dom_interface_element(child);
+                if(lxb_dom_element_has_attribute(option,bytes("selected"),8)){chosen=child;break;}
+            }
+            if(!chosen)chosen=first;
+            if(chosen)for(auto child=chosen->first_child;child&&!m.limited;child=child->next)
+                walk(child,item,depth+1,list);
+        }else for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1,list);
         if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=true;space=false;}
     }
 };

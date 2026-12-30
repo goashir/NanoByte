@@ -276,10 +276,38 @@ struct Layout {
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             if(s.background)if(auto b=brush(s.background))target->FillRectangle(rect,b);
-            if(s.border)if(auto b=brush(s.borderColor)){
-                float half=s.border*.5f;
-                rect.left+=half;rect.right-=half;rect.top+=half;rect.bottom-=half;
-                target->DrawRectangle(rect,b,float(s.border));
+            if(s.border){
+                if(auto b=brush(s.borderColor)){
+                    if(s.control==Control::Radio){
+                        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f),
+                            std::max(0.f,box.width*.5f-float(s.border)*.5f),
+                            std::max(0.f,box.height*.5f-float(s.border)*.5f)),b,float(s.border));
+                    }else{
+                        float half=s.border*.5f;
+                        rect.left+=half;rect.right-=half;rect.top+=half;rect.bottom-=half;
+                        target->DrawRectangle(rect,b,float(s.border));
+                    }
+                }
+            }
+            if(s.control==Control::Checkbox&&(s.flags&Checked)){
+                if(auto b=brush(s.color)){
+                    auto x=box.x+box.width*.22f,y=box.y+box.height*.52f;
+                    target->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),b,2);
+                    target->DrawLine(D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),
+                                     D2D1::Point2F(box.x+box.width*.8f,box.y+box.height*.25f),b,2);
+                }
+            }else if(s.control==Control::Radio&&(s.flags&Checked)){
+                if(auto b=brush(s.color)){
+                    auto center=D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f);
+                    target->FillEllipse(D2D1::Ellipse(center,std::max(2.f,box.width*.24f),std::max(2.f,box.height*.24f)),b);
+                }
+            }else if(s.control==Control::Select){
+                if(auto b=brush(0xff5b5662)){
+                    auto right=(s.flags&Rtl)?box.x+12:box.x+box.width-12;
+                    auto center=box.y+box.height*.5f;
+                    target->DrawLine(D2D1::Point2F(right-4,center-2),D2D1::Point2F(right,center+2),b,1.5f);
+                    target->DrawLine(D2D1::Point2F(right,center+2),D2D1::Point2F(right+4,center-2),b,1.5f);
+                }
             }
         }
         for(auto& box:boxes){
@@ -336,6 +364,26 @@ bool checkTableLayout(const web::Document& doc){
            cells[2]->x>cells[3]->x&&cells[2]->y==cells[3]->y&&cells[2]->height==cells[3]->height&&
            cells[2]->height>cells[0]->height&&cells[4]->width==480&&
            cells[4]->y>=cells[2]->y+cells[2]->height&&cells[5]->x<cells[6]->x;
+}
+bool checkFormControls(const web::Document& doc){
+    if(!web::graphics.init())return false;
+    web::Layout layout;
+    layout.build(doc,800,600,1,nullptr);
+    std::vector<const web::Box*> controls;
+    for(const auto& box:layout.boxes)if(box.style->control!=web::Control::None)controls.push_back(&box);
+    if(controls.size()!=7)return false;
+    auto hasText=[&](std::wstring_view value){
+        return std::any_of(doc.items.begin(),doc.items.end(),[&](const auto& item){
+            return item.kind==web::Kind::Text&&doc.read(item.text)==value;
+        });
+    };
+    return controls[0]->style->control==web::Control::Text&&controls[0]->width==220&&hasText(L"nanobyte")&&
+           controls[1]->style->control==web::Control::Text&&hasText(L"••••••")&&!hasText(L"secret")&&
+           controls[2]->style->control==web::Control::Checkbox&&(controls[2]->style->flags&web::Checked)&&controls[2]->width==18&&
+           controls[3]->style->control==web::Control::Radio&&!(controls[3]->style->flags&web::Checked)&&
+           controls[4]->style->control==web::Control::TextArea&&controls[4]->width==320&&hasText(L"first line\nsecond line")&&
+           controls[5]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
+           controls[6]->style->control==web::Control::Button&&hasText(L"Send");
 }
 bool checkViewportSizing(const web::Document& doc){
     if(!web::graphics.init())return false;
