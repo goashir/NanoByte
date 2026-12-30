@@ -233,11 +233,17 @@ if(options.starts_with(L"--markup=")){
     if(empty.hits||empty.misses)return 132;
     auto original=std::find_if(tabs.begin(),tabs.end(),[&](auto& tab){return tab.uid==originalId;});
     closeTab(w,int(original-tabs.begin()));
+    if(GetFocus()!=edit)return 170;
     newTab(w,true);
     auto reopened=wait();
     if(!reopened||text(*reopened)!=L"After the old HTML limit")return 133;
     auto restored=net::cacheSnapshot(tabs[active].cache);
     if(restored.hits!=counts.hits+1||restored.misses!=counts.misses)return 134;
+    auto loadedId=tabs[active].uid;
+    newTab(w);
+    if(GetFocus()!=edit)return 171;
+    closeTab(w,active);
+    if(tabs[active].uid!=loadedId||GetFocus()!=w||inputText()!=tabs[active].address)return 172;
     auto waitError=[&]{
         for(int i=0;i<800;++i){
             tickLoads(w,GetTickCount64());

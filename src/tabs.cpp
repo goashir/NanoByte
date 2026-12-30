@@ -86,7 +86,9 @@ void sleepTab(HWND w,int i){
     t.back.shrink_to_fit(); t.forward.shrink_to_fit();
     refresh(w);
 }
-void activate(HWND w,int index){
+namespace {
+enum class TabFocus { Address, Content };
+void activateTab(HWND w,int index,TabFocus focus){
     permissions::dismiss();
     auto& serial=browser().activity;
     tabs[index].used=++serial;
@@ -118,13 +120,20 @@ void activate(HWND w,int index){
     follow=true;
     reveal(w,true);
     hover=-1;
+    if(focus==TabFocus::Content)SetFocus(w);
     auto value=tabs[active].address;
     SetWindowText(edit,value.c_str());
     syncing=false;
     if(waking) reloadPage(w);
-    SetFocus(edit);
-    SendMessage(edit,EM_SETSEL,0,-1);
+    if(focus==TabFocus::Address){
+        SetFocus(edit);
+        SendMessage(edit,EM_SETSEL,0,-1);
+    }
     refresh(w);
+}
+}
+void activate(HWND w,int index){
+    activateTab(w,index,TabFocus::Address);
 }
 void newTab(HWND w,bool reopen,bool priv){
     if(reopen && closed.empty()) return;
@@ -188,7 +197,7 @@ void closeTab(HWND w,int index){
     if(!freeze) animate(w);
     else first=std::min(first,count()-1);
     if(std::none_of(tabs.begin(),tabs.end(),[](auto& t){ return t.privateMode; })) {browser().privateMarks.clear();clearPrivateTree();net::clear(true);}
-    if(index==active) activate(w,mostRecent(std::min(active,count()-1)));
+    if(index==active) activateTab(w,mostRecent(std::min(active,count()-1)),TabFocus::Content);
     else {
         if(index<active) --active;
         hover=-1;
