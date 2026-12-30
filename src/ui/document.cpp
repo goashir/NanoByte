@@ -1083,6 +1083,36 @@ bool keyboardFocusable(const web::Item& item){
            item.control==web::Control::Select||
            (item.control==web::Control::Button&&(item.flags&(web::Submit|web::Reset)));
 }
+bool sameRadioGroup(const web::Document& doc,unsigned a,unsigned b){
+    if(a>=doc.items.size()||b>=doc.items.size())return false;
+    const auto& first=doc.items[a];
+    const auto& second=doc.items[b];
+    if(first.kind!=web::Kind::Open||second.kind!=web::Kind::Open||
+       first.control!=web::Control::Radio||second.control!=web::Control::Radio||first.formId!=second.formId)return false;
+    auto name=doc.read(first.name);
+    return !name.empty()&&name==doc.read(second.name);
+}
+std::vector<unsigned> formTabTargets(const web::Document& doc){
+    std::vector<unsigned> targets;
+    std::unordered_map<std::wstring,size_t> radioGroups;
+    std::vector<bool> selected;
+    for(unsigned i=0;i<doc.items.size();++i){
+        const auto& item=doc.items[i];
+        if(!keyboardFocusable(item))continue;
+        auto name=item.control==web::Control::Radio?doc.read(item.name):std::wstring_view{};
+        if(name.empty()){targets.push_back(i);selected.push_back(false);continue;}
+        std::wstring key=std::to_wstring(item.formId);
+        key.push_back(L'\0');
+        key.append(name);
+        auto [group,inserted]=radioGroups.emplace(std::move(key),targets.size());
+        if(inserted){targets.push_back(i);selected.push_back(false);}
+        if((item.flags&web::Checked)&&!selected[group->second]){
+            targets[group->second]=i;
+            selected[group->second]=true;
+        }
+    }
+    return targets;
+}
 bool ensureFocusedControlVisible(HWND window,web::Document& doc,int index){
     if(!doc.layout){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
     if(!doc.layout||index<0||size_t(index)>=doc.items.size())return false;
@@ -1132,23 +1162,37 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(!tabs[active].response||!tabs[active].response->document)return false;
     auto& doc=*tabs[active].response->document;
     if(key==VK_TAB){
-        int next=-1;
-        if(backwards){
-            for(int i=int(doc.items.size())-1;i>=0;--i){
-                if(!keyboardFocusable(doc.items[size_t(i)]))continue;
-                if(doc.focusedControl==~0u||unsigned(i)<doc.focusedControl){next=i;break;}
-            }
-        }else{
-            for(size_t i=0;i<doc.items.size();++i){
-                if(!keyboardFocusable(doc.items[i]))continue;
-                if(doc.focusedControl==~0u||unsigned(i)>doc.focusedControl){next=int(i);break;}
-            }
-        }
-        return next>=0&&focusFormControl(window,next);
+        auto targets=formTabTargets(doc);
+        if(targets.empty())return false;
+        auto current=std::find_if(targets.begin(),targets.end(),[&](unsigned target){
+            return target==doc.focusedControl||sameRadioGroup(doc,target,doc.focusedControl);
+        });
+        if(doc.focusedControl==~0u)return focusFormControl(window,int(backwards?targets.back():targets.front()));
+        if(current==targets.end())return false;
+        if(backwards){if(current==targets.begin())return false;--current;}
+        else {if(current+1==targets.end())return false;++current;}
+        return focusFormControl(window,int(*current));
     }
     if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
     const auto& item=doc.items[doc.focusedControl];
     if(!keyboardFocusable(item))return false;
+    if(item.control==web::Control::Radio&&
+       (key==VK_LEFT||key==VK_RIGHT||key==VK_UP||key==VK_DOWN)&&!doc.read(item.name).empty()){
+        std::vector<unsigned> group;
+        for(unsigned i=0;i<doc.items.size();++i)
+            if(keyboardFocusable(doc.items[i])&&sameRadioGroup(doc,doc.focusedControl,i))group.push_back(i);
+        if(group.empty())return false;
+        bool previous=key==VK_LEFT||key==VK_UP;
+        if((key==VK_LEFT||key==VK_RIGHT)&&(item.flags&web::Rtl))previous=!previous;
+        auto at=std::find(group.begin(),group.end(),doc.focusedControl);
+        if(at==group.end())return false;
+        auto position=size_t(at-group.begin());
+        auto next=previous?(position+group.size()-1)%group.size():(position+1)%group.size();
+        activateFormControl(int(group[next]));
+        focusFormControl(window,int(group[next]));
+        InvalidateRect(window,nullptr,FALSE);
+        return true;
+    }
     if(key==VK_SPACE&&(item.control==web::Control::Checkbox||item.control==web::Control::Radio)){
         if(activateFormControl(int(doc.focusedControl))){InvalidateRect(window,nullptr,FALSE);return true;}
     }
