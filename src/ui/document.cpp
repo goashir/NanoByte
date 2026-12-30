@@ -329,6 +329,23 @@ struct Layout {
         }
         return value.Get();
     }
+    void paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F rect){
+        if(!style.backgroundImage.length)return;
+        auto url=std::wstring(doc.read(style.backgroundImage));
+        if(auto fragment=url.find(L'#');fragment!=url.npos)url.resize(fragment);
+        auto bitmap=imageBitmaps.find(url);
+        if(bitmap==imageBitmaps.end())return;
+        if(style.backgroundRepeat){
+            if(auto tiled=backgroundBrush(url))graphics.target->FillRectangle(rect,tiled);
+            return;
+        }
+        auto target=graphics.target.Get();
+        auto size=bitmap->second->GetSize();
+        target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
+        target->DrawBitmap(bitmap->second.Get(),D2D1::RectF(rect.left,rect.top,rect.left+size.width,rect.top+size.height),
+                           1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        target->PopAxisAlignedClip();
+    }
     void fillBackground(const Item& style,D2D1_RECT_F rect){
         auto target=graphics.target.Get();
         if(style.backgroundKind==BackgroundKind::LinearGradient){
@@ -601,11 +618,7 @@ struct Layout {
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             if(s.backgroundKind==BackgroundKind::LinearGradient||s.background)fillBackground(s,rect);
-            if(s.backgroundImage.length){
-                auto url=std::wstring(doc.read(s.backgroundImage));
-                if(auto fragment=url.find(L'#');fragment!=url.npos)url.resize(fragment);
-                if(auto image=backgroundBrush(url))target->FillRectangle(rect,image);
-            }
+            paintBackgroundImage(doc,s,rect);
             if(s.image.length||s.imageAlt.length){
                 auto url=std::wstring(doc.read(s.image));
                 auto imageRect=D2D1::RectF(box.x+s.border+s.padding[3],box.y+s.border+s.padding[0],
@@ -749,11 +762,7 @@ struct Layout {
                 auto borderBox=D2D1::RectF(outer.left+run.item->margin[3],outer.top+run.item->margin[0],
                     outer.right-run.item->margin[1],outer.bottom-run.item->margin[2]);
                 if(run.item->backgroundKind==BackgroundKind::LinearGradient||run.item->background)fillBackground(*run.item,borderBox);
-                if(run.item->backgroundImage.length){
-                    auto background=std::wstring(doc.read(run.item->backgroundImage));
-                    if(auto fragment=background.find(L'#');fragment!=background.npos)background.resize(fragment);
-                    if(auto image=backgroundBrush(background))target->FillRectangle(borderBox,image);
-                }
+                paintBackgroundImage(doc,*run.item,borderBox);
                 auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
                     outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
                 auto url=std::wstring(doc.read(run.item->image));

@@ -463,18 +463,31 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}
             }
         }
-        else if(key=="background"&&value.starts_with("linear-gradient("))linearGradient(rule.value,item,true);
+        else if(key=="background"&&value.starts_with("linear-gradient(")){
+            if(linearGradient(rule.value,item,true))item.backgroundRepeat=true;
+        }
         else if(key=="background"&&value.starts_with("url(")){
             if(auto reference=cssUrl(rule.value)){
                 auto image=writer.putUrlReference(*reference);
-                if(image.length){item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;}
+                if(image.length){item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;item.backgroundRepeat=true;}
             }
         }
+        else if(key=="background-repeat"){
+            if(value=="repeat")item.backgroundRepeat=true;
+            else if(value=="no-repeat")item.backgroundRepeat=false;
+        }
         else if(key=="background-color")item.background=color(value,item.background);
+        else if(key=="background"&&value=="none"){
+            item.backgroundKind=BackgroundKind::Solid;
+            item.background=0;
+            item.backgroundImage={};
+            item.backgroundRepeat=true;
+        }
         else if(key=="background"){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=color(value,item.background);
             item.backgroundImage={};
+            item.backgroundRepeat=true;
         }
         else if(key=="object-fit"){
             if(value=="contain")item.objectFit=ObjectFit::Contain;
