@@ -10,6 +10,8 @@
 #include <unordered_set>
 #include <limits>
 
+namespace {bool parseFiniteNumber(std::wstring_view,double&);}
+
 namespace web {
 using Microsoft::WRL::ComPtr;
 namespace {
@@ -136,6 +138,46 @@ std::wstring displayText(const Document& doc,const Item& item){
     if(current->second.empty()&&(item.flags&Placeholder)&&item.controlId<doc.items.size())
         return std::wstring(doc.read(doc.items[item.controlId].placeholder));
     return current->second;
+}
+RangeState rangeParameters(const Document& doc,const Item& item){
+    RangeState state;
+    double value=0;
+    if(::parseFiniteNumber(doc.read(item.minValue),value))state.minimum=value;
+    if(::parseFiniteNumber(doc.read(item.maxValue),value))state.maximum=value;
+    if(state.maximum<=state.minimum){
+        state.maximum=std::nextafter(state.minimum,std::numeric_limits<double>::infinity());
+        if(!std::isfinite(state.maximum)){
+            state.maximum=state.minimum;
+            state.minimum=std::nextafter(state.maximum,-std::numeric_limits<double>::infinity());
+        }
+    }
+    auto stepText=doc.read(item.stepValue);
+    state.anyStep=stepText.size()==3&&
+        (stepText[0]==L'a'||stepText[0]==L'A')&&(stepText[1]==L'n'||stepText[1]==L'N')&&
+        (stepText[2]==L'y'||stepText[2]==L'Y');
+    if(state.anyStep){
+        auto increment=std::abs(state.maximum/100-state.minimum/100);
+        state.step=increment>0&&std::isfinite(increment)?increment:1;
+    }else if(::parseFiniteNumber(stepText,value)&&value>0)state.step=value;
+    double current=std::lerp(state.minimum,state.maximum,.5);
+    if(auto stored=doc.formValues.find(item.controlId);stored!=doc.formValues.end()){
+        if(::parseFiniteNumber(stored->second,value))current=value;
+    }else if((item.flags&HasValue)&&::parseFiniteNumber(doc.read(item.value),value))current=value;
+    current=std::clamp(current,state.minimum,state.maximum);
+    if(!state.anyStep){
+        long double steps=(static_cast<long double>(current)-state.minimum)/state.step;
+        if(std::isfinite(steps))current=double(static_cast<long double>(state.minimum)+std::round(steps)*state.step);
+    }
+    state.value=std::clamp(current,state.minimum,state.maximum);
+    return state;
+}
+std::wstring rangeNumberText(double value){
+    char buffer[64]{};
+    auto result=std::to_chars(buffer,buffer+sizeof(buffer),value,std::chars_format::general);
+    if(result.ec!=std::errc{})return L"0";
+    std::wstring text;
+    for(auto at=buffer;at!=result.ptr;++at)text+=wchar_t(*at);
+    return text;
 }
 Document* editingDocument(){
     auto tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& candidate){return candidate.uid==formEditorTab;});
@@ -406,6 +448,23 @@ struct Layout {
                     auto center=D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f);
                     target->FillEllipse(D2D1::Ellipse(center,std::max(2.f,box.width*.24f),std::max(2.f,box.height*.24f)),b);
                 }
+            }else if(s.control==Control::Range){
+                auto state=rangeState(doc,s);
+                float left=box.x+8.f,right=std::max(left+1.f,box.x+box.width-8.f);
+                float center=box.y+box.height*.5f;
+                double scale=std::max({1.0,std::abs(state.minimum),std::abs(state.maximum)});
+                double low=state.minimum/scale,high=state.maximum/scale;
+                double ratio=high>low?(state.value/scale-low)/(high-low):0.0;
+                float progress=float(std::clamp(ratio,0.0,1.0));
+                float thumb=left+(right-left)*std::clamp(progress,0.f,1.f);
+                auto trackColor=s.flags&Disabled?0xff77737b:0xff5b5662;
+                auto fillColor=s.flags&Disabled?0xff77737b:0xff9b6bff;
+                if(auto b=brush(trackColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(right,center),b,4);
+                if(auto b=brush(fillColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(thumb,center),b,4);
+                if(auto b=brush(s.flags&Disabled?0xffb0adb5:0xffeeeaf4))
+                    target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b);
+                if(auto b=brush(fillColor))
+                    target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b,1.5f);
             }else if(s.control==Control::Select){
                 if(auto b=brush(0xff5b5662)){
                     auto right=(s.flags&Rtl)?box.x+12:box.x+box.width-12;
@@ -531,6 +590,25 @@ void positionFormEditor(const Tab& tab,const Layout& layout){
     int h=std::max(1,int(std::lround(target->height*layout.scale)));
     SetWindowPos(formEditor,HWND_TOP,x,y,w,h,SWP_NOACTIVATE);
 }
+}
+}
+
+namespace web {
+RangeState rangeState(const Document& doc,const Item& item){return rangeParameters(doc,item);}
+bool setRangeValue(Document& doc,const Item& item,double value){
+    auto state=rangeParameters(doc,item);
+    if(!std::isfinite(value))return false;
+    value=std::clamp(value,state.minimum,state.maximum);
+    if(!state.anyStep){
+        long double steps=(static_cast<long double>(value)-state.minimum)/state.step;
+        if(std::isfinite(steps))value=double(static_cast<long double>(state.minimum)+std::round(steps)*state.step);
+    }
+    value=std::clamp(value,state.minimum,state.maximum);
+    auto text=rangeNumberText(value);
+    auto stored=doc.formValues.find(item.controlId);
+    if(stored!=doc.formValues.end()&&stored->second==text)return false;
+    doc.formValues[item.controlId]=std::move(text);
+    return true;
 }
 }
 
@@ -1138,6 +1216,7 @@ int formControlAt(int x,int y){
         if(!(box.style->flags&web::Disabled)&&
            (control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea||
+            control==web::Control::Range||
             (control==web::Control::Button&&(box.style->flags&(web::Submit|web::Reset))))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
             return int(box.style-doc->items.data());
@@ -1162,6 +1241,7 @@ int formControlAt(int x,int y){
                 if(item.flags&web::Disabled)return -1;
                 if(control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
                    control==web::Control::Text||control==web::Control::TextArea||
+                   control==web::Control::Range||
                    (control==web::Control::Button&&(item.flags&(web::Submit|web::Reset))))return int(i);
                 if(!target.empty())return -1;
             }
@@ -1171,11 +1251,60 @@ int formControlAt(int x,int y){
     return -1;
 }
 namespace {
+int rangeDragItem=-1;
+Identity rangeDragTab=0;
+bool setRangeFromPoint(int index,int x){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document||!tab.response->document->layout||
+       index<0||size_t(index)>=tab.response->document->items.size())return false;
+    auto& doc=*tab.response->document;
+    const auto& item=doc.items[index];
+    if(item.control!=web::Control::Range)return false;
+    auto& view=*doc.layout;
+    for(const auto& box:view.boxes)if(box.style==&item){
+        float left=box.x+8.f,right=std::max(left+1.f,box.x+box.width-8.f);
+        double progress=std::clamp(double((x/view.scale-left)/(right-left)),0.0,1.0);
+        auto state=web::rangeState(doc,item);
+        web::setRangeValue(doc,item,std::lerp(state.minimum,state.maximum,progress));
+        return true;
+    }
+    return false;
+}
+}
+bool beginRangeInput(HWND window,int x,int y){
+    auto index=formControlAt(x,y);
+    if(index<0||!tabs[active].response||!tabs[active].response->document||
+       tabs[active].response->document->items[index].control!=web::Control::Range)return false;
+    if(!focusFormControl(window,index))return false;
+    rangeDragItem=index;
+    rangeDragTab=tabs[active].uid;
+    SetCapture(window);
+    setRangeFromPoint(index,x);
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+bool moveRangeInput(HWND window,int x,int){
+    if(rangeDragItem<0)return false;
+    if(tabs[active].uid!=rangeDragTab){cancelRangeInput();return false;}
+    setRangeFromPoint(rangeDragItem,x);
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+bool endRangeInput(HWND window,int x,int){
+    if(rangeDragItem<0)return false;
+    setRangeFromPoint(rangeDragItem,x);
+    rangeDragItem=-1;rangeDragTab=0;
+    if(GetCapture()==window)ReleaseCapture();
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+void cancelRangeInput(){rangeDragItem=-1;rangeDragTab=0;}
+namespace {
 bool keyboardFocusable(const web::Item& item){
     if(item.kind!=web::Kind::Open||(item.flags&web::Disabled))return false;
     return item.control==web::Control::Text||item.control==web::Control::TextArea||
            item.control==web::Control::Checkbox||item.control==web::Control::Radio||
-           item.control==web::Control::Select||
+           item.control==web::Control::Select||item.control==web::Control::Range||
            (item.control==web::Control::Button&&(item.flags&(web::Submit|web::Reset)));
 }
 bool sameRadioGroup(const web::Document& doc,unsigned a,unsigned b){
@@ -1407,6 +1536,20 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
         InvalidateRect(window,nullptr,FALSE);
         return true;
     }
+    if(item.control==web::Control::Range){
+        auto state=web::rangeState(doc,item);
+        double value=state.value;
+        if(key==VK_HOME)value=state.minimum;
+        else if(key==VK_END)value=state.maximum;
+        else if(key==VK_LEFT||key==VK_DOWN)value-=state.step;
+        else if(key==VK_RIGHT||key==VK_UP)value+=state.step;
+        else if(key==VK_PRIOR)value+=state.step*10;
+        else if(key==VK_NEXT)value-=state.step*10;
+        else return false;
+        web::setRangeValue(doc,item,value);
+        InvalidateRect(window,nullptr,FALSE);
+        return true;
+    }
     if(key==VK_SPACE&&(item.control==web::Control::Checkbox||item.control==web::Control::Radio)){
         if(activateFormControl(int(doc.focusedControl))){InvalidateRect(window,nullptr,FALSE);return true;}
     }
@@ -1564,6 +1707,10 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
         if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
         return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
     }
+    if(field.control==web::Control::Range){
+        if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
+        return std::to_wstring(web::rangeState(doc,field).value);
+    }
     if(field.control==web::Control::TextArea){
         if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
         std::wstring value;
@@ -1679,7 +1826,7 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         if(field.control==web::Control::Button&&!(field.flags&web::Submit))continue;
         if(field.control!=web::Control::Text&&field.control!=web::Control::TextArea&&
            field.control!=web::Control::Checkbox&&field.control!=web::Control::Radio&&
-           field.control!=web::Control::Select&&field.control!=web::Control::Button&&
+           field.control!=web::Control::Select&&field.control!=web::Control::Button&&field.control!=web::Control::Range&&
            field.control!=web::Control::Hidden)continue;
         if(field.control==web::Control::Select&&(field.flags&web::Multiple)){
             for(const auto& option:doc.items){
@@ -1766,7 +1913,7 @@ bool resetForm(HWND window,int resetIndex){
     hideFormEditor(window);
     for(auto& item:doc.items){
         if(item.formId!=formId)continue;
-        if(item.control==web::Control::Text||item.control==web::Control::TextArea)
+        if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range)
             doc.formValues.erase(item.controlId);
         if(item.control==web::Control::Select&&item.kind==web::Kind::Open)
             doc.formSelections.erase(item.controlId);

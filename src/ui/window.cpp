@@ -324,6 +324,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             drag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             return 0;
         }
+        if(moveRangeInput(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp)))return 0;
         if(documentSelectionActive()){
             updateDocumentSelection(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             return 0;
@@ -423,12 +424,14 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_CANCELMODE:
         if(GetCapture()==w) ReleaseCapture();
+        cancelRangeInput();
         endDocumentSelection();
         pendingDocumentLink.clear();pendingLinkContext=false;
         break;
     case WM_CAPTURECHANGED:
         toolDrag::cancel(w);
         drag::cancel(w);
+        cancelRangeInput();
         endDocumentSelection();
         pendingDocumentLink.clear();pendingLinkContext=false;
         pressed=-1;
@@ -444,6 +447,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         bool newContext=false;
         auto url=documentLink(x,y,&newContext);
         dismiss(w);
+        if(msg==WM_LBUTTONDOWN&&beginRangeInput(w,x,y))return 0;
         if(!url.empty()){
             clearDocumentSelection(w);
             if(msg==WM_MBUTTONDOWN){
@@ -513,6 +517,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             drag::finish(w,gesture);
             return 0;
         }
+        if(msg==WM_LBUTTONUP&&endRangeInput(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp)))return 0;
         if(msg==WM_LBUTTONUP&&documentSelectionActive()){
             updateDocumentSelection(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             bool selected=documentHasSelection();

@@ -278,6 +278,12 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.width={18,SizeUnit::Pixels};
                 item.height={18,SizeUnit::Pixels};
                 std::fill_n(item.padding,4,0);
+            }else if(type=="range"){
+                item.width={180,SizeUnit::Pixels};
+                item.height={24,SizeUnit::Pixels};
+                item.border=0;
+                item.background=0;
+                std::fill_n(item.padding,4,0);
             }else if(type=="button"||type=="submit"||type=="reset"){
                 item.flags&=~(Left|Right|AlignEnd);
                 item.flags|=Center|Bold;

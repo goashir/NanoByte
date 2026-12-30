@@ -15,7 +15,7 @@ using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 struct Span { unsigned start=0,length=0; };
 enum class Kind : unsigned { Open,Close,Text,Break };
-enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden };
+enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
@@ -74,6 +74,9 @@ struct Document {
         return std::wstring_view(text).substr(span.start,span.length);
     }
 };
+struct RangeState {double minimum=0,maximum=100,step=1,value=50;bool anyStep=false;};
+RangeState rangeState(const Document&,const Item&);
+bool setRangeValue(Document&,const Item&,double);
 class Parser {
     struct State;
     std::unique_ptr<State> state;

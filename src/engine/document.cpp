@@ -305,6 +305,12 @@ struct Tree {
             if(type=="hidden")item.control=Control::Hidden;
             else if(type=="checkbox")item.control=Control::Checkbox;
             else if(type=="radio")item.control=Control::Radio;
+            else if(type=="range"){
+                item.control=Control::Range;
+                item.minValue=writer.put(wide(attr(e,"min")));
+                item.maxValue=writer.put(wide(attr(e,"max")));
+                item.stepValue=writer.put(wide(attr(e,"step")));
+            }
             else if(type=="button"||type=="submit"||type=="reset"){
                 item.control=Control::Button;
                 if(type=="submit"){
