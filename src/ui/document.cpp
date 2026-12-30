@@ -16,7 +16,10 @@
 #include <optional>
 #include <vector>
 
-namespace {bool parseFiniteNumber(std::wstring_view,double&);}
+namespace {
+bool parseFiniteNumber(std::wstring_view,double&);
+bool stepNumberInput(HWND,web::Document&,unsigned,int);
+}
 
 namespace web {
 using Microsoft::WRL::ComPtr;
@@ -2539,6 +2542,9 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
     const auto& item=doc.items[doc.focusedControl];
     if(!keyboardFocusable(item))return false;
+    if(item.control==web::Control::Text&&item.textType==web::TextType::Number&&
+       (key==VK_UP||key==VK_DOWN))
+        return stepNumberInput(window,doc,doc.focusedControl,key==VK_UP?1:-1);
     if(item.control==web::Control::Select&&moveSelectSelection(doc,int(doc.focusedControl),key)){
         InvalidateRect(window,nullptr,FALSE);
         return true;
@@ -2769,6 +2775,75 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
         return {};
     }
     return {};
+}
+bool stepNumberInput(HWND window,web::Document& doc,unsigned index,int direction){
+    if(index>=doc.items.size()||!direction)return false;
+    auto& field=doc.items[index];
+    if(field.control!=web::Control::Text||field.textType!=web::TextType::Number||
+       (field.flags&(web::Disabled|web::ReadOnly)))return true;
+    auto& tab=tabs[active];
+    if(!web::formEditor||GetFocus()!=web::formEditor||web::formEditorTab!=tab.uid||
+       web::formEditorItem!=int(index))return false;
+
+    auto stepText=doc.read(field.stepValue);
+    if(stepText.size()==3&&(stepText[0]==L'a'||stepText[0]==L'A')&&
+       (stepText[1]==L'n'||stepText[1]==L'N')&&(stepText[2]==L'y'||stepText[2]==L'Y'))
+        return true;
+    double minimum=0,maximum=0,stepBase=0,step=1;
+    bool hasMinimum=parseFiniteNumber(doc.read(field.minValue),minimum);
+    bool hasMaximum=parseFiniteNumber(doc.read(field.maxValue),maximum);
+    if(hasMinimum)stepBase=minimum;
+    else if(field.flags&web::HasValue)parseFiniteNumber(doc.read(field.value),stepBase);
+    double customStep=0;
+    if(parseFiniteNumber(stepText,customStep)&&customStep>0)step=customStep;
+    if(hasMinimum&&hasMaximum&&minimum>maximum)return true;
+
+    long double base=stepBase,increment=step;
+    if(hasMinimum&&hasMaximum){
+        auto first=std::ceil((static_cast<long double>(minimum)-base)/increment);
+        auto last=std::floor((static_cast<long double>(maximum)-base)/increment);
+        if(first>last)return true;
+    }
+    auto currentText=formFieldValue(doc,field,index);
+    double parsedCurrent=0;
+    if(!currentText.empty()&&!parseFiniteNumber(currentText,parsedCurrent))parsedCurrent=0;
+    long double current=parsedCurrent;
+    auto quotient=(current-base)/increment;
+    if(!std::isfinite(quotient))return true;
+    auto nearest=std::round(quotient);
+    auto tolerance=1e-9L*std::max(1.0L,std::abs(quotient));
+    long double stepIndex;
+    if(std::abs(quotient-nearest)>tolerance)
+        stepIndex=direction>0?std::floor(quotient)+1:std::ceil(quotient)-1;
+    else stepIndex=nearest+direction;
+    long double next=base+stepIndex*increment;
+    if(hasMinimum&&next<minimum){
+        auto first=std::ceil((static_cast<long double>(minimum)-base)/increment);
+        next=base+first*increment;
+    }
+    if(hasMaximum&&next>maximum){
+        auto last=std::floor((static_cast<long double>(maximum)-base)/increment);
+        next=base+last*increment;
+    }
+    if(!std::isfinite(next)||(direction>0&&next<current)||(direction<0&&next>current))return true;
+    double value=static_cast<double>(next);
+    if(!std::isfinite(value))return true;
+    char encoded[64]{};
+    auto converted=std::to_chars(encoded,encoded+sizeof(encoded),value,std::chars_format::general);
+    if(converted.ec!=std::errc{})return true;
+    std::wstring text;
+    text.reserve(size_t(converted.ptr-encoded));
+    for(auto at=encoded;at!=converted.ptr;++at)text.push_back(wchar_t(*at));
+    if(text==currentText)return true;
+
+    doc.formValues[field.domNodeId]=text;
+    web::dirtyFormEditor=true;
+    web::syncingFormEditor=true;
+    SetWindowTextW(web::formEditor,text.c_str());
+    SendMessageW(web::formEditor,EM_SETSEL,text.size(),text.size());
+    web::syncingFormEditor=false;
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
 }
 int invalidFormField(const web::Document& doc,unsigned formId){
     for(size_t i=0;i<doc.items.size();++i){
