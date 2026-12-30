@@ -795,7 +795,7 @@ int formControlAt(int x,int y){
         if(!(box.style->flags&web::Disabled)&&
            (control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea||
-            (control==web::Control::Button&&(box.style->flags&web::Submit)))&&
+            (control==web::Control::Button&&(box.style->flags&(web::Submit|web::Reset))))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
             return int(box.style-doc->items.data());
     }
@@ -956,6 +956,32 @@ bool submitForm(HWND window,int submitIndex){
         return true;
     }
     navigate(window,std::move(url),true,std::move(method),std::move(body));
+    return true;
+}
+bool resetForm(HWND window,int resetIndex){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document)return false;
+    auto& doc=*tab.response->document;
+    if(resetIndex<0||size_t(resetIndex)>=doc.items.size())return false;
+    const auto& resetter=doc.items[resetIndex];
+    if(resetter.kind!=web::Kind::Open||resetter.control!=web::Control::Button||!(resetter.flags&web::Reset))return false;
+    if(!resetter.formId||(resetter.flags&web::Disabled))return true;
+    auto formId=resetter.formId;
+    hideFormEditor(window);
+    for(auto& item:doc.items){
+        if(item.formId!=formId)continue;
+        if(item.control==web::Control::Text||item.control==web::Control::TextArea)
+            doc.formValues.erase(item.controlId);
+        if(item.control==web::Control::Select&&item.kind==web::Kind::Open)
+            doc.formSelections.erase(item.controlId);
+        if(item.control==web::Control::Checkbox||item.control==web::Control::Radio||
+           (item.control==web::Control::Select&&(item.flags&web::SelectOption))){
+            if(item.flags&web::InitialChecked)item.flags|=web::Checked;
+            else item.flags&=~web::Checked;
+        }
+    }
+    doc.layout.reset();
+    InvalidateRect(window,nullptr,FALSE);
     return true;
 }
 bool selectFormOption(int selectIndex,int optionIndex){

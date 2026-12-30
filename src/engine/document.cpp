@@ -239,6 +239,12 @@ struct Tree {
                         item.flags|=HasValue;
                         item.value=writer.put(L"Submit");
                     }
+                }else if(type=="reset"){
+                    item.flags|=Reset;
+                    if(!lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                        item.flags|=HasValue;
+                        item.value=writer.put(L"Reset");
+                    }
                 }
             }
             else item.control=Control::Text;
@@ -251,7 +257,7 @@ struct Tree {
                 item.value=writer.put(wide(inputValue));
             }
             if(inputValue.empty()&&!inputPlaceholder.empty())item.placeholder=writer.put(wide(inputPlaceholder));
-            if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked;
+            if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked|InitialChecked;
         }else if(name=="textarea"){
             item.control=Control::TextArea;
             item.name=writer.put(wide(attr(e,"name")));
@@ -267,6 +273,7 @@ struct Tree {
             }
             auto type=lower(attr(e,"type"));
             if(type.empty()||type=="submit")item.flags|=Submit;
+            else if(type=="reset")item.flags|=Reset;
         }
         if(item.control!=Control::None){
             if(lxb_dom_element_has_attribute(e,bytes("disabled"),8))item.flags|=Disabled;
@@ -316,6 +323,9 @@ struct Tree {
                 Item text=item;text.kind=Kind::Text;text.text=writer.put(rendered);
                 if(placeholder){text.flags|=Placeholder;text.color=0xff85828a;}
                 if(text.text.length)writer.emit(text);
+            }else if(item.control==Control::Button&&(item.flags&HasValue)){
+                Item text=item;text.kind=Kind::Text;text.text=item.value;
+                if(text.text.length)writer.emit(text);
             }
         }
         if(name=="img"){
@@ -350,7 +360,7 @@ struct Tree {
                 entry.flags|=SelectOption;
                 entry.text=writer.put(wide(label));
                 entry.optionValue=writer.put(wide(value));
-                if(i==chosen){entry.flags|=Checked;selectedLabel=entry.text;}
+                if(i==chosen){entry.flags|=Checked|InitialChecked;selectedLabel=entry.text;}
                 writer.emit(entry);
             }
             if(!options.empty()&&!selected)chosen=0;

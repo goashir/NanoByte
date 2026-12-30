@@ -24,6 +24,7 @@ bool openSelectMenu(HWND,int,int,int);
 bool selectFormOption(int,int);
 bool buildFormRequest(const web::Document&,int,std::wstring&,std::wstring&,std::string&);
 bool submitForm(HWND,int);
+bool resetForm(HWND,int);
 bool openFormEditor(HWND,int);
 bool handleFormEditorCommand(HWND,WPARAM,LPARAM);
 bool isFormEditor(HWND);
