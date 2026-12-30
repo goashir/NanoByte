@@ -35,8 +35,9 @@ if(options.starts_with(L"--markup=")){
     auto body=text(*doc);
     if(body.find(L"سایت \U0001F680 © 2026")==body.npos||body.find(L"hidden_text")!=body.npos||
        body.find(L"bad_script")!=body.npos||body.find(L"سلام & درود")==body.npos)return 104;
-    bool inherited=false,box=false,heading=false,linkColor=false;
+    bool inherited=false,box=false,heading=false,linkColor=false,externalStyle=false;
     for(auto& s:doc->items){
+        if(s.kind==web::Kind::Open&&s.padding[1]==17&&s.size==28)externalStyle=true;
         if(doc->read(s.text)==L"مرورگر نانوبایت")heading=s.size==28&&s.color==0xff4c309e;
         if(!doc->read(s.link).empty()&&s.kind==web::Kind::Text)linkColor=s.color==0xff147967;
         if(doc->read(s.text).ends_with(L"قلم ضخیم"))
@@ -48,6 +49,7 @@ if(options.starts_with(L"--markup=")){
     if(!inherited)return 106;
     if(!box)return 114;
     if(!heading||!linkColor)return 115;
+    if(!externalStyle)return 161;
     for(int i=0;i<200&&tabs[active].response->waitingIcon;i++){Sleep(10);maintainEngines(w);}
     auto& pixels=tabs[active].response->icon;
     if(pixels.size()!=web::iconSide*web::iconSide||pixels[0]!=0xff43b590)return 107;
@@ -63,7 +65,8 @@ if(options.starts_with(L"--markup=")){
     for(int y=px(96);y<px(680)&&!link.y;y+=4)for(int x=20;x<width;x+=6)
         if(documentLink(x,y)==base+L"/docs/article?q=1&lang=fa"){link={x,y};break;}
     if(!link.y)return 110;
-    SendMessage(w,WM_LBUTTONDOWN,0,MAKELPARAM(link.x,link.y));
+    SendMessage(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(link.x,link.y));
+    SendMessage(w,WM_LBUTTONUP,0,MAKELPARAM(link.x,link.y));
     auto next=wait();
     if(!next||next->title!=L"خبر"||text(*next)!=L"متنسلام")return 111;
     navigate(w,base+L"/bom");
@@ -105,7 +108,7 @@ if(options.starts_with(L"--markup=")){
     for(auto& item:css->items)if(item.kind==web::Kind::Text){
         if(css->read(item.text)==L"rules")
             shorthand=item.width.value==123&&item.width.unit==web::SizeUnit::Pixels&&item.color==0xff145879&&item.background==0xff008000&&
-                      item.margin[0]==5&&item.size==19&&(item.flags&web::Italic)&&(item.flags&web::Bold)&&
+                      item.margin[0]==5&&item.size==19&&item.fontStyle==web::FontStyle::Italic&&item.fontWeight==700&&
                       css->read(item.font)==L"Tahoma";
         if(css->read(item.text)==L"second")recovery=item.color==0xff0000ff&&item.padding[0]==8;
     }
@@ -124,6 +127,30 @@ if(options.starts_with(L"--markup=")){
     auto sizing=wait();
     extern bool checkViewportSizing(const web::Document&);
     if(!sizing||!checkViewportSizing(*sizing))return 136;
+    navigate(w,base+L"/disclosure");
+    auto disclosure=wait();
+    if(!disclosure)return 162;
+    for(int i=0;i<200&&disclosure->images.empty();++i){Sleep(10);maintainEngines(w);}
+    if(!disclosure->images.contains(base+L"/photo.png"))return 163;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    bool painted=false;
+    for(int y=px(96);y<px(240)&&!painted;y+=3)for(int x=0;x<px(100);x+=3)
+        if(GetPixel(dc,x,y)==RGB(0x43,0xb5,0x90)){painted=true;break;}
+    if(!painted||!focusDocumentBoundary(w,false))return 164;
+    auto summary=disclosure->focusedControl;
+    if(summary>=disclosure->items.size()||!disclosure->items[summary].summaryElement||
+       !handleDocumentKey(w,VK_TAB,false)||disclosure->focusedControl!=summary)return 165;
+    if(!handleDocumentKey(w,VK_RETURN,false))return 166;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!handleDocumentKey(w,VK_TAB,false)||!disclosure->focusedLink)return 167;
+    POINT toggle{};
+    for(int y=px(96);y<px(200)&&!toggle.y;y+=3)
+        if(formControlAt(px(18),y)==int(summary))toggle={px(18),y};
+    if(!toggle.y)return 168;
+    SendMessage(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(toggle.x,toggle.y));
+    SendMessage(w,WM_LBUTTONUP,0,MAKELPARAM(toggle.x,toggle.y));
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!handleDocumentKey(w,VK_TAB,false)||disclosure->focusedControl!=summary)return 169;
     navigate(w,base+L"/table");
     auto table=wait();
     extern bool checkTableLayout(const web::Document&);

@@ -1614,7 +1614,9 @@ bool checkFormTextareaEditing(HWND window,web::Document& doc){
     GetWindowText(web::formEditor,initial,int(std::size(initial)));
     if(std::wstring_view(initial).find(L"first line")==std::wstring_view::npos)return false;
     constexpr wchar_t edited[]=L"typed first\r\ntyped second";
-    SetWindowText(web::formEditor,edited);
+    // Exercise a user edit. Multiline WM_SETTEXT skips EN_CHANGE.
+    SendMessage(web::formEditor,EM_SETSEL,0,-1);
+    SendMessage(web::formEditor,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(edited));
     auto changed=doc.formValues.find(nodeId);
     if(changed==doc.formValues.end()||changed->second!=edited)return false;
     SetFocus(window);
@@ -1638,24 +1640,25 @@ bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
     SendMessage(window,WM_LBUTTONUP,0,coordinates);
     if(!web::formEditor||GetFocus()!=web::formEditor||GetWindowTextLength(web::formEditor)!=0)return false;
     constexpr wchar_t edited[]=L"empty area";
-    SetWindowText(web::formEditor,edited);
+    SendMessage(web::formEditor,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(edited));
     SetFocus(window);
     auto value=doc.formValues.find(nodeId);
     return value!=doc.formValues.end()&&value->second==edited&&doc.layout==nullptr;
 }
 bool checkFormTextareaRendered(const web::Document& doc){
     if(!doc.layout)return false;
-    unsigned controlId=std::numeric_limits<unsigned>::max();
-    web::DomNodeId nodeId=0;
+    unsigned checked=0;
     for(const auto& item:doc.items)if(item.kind==web::Kind::Open&&item.control==web::Control::TextArea){
-        controlId=item.controlId;
-        nodeId=item.domNodeId;
+        auto value=doc.formValues.find(item.domNodeId);
+        if(value==doc.formValues.end())return false;
+        std::wstring rendered;
+        for(const auto& line:doc.layout->lines)for(const auto& run:line.runs)
+            if(run.item->controlId==item.controlId)
+                rendered.append(line.text,run.range.startPosition,run.range.length);
+        if(rendered!=value->second)return false;
+        ++checked;
     }
-    auto value=doc.formValues.find(nodeId);
-    if(value==doc.formValues.end())return false;
-    for(const auto& line:doc.layout->lines)for(const auto& run:line.runs)
-        if(run.item->controlId==controlId&&run.range.length==value->second.size())return true;
-    return false;
+    return checked==2;
 }
 bool checkViewportSizing(const web::Document& doc){
     if(!web::graphics.init())return false;

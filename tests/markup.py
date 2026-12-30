@@ -70,6 +70,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/last.css':
             last_css_requested.set()
             mime, body = 'text/css', b'a {color:var(--accent)} h1 {font-family:Tahoma}'
+        elif self.path == '/foreign.css':
+            mime, body = 'text/css', b'article h1 {padding-right:17px}'
         elif self.path == '/redirect.css':
             self.send_response(302)
             self.send_header('Location', '/unexpected.css')
@@ -121,6 +123,9 @@ class Site(http.server.BaseHTTPRequestHandler):
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'
                     b'padding:12px;border:2px solid red}</style><article>Box</article>')
+        elif self.path == '/disclosure':
+            body = (b'<details><summary>Show</summary><a href="/sizing">Inside</a></details>'
+                    b'<img src="/photo.png#first" width="28" height="28"><img src="/photo.png#second">')
         elif self.path == '/expanded':
             body = b'<!--' + b'x' * (300*1024) + b'--><p>After the old HTML limit</p>'
         elif self.path == '/large':
@@ -139,7 +144,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/continue':
             resume.set()
             body = b'ok'
-        elif self.path == '/mark.png':
+        elif self.path in ('/mark.png', '/photo.png'):
             mime, body = 'image/png', icon
         elif self.path == '/docs/article?q=1&lang=fa':
             mime = 'text/html'
@@ -194,8 +199,9 @@ if __name__ == '__main__':
                                env=env, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW)
                 assert hits['/start'] == hits['/continue'] == hits['/docs/article?q=1&lang=fa'] == 1
                 assert hits['/mark.png'] >= 1
+                assert hits['/photo.png'] == 1
                 assert hits['/docs/base.css'] == hits['/last.css'] == hits['/large'] == 1
-                assert not hits['/unexpected.css'] and not hits['/foreign.css']
+                assert not hits['/unexpected.css'] and hits['/foreign.css'] == 1
                 print(backend, 'sandboxed HTML, CSS, streaming, favicon, RTL, links and cache checks passed')
         finally:
             resume.set()

@@ -3,7 +3,7 @@
 **Every byte matters.**
 
 NanoByte is a lightweight native Windows browser prototype written in C++20.
-This development build fetches HTTP and HTTPS documents and renders a subset of HTML and CSS. Opening or restoring a web address can contact the site and request its same-origin stylesheets and favicon. JavaScript and device access remain unavailable.
+This development build fetches HTTP and HTTPS documents and renders a subset of HTML and CSS. Opening or restoring a web address can request images and stylesheets from other sites as well as the page and its same-origin favicon. JavaScript and device access remain unavailable.
 
 ## See NanoByte in action
 
