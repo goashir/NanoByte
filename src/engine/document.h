@@ -9,8 +9,9 @@
 
 namespace web {
 constexpr unsigned htmlLimit=1024*1024, textLimit=64*1024, iconLimit=256*1024, imageLimit=4*1024*1024;
-constexpr unsigned sheetLimit=8, sheetBytes=128*1024, domDepthLimit=160;
-constexpr unsigned resourceBuffer=htmlLimit>sheetLimit*sheetBytes?htmlLimit:sheetLimit*sheetBytes;
+constexpr unsigned sheetLimit=16, sheetBytes=128*1024, domDepthLimit=160;
+constexpr unsigned stylesheetBudget=sheetLimit*sheetBytes;
+constexpr unsigned resourceBuffer=htmlLimit>stylesheetBudget?htmlLimit:stylesheetBudget;
 using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
