@@ -44,7 +44,8 @@ enum Flags : unsigned {
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
     Checked=65536,Placeholder=131072,Password=262144,SelectOption=524288,Submit=1048576,HasValue=2097152,
     Disabled=4194304,Required=8388608,ReadOnly=16777216,InitialChecked=33554432,Reset=67108864,
-    NoValidate=134217728,Multiple=268435456,LinkNewContext=536870912,FormNewContext=1073741824
+    NoValidate=134217728,Multiple=268435456,LinkNewContext=536870912,FormNewContext=1073741824,
+    Justify=2147483648u
 };
 // No pointers, handles or native font objects cross IPC. DOM IDs are opaque and per-document.
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };

@@ -600,7 +600,7 @@ struct Layout {
         auto flush=[&]{
             if(text.empty())return;
             auto& frame=stack.back();
-            constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd;
+            constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd|Justify;
             auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
             Line line{frame.x,y,0,frame.width,flags,{},{},{}};
             // Reuse any unchanged shaped line, even after earlier DOM nodes move it.
@@ -640,6 +640,7 @@ struct Layout {
                 if(flags&AutoDirection)rtl=firstStrongRtl(text,rtl);
                 layout->SetReadingDirection(rtl?DWRITE_READING_DIRECTION_RIGHT_TO_LEFT:DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
                 if(flags&Center)layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                else if(flags&Justify)layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_JUSTIFIED);
                 else if((flags&AlignEnd)||(rtl&&(flags&Left))||(!rtl&&(flags&Right)))layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                 for(auto& run:spans){
                     auto& style=*run.item;

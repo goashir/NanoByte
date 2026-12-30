@@ -590,6 +590,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(colon==condition.npos)return false;
     auto property=lower(trim(condition.substr(0,colon)));
     auto value=lower(trim(condition.substr(colon+1)));
+    if(property=="text-align")return value=="left"||value=="right"||value=="center"||value=="justify"||
+        value=="start"||value=="end"||value=="inherit"||value=="initial"||value=="unset"||value=="revert";
     if(property=="overflow")return value=="visible"||value=="hidden"||value=="clip"||value=="inherit"||
         value=="initial"||value=="unset"||value=="revert";
     if(property=="display")
@@ -653,7 +655,7 @@ void Writer::indexSheets(lxb_html_document_t* doc,
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
-    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|LinkNewContext|FormNewContext);
+    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext);
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
@@ -939,9 +941,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.font=writer.put(wide(name.substr(0,80)));
         }else if(key=="text-decoration"||key=="text-decoration-line")flag(item,Underline,value.find("underline")!=value.npos);
         else if(key=="text-align"){
-            constexpr unsigned align=Left|Right|Center|AlignEnd;
+            constexpr unsigned align=Left|Right|Center|AlignEnd|Justify;
             item.flags&=~align;
             if(value=="inherit"||value=="unset")item.flags|=parent.flags&align;
+            if(value=="justify")item.flags|=Justify;
             if(value=="end")item.flags|=AlignEnd;
             if(value=="right")item.flags|=Right;
             if(value=="left")item.flags|=Left;
