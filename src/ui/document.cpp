@@ -1669,6 +1669,53 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     }else doc.previousLayout.reset();
     auto& view=tab.viewport;
     view.limit=std::max(0,int(std::ceil(layout->height*scale))+start-int(client.bottom));
+    if(tab.pendingFragmentNavigation&&doc.meta.complete){
+        auto fragmentBytes=[](std::wstring_view fragment){
+            int size=WideCharToMultiByte(CP_UTF8,0,fragment.data(),int(fragment.size()),nullptr,0,nullptr,nullptr);
+            std::string input(std::max(0,size),0);
+            if(size)WideCharToMultiByte(CP_UTF8,0,fragment.data(),int(fragment.size()),input.data(),size,nullptr,nullptr);
+            std::string decoded;
+            decoded.reserve(input.size());
+            auto hex=[](char c)->int{
+                if(c>='0'&&c<='9')return c-'0';
+                if(c>='a'&&c<='f')return c-'a'+10;
+                if(c>='A'&&c<='F')return c-'A'+10;
+                return -1;
+            };
+            for(size_t i=0;i<input.size();++i){
+                if(input[i]=='%'&&i+2<input.size()){
+                    int high=hex(input[i+1]),low=hex(input[i+2]);
+                    if(high>=0&&low>=0){decoded.push_back(char((high<<4)|low));i+=2;continue;}
+                }
+                decoded.push_back(input[i]);
+            }
+            int wideSize=MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),nullptr,0);
+            std::wstring result(std::max(0,wideSize),0);
+            if(wideSize)MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),result.data(),wideSize);
+            return result;
+        };
+        auto target=fragmentBytes(tab.pendingFragment);
+        if(target.empty())view.offset=0;
+        else{
+            const Item* item=nullptr;
+            for(const auto& candidate:doc.items){
+                if((candidate.elementId.length&&doc.read(candidate.elementId)==target)||
+                   (candidate.namedAnchor&&candidate.name.length&&doc.read(candidate.name)==target)){
+                    item=&candidate;
+                    break;
+                }
+            }
+            if(item){
+                float targetTop=std::numeric_limits<float>::infinity();
+                for(const auto& box:layout->boxes)if(box.style==item)targetTop=std::min(targetTop,box.y);
+                for(const auto& line:layout->lines)for(const auto& run:line.runs)
+                    if(run.item==item)targetTop=std::min(targetTop,line.y);
+                if(std::isfinite(targetTop))view.offset=std::clamp(int(std::lround(targetTop*scale)),0,view.limit);
+            }
+        }
+        tab.pendingFragmentNavigation=false;
+        tab.pendingFragment.clear();
+    }
     // On wake, preserve the saved position while a short prefix is visible.
     int offset=std::min(view.limit,view.offset);
     if(doc.meta.complete)view.offset=offset;

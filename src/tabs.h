@@ -60,6 +60,8 @@ struct Tab {
     TabCacheSlot cache;
     std::vector<PermissionDecision> permissions;
     std::wstring address;
+    bool pendingFragmentNavigation=false;
+    std::wstring pendingFragment;
     bool showSound=false, muted=false, privateMode=false, googleSearch=false;
     int zoom=100;
     bool selected=false;

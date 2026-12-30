@@ -777,6 +777,11 @@ struct Tree {
         if(name=="a"){
             item.link=writer.putUrl(urls.target(attr(e,"href")));
             item.linkId=item.link.length?++linkIds:0;
+            auto anchorName=attr(e,"name");
+            if(!anchorName.empty()){
+                item.name=writer.put(wide(anchorName));
+                item.namedAnchor=true;
+            }
             if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
         }
         if(name=="img"){

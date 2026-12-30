@@ -190,6 +190,13 @@ void trim(HWND w,bool reserve){
 void startLoading(HWND w){
     auto& t=tabs[active];
     release(t);
+    if(auto fragment=t.location.find(L'#');fragment!=t.location.npos){
+        t.pendingFragmentNavigation=true;
+        t.pendingFragment=t.location.substr(fragment+1);
+    }else{
+        t.pendingFragmentNavigation=false;
+        t.pendingFragment.clear();
+    }
     // Keep the offset on reload or wake. Layout will clamp it to the new document.
     t.viewport.measuredWidth=0;
     t.viewport.wheelRemainder=0;
@@ -454,6 +461,32 @@ std::wstring searchUrl(std::wstring q){
 void navigate(HWND w,std::wstring url,bool record,std::wstring method,std::string body){
     if(url.empty()||url.size()>32767||(method!=L"GET"&&method!=L"POST")||body.size()>65536)return;
     auto& t=tabs[active];
+    auto withoutFragment=[](const std::wstring& value){
+        auto fragment=value.find(L'#');
+        return std::wstring_view(value).substr(0,fragment);
+    };
+    const auto oldFragment=t.location.find(L'#');
+    const auto newFragment=url.find(L'#');
+    const bool sameDocument=method==L"GET"&&body.empty()&&t.response&&t.response->document&&
+        (oldFragment!=t.location.npos||newFragment!=url.npos)&&
+        !withoutFragment(t.location).empty()&&withoutFragment(t.location)==withoutFragment(url);
+    if(sameDocument){
+        if(record&&url!=t.location){
+            t.back.push_back(t.location);
+            if(t.back.size()>100)t.back.erase(t.back.begin());
+            t.forward.clear();
+        }
+        t.location=url;
+        t.address=url;
+        t.pendingFragmentNavigation=true;
+        t.pendingFragment=newFragment==url.npos?L"":url.substr(newFragment+1);
+        t.googleSearch=false;
+        activate(w,active);
+        SetFocus(w);
+        InvalidateRect(w,nullptr,FALSE);
+        refresh(w);
+        return;
+    }
     if(record&&url!=t.location){
         t.back.push_back(t.location);
         if(t.back.size()>100) t.back.erase(t.back.begin());
