@@ -1,6 +1,7 @@
 #pragma once
 #include <lexbor/style/style.h>
 #include "document.h"
+#include <functional>
 #include <string_view>
 #include <unordered_map>
 
@@ -20,9 +21,11 @@ std::string utf8(std::wstring_view);
 struct Writer {
     Packet& out;
     std::unordered_map<const lxb_css_rule_t*,size_t> order{};
+    std::function<std::wstring(Name)> resolveUrl;
     void indexSheets(lxb_html_document_t*);
     Span put(std::wstring_view);
     Span putUrl(std::wstring_view);
+    Span putUrlReference(Name);
     bool emit(Item);
 };
 struct Style {

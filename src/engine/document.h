@@ -37,6 +37,7 @@ struct Item {
     BackgroundKind backgroundKind=BackgroundKind::Solid;
     unsigned gradientStart=0xff000000,gradientEnd=0xffffffff;
     float gradientAngle=180.f,gradientStartPosition=0.f,gradientEndPosition=1.f;
+    Span backgroundImage{};
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};

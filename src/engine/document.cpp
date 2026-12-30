@@ -51,6 +51,11 @@ Span Writer::putUrl(std::wstring_view url){
     if(url.size()>charLimit-out.meta.used){out.meta.limited=1;return {};}
     return put(url);
 }
+Span Writer::putUrlReference(Name reference){
+    if(!resolveUrl||reference.empty()||reference.size()>4096)return {};
+    auto url=resolveUrl(reference);
+    return url.empty()?Span{}:putUrl(url);
+}
 bool Writer::emit(Item item){
     if(out.meta.count>=itemLimit){out.meta.limited=1;return false;}
     out.items[out.meta.count++]=item;
@@ -184,7 +189,9 @@ struct Tree {
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
     Tree(Packet& packet,Name url,float density,float width):writer{packet},urls(url),
-        targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){}
+        targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){
+        writer.resolveUrl=[this](Name reference){return urls.target(reference);};
+    }
     static Name trimSize(Name value){
         while(!value.empty()&&(value.front()==' '||value.front()=='\t'||value.front()=='\r'||value.front()=='\n'||value.front()=='\f'))value.remove_prefix(1);
         while(!value.empty()&&(value.back()==' '||value.back()=='\t'||value.back()=='\r'||value.back()=='\n'||value.back()=='\f'))value.remove_suffix(1);

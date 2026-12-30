@@ -156,7 +156,21 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
     item.gradientAngle=angle;
     item.gradientStartPosition=beginPosition;
     item.gradientEndPosition=std::max(beginPosition,endPosition);
+    item.backgroundImage={};
     return true;
+}
+std::optional<Name> cssUrl(Name raw){
+    raw=trim(raw);
+    auto normalized=lower(raw);
+    if(!normalized.starts_with("url(")||!normalized.ends_with(')'))return {};
+    auto reference=trim(raw.substr(4,raw.size()-5));
+    if(reference.empty())return {};
+    if(reference.front()=='\''||reference.front()=='"'){
+        if(reference.size()<2||reference.back()!=reference.front())return {};
+        reference=reference.substr(1,reference.size()-2);
+        if(reference.empty())return {};
+    }else if(reference.find_first_of(" \t\r\n\f\"'()")!=Name::npos)return {};
+    return reference;
 }
 struct Rule {
     std::string name,value;
@@ -442,14 +456,25 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value!="contents")result.block=true;
         }else if(key=="color")item.color=color(value,parent.color);
         else if(key=="background-image"){
-            if(value=="none")item.backgroundKind=BackgroundKind::Solid;
-            else linearGradient(rule.value,item,false);
+            if(value=="none"){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage={};}
+            else if(value.starts_with("linear-gradient("))linearGradient(rule.value,item,false);
+            else if(auto reference=cssUrl(rule.value)){
+                auto image=writer.putUrlReference(*reference);
+                if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}
+            }
         }
         else if(key=="background"&&value.starts_with("linear-gradient("))linearGradient(rule.value,item,true);
+        else if(key=="background"&&value.starts_with("url(")){
+            if(auto reference=cssUrl(rule.value)){
+                auto image=writer.putUrlReference(*reference);
+                if(image.length){item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;}
+            }
+        }
         else if(key=="background-color")item.background=color(value,item.background);
         else if(key=="background"){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=color(value,item.background);
+            item.backgroundImage={};
         }
         else if(key=="object-fit"){
             if(value=="contain")item.objectFit=ObjectFit::Contain;

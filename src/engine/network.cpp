@@ -568,32 +568,40 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
         for(auto index:items){
             if(index>=page->document->items.size())continue;
             const auto& item=page->document->items[index];
-            if((item.kind!=web::Kind::Open&&item.kind!=web::Kind::Image)||!item.image.length)continue;
-            auto raw=page->document->read(item.image);
-            if(raw.empty()||raw.size()>4096)continue;
-            std::wstring url(raw.substr(0,raw.find(L'#')));
-            if(!external(url))continue;
-            if(std::any_of(page->images.begin(),page->images.end(),[&](const auto& image){return image.url==url;}))continue;
-            unsigned slot=unsigned(page->images.size());
-            if(page->images.size()>=8){
-                auto stale=std::find_if(page->images.begin(),page->images.end(),[&](const auto& image){
-                    return image.ready&&!std::any_of(page->document->items.begin(),page->document->items.end(),[&](const auto& current){
-                        if(!current.image.length)return false;
-                        auto ref=page->document->read(current.image);
-                        ref=ref.substr(0,ref.find(L'#'));
-                        return ref==image.url;
+            if(item.kind!=web::Kind::Open&&item.kind!=web::Kind::Image)continue;
+            bool full=false;
+            for(auto reference:{item.image,item.backgroundImage}){
+                if(!reference.length)continue;
+                auto raw=page->document->read(reference);
+                if(raw.empty()||raw.size()>4096)continue;
+                std::wstring url(raw.substr(0,raw.find(L'#')));
+                if(!external(url))continue;
+                if(std::any_of(page->images.begin(),page->images.end(),[&](const auto& image){return image.url==url;}))continue;
+                unsigned slot=unsigned(page->images.size());
+                if(page->images.size()>=8){
+                    auto stale=std::find_if(page->images.begin(),page->images.end(),[&](const auto& image){
+                        if(!image.ready)return false;
+                        return !std::any_of(page->document->items.begin(),page->document->items.end(),[&](const auto& current){
+                            for(auto used:{current.image,current.backgroundImage})if(used.length){
+                                auto ref=page->document->read(used);
+                                ref=ref.substr(0,ref.find(L'#'));
+                                if(ref==image.url)return true;
+                            }
+                            return false;
+                        });
                     });
-                });
-                if(stale==page->images.end())break;
-                slot=unsigned(stale-page->images.begin());
-                page->imageBytes-=std::min(page->imageBytes,stale->decodedBytes);
-                stale->url=url;
-                stale->decoded.reset();
-                stale->ready=false;
-                stale->consumed=false;
-                stale->decodedBytes=0;
-            }else page->images.push_back({url,{},false,false,0});
-            requests.emplace_back(page,url,priv,page->generation,Work::Kind::Image,0,L"GET",std::string{},slot);
+                    if(stale==page->images.end()){full=true;break;}
+                    slot=unsigned(stale-page->images.begin());
+                    page->imageBytes-=std::min(page->imageBytes,stale->decodedBytes);
+                    stale->url=url;
+                    stale->decoded.reset();
+                    stale->ready=false;
+                    stale->consumed=false;
+                    stale->decodedBytes=0;
+                }else page->images.push_back({url,{},false,false,0});
+                requests.emplace_back(page,url,priv,page->generation,Work::Kind::Image,0,L"GET",std::string{},slot);
+            }
+            if(full)break;
         }
     }
     if(requests.empty())return;

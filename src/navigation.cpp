@@ -8,8 +8,8 @@
 
 namespace {
 bool imageReferenced(const web::Document& doc,const std::wstring& url){
-    for(const auto& item:doc.items)if(item.image.length){
-        auto raw=doc.read(item.image);
+    for(const auto& item:doc.items)for(auto reference:{item.image,item.backgroundImage})if(reference.length){
+        auto raw=doc.read(reference);
         raw=raw.substr(0,raw.find(L'#'));
         if(raw==url)return true;
     }
@@ -180,7 +180,8 @@ void maintainEngines(HWND w){
         auto lazy=visibleLazyImages(doc,float(t.viewport.offset),float(std::max(0L,client.bottom-contentTop)),scale);
         std::vector<unsigned> needed;
         for(unsigned index=0;index<doc.items.size();++index)
-            if(doc.items[index].image.length&&!doc.items[index].lazyImage)needed.push_back(index);
+            if(doc.items[index].backgroundImage.length||
+               (doc.items[index].image.length&&!doc.items[index].lazyImage))needed.push_back(index);
         needed.insert(needed.end(),lazy.begin(),lazy.end());
         net::requestImages(t.response,t.privateMode,needed);
     }
@@ -231,7 +232,8 @@ void tickLoads(HWND w,web::Time now){
                         if(!doc.icon.empty())p.waitingIcon=net::requestIcon(t.response,doc.icon,t.privateMode);
                         std::vector<unsigned> eagerImages;
                         for(unsigned index=0;index<doc.items.size();++index)
-                            if(doc.items[index].image.length&&!doc.items[index].lazyImage)eagerImages.push_back(index);
+                            if(doc.items[index].backgroundImage.length||
+                               (doc.items[index].image.length&&!doc.items[index].lazyImage))eagerImages.push_back(index);
                         net::requestImages(t.response,t.privateMode,eagerImages);
                     }else if(!doc.items.empty()){
                         p.body=doc.read(doc.items.front().text);
