@@ -337,10 +337,153 @@ LinearSrgb mapToSrgbGamut(const LinearSrgb& rgb){
     }
     return clipped;
 }
-unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
+unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsigned depth=0){
     const auto normalized=lower(trim(raw));
     Name s=normalized;
+    if(depth>16)return fallback;
     if(s=="currentcolor")return currentColor;
+    if(s.starts_with("color-mix(")){
+        const auto open=s.find('(');
+        if(open==s.npos||s.back()!=')')return fallback;
+        unsigned nesting=0;
+        for(size_t i=open;i<s.size();++i){
+            if(s[i]=='(')++nesting;
+            else if(s[i]==')'){
+                if(!nesting)return fallback;
+                if(--nesting==0&&i+1!=s.size())return fallback;
+            }
+        }
+        if(nesting)return fallback;
+        const auto splitTopLevel=[](Name input,std::vector<Name>& parts){
+            size_t start=0;
+            unsigned nesting=0;
+            for(size_t i=0;i<input.size();++i){
+                if(input[i]=='(')++nesting;
+                else if(input[i]==')'){
+                    if(!nesting)return false;
+                    --nesting;
+                }else if(input[i]==','&&!nesting){
+                    parts.push_back(trim(input.substr(start,i-start)));
+                    start=i+1;
+                }
+            }
+            if(nesting)return false;
+            parts.push_back(trim(input.substr(start)));
+            return std::all_of(parts.begin(),parts.end(),[](Name part){return !part.empty();});
+        };
+        std::vector<Name> parts;
+        if(!splitTopLevel(s.substr(open+1,s.size()-open-2),parts)||parts.empty())return fallback;
+        Name space="oklab";
+        const Name method=parts.front();
+        if(method.size()>2&&method.substr(0,2)=="in"&&
+           (method[2]==' '||method[2]=='\t'||method[2]=='\r'||method[2]=='\n'||method[2]=='\f')){
+            space=trim(method.substr(2));
+            if(space!="srgb"&&space!="srgb-linear"&&space!="oklab")return fallback;
+            parts.erase(parts.begin());
+        }
+        if(parts.empty()||parts.size()>64)return fallback;
+        struct MixColor{LinearSrgb components{};double alpha=1.,weight=0.;bool hasWeight=false;};
+        std::vector<MixColor> colors;
+        colors.reserve(parts.size());
+        double specifiedTotal=0.;
+        size_t missingWeights=0;
+        constexpr unsigned invalid=0x01020304u;
+        const auto parseWeight=[](Name token)->std::optional<double>{
+            if(!token.ends_with('%'))return {};
+            token.remove_suffix(1);
+            if(token.empty())return {};
+            std::string input(token);
+            char* end=nullptr;
+            const double value=std::strtod(input.c_str(),&end);
+            if(end!=input.c_str()+input.size()||!std::isfinite(value)||value<0.||value>100.)return {};
+            return value;
+        };
+        for(Name part:parts){
+            size_t firstSpace=Name::npos,lastSpace=Name::npos;
+            unsigned parentheses=0;
+            for(size_t i=0;i<part.size();++i){
+                if(part[i]=='(')++parentheses;
+                else if(part[i]==')'){
+                    if(!parentheses)return fallback;
+                    --parentheses;
+                }else if(!parentheses&&(part[i]==' '||part[i]=='\t'||part[i]=='\r'||part[i]=='\n'||part[i]=='\f')){
+                    if(firstSpace==Name::npos)firstSpace=i;
+                    lastSpace=i;
+                }
+            }
+            if(parentheses)return fallback;
+            Name colorText=part;
+            double weight=0.;
+            bool hasWeight=false;
+            if(firstSpace!=Name::npos){
+                if(auto parsed=parseWeight(trim(part.substr(0,firstSpace)))){
+                    weight=*parsed;
+                    hasWeight=true;
+                    colorText=trim(part.substr(firstSpace+1));
+                }
+            }
+            if(!hasWeight&&lastSpace!=Name::npos){
+                const Name possible=trim(part.substr(lastSpace+1));
+                if(auto parsed=parseWeight(possible)){
+                    weight=*parsed;
+                    hasWeight=true;
+                    colorText=trim(part.substr(0,lastSpace));
+                }
+            }
+            const unsigned packed=color(colorText,invalid,currentColor,depth+1);
+            if(packed==invalid)return fallback;
+            const double alpha=double((packed>>24)&255u)/255.;
+            LinearSrgb encoded={double((packed>>16)&255u)/255.,double((packed>>8)&255u)/255.,double(packed&255u)/255.};
+            LinearSrgb linear={srgbToLinear(encoded[0]),srgbToLinear(encoded[1]),srgbToLinear(encoded[2])};
+            LinearSrgb components=space=="srgb"?encoded:space=="srgb-linear"?linear:linearSrgbToOklab(linear);
+            colors.push_back({components,alpha,weight,hasWeight});
+            if(hasWeight)specifiedTotal+=weight;
+            else ++missingWeights;
+        }
+        if(missingWeights==colors.size()){
+            for(auto& entry:colors)entry.weight=100./double(colors.size());
+        }else if(missingWeights){
+            const double fill=std::max(0.,100.-specifiedTotal)/double(missingWeights);
+            for(auto& entry:colors)if(!entry.hasWeight)entry.weight=fill;
+        }
+        double total=0.;
+        for(const auto& entry:colors)total+=entry.weight;
+        const double alphaMultiplier=std::min(total/100.,1.);
+        if(total>100.){
+            for(auto& entry:colors)entry.weight*=100./total;
+            total=100.;
+        }
+        if(total<=0.){
+            for(auto& entry:colors)entry.weight=1.;
+            total=double(colors.size());
+        }
+        double alphaSum=0.;
+        LinearSrgb premultiplied{};
+        LinearSrgb unpremultipliedFallback{};
+        for(const auto& entry:colors){
+            const double weightedAlpha=entry.weight*entry.alpha;
+            alphaSum+=weightedAlpha;
+            for(size_t channel=0;channel<3;++channel){
+                premultiplied[channel]+=entry.components[channel]*weightedAlpha;
+                unpremultipliedFallback[channel]+=entry.components[channel]*entry.weight;
+            }
+        }
+        LinearSrgb mixed{};
+        if(alphaSum>0.)for(size_t channel=0;channel<3;++channel)mixed[channel]=premultiplied[channel]/alphaSum;
+        else for(size_t channel=0;channel<3;++channel)mixed[channel]=unpremultipliedFallback[channel]/total;
+        const double alpha=std::clamp(alphaSum/total*alphaMultiplier,0.,1.);
+        LinearSrgb encoded{};
+        if(space=="srgb"){
+            encoded=mixed;
+        }else{
+            LinearSrgb linear=space=="srgb-linear"?mapToSrgbGamut(mixed):
+                mapToSrgbGamut(oklabToLinearSrgb(mixed[0],mixed[1],mixed[2]));
+            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+        }
+        auto byte=[](double value){return unsigned(std::round(std::clamp(value,0.,1.)*255.));};
+        return (unsigned(std::round(alpha*255.))<<24)|(byte(encoded[0])<<16)|
+               (byte(encoded[1])<<8)|byte(encoded[2]);
+    }
     if(s.starts_with('#')){
         s.remove_prefix(1);
         unsigned value=0;
