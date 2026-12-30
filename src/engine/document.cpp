@@ -1,6 +1,8 @@
 #include "markup.h"
+#include <lexbor/dom/interface.h>
 #include <lexbor/html/encoding.h>
 #include <lexbor/encoding/encoding.h>
+#include <lexbor/dom/interfaces/processing_instruction.h>
 #include <lexbor/url/url.h>
 #include <windows.h>
 #include <algorithm>
@@ -283,9 +285,18 @@ struct Tree {
                 ++attributeCount;
             }
             hashNumber(hash,attributeCount);hashNumber(hash,attributeXor);hashNumber(hash,attributeSum);
-        }else if(node->type==LXB_DOM_NODE_TYPE_TEXT){
+        }else if(node->type==LXB_DOM_NODE_TYPE_TEXT||node->type==LXB_DOM_NODE_TYPE_COMMENT||
+                 node->type==LXB_DOM_NODE_TYPE_CDATA_SECTION||
+                 node->type==LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION){
             const auto& data=lxb_dom_interface_character_data(const_cast<lxb_dom_node_t*>(node))->data;
             hashBytes(hash,data.data,data.length);
+            if(node->type==LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION){
+                size_t targetLength=0;
+                auto target=lxb_dom_processing_instruction_target(
+                    lxb_dom_interface_processing_instruction(const_cast<lxb_dom_node_t*>(node)),&targetLength);
+                hashNumber(hash,targetLength);
+                hashBytes(hash,target,targetLength);
+            }
         }
         return hash;
     }
