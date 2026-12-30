@@ -132,17 +132,21 @@ struct Process final : Worker {
             return false;
         }
         std::vector<unsigned char> seenDomIds(domNodeLimit+1);
+        std::vector<DomNodeId> parentById(domNodeLimit+1);
         for(unsigned i=0;i<meta.domCount;++i){
             const auto& node=packet.domNodes[i];
-            if(!node.id||node.id>domNodeLimit||node.parent>domNodeLimit||node.kind>DomNodeKind::Other||seenDomIds[node.id]){
+            if(!node.id||node.id>domNodeLimit||node.parent>=node.id||node.previousSibling>=node.id||
+               node.kind>DomNodeKind::Other||seenDomIds[node.id]){
                 TerminateProcess(process,6);
                 return false;
             }
             seenDomIds[node.id]=1;
+            parentById[node.id]=node.parent;
         }
         for(unsigned i=0;i<meta.domCount;++i){
-            const auto parent=packet.domNodes[i].parent;
-            if(parent&&!seenDomIds[parent]){
+            const auto& node=packet.domNodes[i];
+            if((node.parent&&!seenDomIds[node.parent])||
+               (node.previousSibling&&(!seenDomIds[node.previousSibling]||parentById[node.previousSibling]!=node.parent))){
                 TerminateProcess(process,6);
                 return false;
             }
@@ -151,13 +155,16 @@ struct Process final : Worker {
         doc.text.assign(packet.text,meta.used);
         doc.domNodes.assign(packet.domNodes,packet.domNodes+meta.domCount);
         doc.domParents.clear();
+        doc.domPreviousSiblings.clear();
         doc.domFingerprints.clear();
         doc.domKinds.clear();
         doc.domParents.reserve(meta.domCount);
+        doc.domPreviousSiblings.reserve(meta.domCount);
         doc.domFingerprints.reserve(meta.domCount);
         doc.domKinds.reserve(meta.domCount);
         for(const auto& node:doc.domNodes){
             doc.domParents.emplace(node.id,node.parent);
+            doc.domPreviousSiblings.emplace(node.id,node.previousSibling);
             doc.domFingerprints.emplace(node.id,node.fingerprint);
             doc.domKinds.emplace(node.id,node.kind);
         }
@@ -301,7 +308,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=41;
+    p->data->version=42;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
@@ -352,7 +359,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=41||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=42||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;

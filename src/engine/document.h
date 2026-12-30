@@ -18,9 +18,12 @@ constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
 struct Span { unsigned start=0,length=0; };
 enum class DomNodeKind : std::uint8_t { Element,Text,Document,Other };
-struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0;DomNodeKind kind=DomNodeKind::Other; };
-enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Updated };
-struct DomMutation { DomMutationKind kind=DomMutationKind::Inserted;DomNodeId node=0,oldParent=0,newParent=0; };
+struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0;DomNodeKind kind=DomNodeKind::Other;DomNodeId previousSibling=0; };
+enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Reordered,Updated };
+struct DomMutation {
+    DomMutationKind kind=DomMutationKind::Inserted;
+    DomNodeId node=0,oldParent=0,newParent=0,oldPreviousSibling=0,newPreviousSibling=0;
+};
 enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number };
@@ -99,6 +102,7 @@ struct Document {
     std::vector<DomMutation> domMutations;
     std::vector<Item> items;
     std::unordered_map<DomNodeId,DomNodeId> domParents;
+    std::unordered_map<DomNodeId,DomNodeId> domPreviousSiblings;
     std::unordered_map<DomNodeId,std::uint64_t> domFingerprints;
     std::unordered_map<DomNodeId,DomNodeKind> domKinds;
     std::unordered_map<DomNodeId,unsigned> linkItemsByNode;

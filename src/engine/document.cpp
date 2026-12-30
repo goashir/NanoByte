@@ -303,6 +303,7 @@ struct Tree {
         if(!node)return 0;
         auto parent=node->parent;
         auto parentId=parent&&(parent->type==LXB_DOM_NODE_TYPE_ELEMENT||parent->type==LXB_DOM_NODE_TYPE_DOCUMENT)?domId(parent):0;
+        auto previousSibling=node->prev?domId(node->prev):0;
         std::uint32_t id=0;
         if(auto found=domIds.find(node);found!=domIds.end())id=found->second;
         else{
@@ -311,7 +312,7 @@ struct Tree {
             domIds.emplace(node,id);
         }
         if(id<domRecorded.size()&&!domRecorded[id]&&writer.out.meta.domCount<domNodeLimit){
-            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId,domFingerprint(node),domNodeKind(node)};
+            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId,domFingerprint(node),domNodeKind(node),previousSibling};
             domRecorded[id]=1;
         }
         return id;
