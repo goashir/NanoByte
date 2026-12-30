@@ -56,6 +56,16 @@ struct DisclosureVisibility {
     }
 };
 
+// Preorder block tree. Each node owns a range in the fragment lists.
+struct LayoutBlock {
+    static constexpr size_t root=size_t(-1);
+    size_t parent=root, firstItem=0, endItem=0, endBox=0;
+    size_t firstLine=0, endLine=0, characters=0;
+    float parentX=0, parentWidth=0, parentHeight=0;
+    float entryY=0, exitY=0, bottom=0;
+    bool reusable=false;
+};
+
 struct Layout {
 private:
     struct GradientKey {
@@ -81,9 +91,13 @@ public:
     bool orderedLines=true;
     unsigned generation=0;
     std::vector<Box> boxes;
+    std::vector<LayoutBlock> blocks;
+    size_t reusedBlocks=0;
     std::vector<Line> lines;
 
-    void build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous);
+    void build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous,
+               const Layout* local=nullptr);
+    float damageStart(const Document& previous,const Document& current) const;
     bool sameInput(const Document& a,const Document& b) const;
     std::shared_ptr<Layout> rebindItems(const Document& previous,const Document& current) const;
     std::optional<D2D1_RECT_F> clipBounds(const Document& doc,DomNodeId id,bool includeSelf=false) const;
@@ -100,6 +114,11 @@ private:
     std::unordered_map<std::wstring,ComPtr<ID2D1Bitmap>> imageBitmaps;
     std::unordered_map<std::wstring,std::array<ComPtr<ID2D1BitmapBrush>,3>> backgroundBrushes;
 
+    static bool independentItem(const Item& item);
+    static bool matchesSubtree(const Document& previous,const Document& doc,const LayoutBlock& block,
+                               size_t index,size_t& comparisons);
+    void appendSubtree(const Document& previous,const Document& doc,const Layout& oldLayout,
+                       size_t oldIndex,size_t index,size_t parent,float delta);
     void indexOverflowClips();
     ID2D1SolidColorBrush* brush(unsigned value);
     ComPtr<ID2D1GradientStopCollection> gradientStops(const Item& style);

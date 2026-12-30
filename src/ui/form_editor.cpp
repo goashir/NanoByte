@@ -28,7 +28,7 @@ Document* editingDocument(){
 void finishFormEditor(HWND window,bool reflow=true){
     auto doc=editingDocument();
     if(doc&&dirtyFormEditor&&reflow){
-        doc->layout.reset();
+        doc->invalidateLayout();
         if(formEditorTab==tabs[active].uid)InvalidateRect(window,nullptr,FALSE);
     }
     dirtyFormEditor=false;
@@ -213,6 +213,7 @@ bool handleFormEditorCommand(HWND window,WPARAM wParam,LPARAM lParam){
             if(existing==doc->formValues.end()||existing->second!=value){
                 doc->formValues[nodeId]=std::move(value);
                 web::dirtyFormEditor=true;
+                doc->pendingFormReflow=true;
             }
         }
         return true;

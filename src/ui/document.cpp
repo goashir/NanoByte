@@ -5,6 +5,30 @@
 #include "../engine/worker.h"
 #include <limits>
 
+namespace {
+bool compatible(const web::Layout& layout,float available,float viewportHeight,float scale){
+    return layout.width==available&&layout.viewportHeight==viewportHeight&&layout.scale==scale&&
+        layout.generation==web::documentGraphics().generation;
+}
+
+bool reflow(web::Document& doc,float available,float viewportHeight,float scale){
+    auto previous=std::move(doc.previousLayout);
+    auto local=std::move(doc.staleLayout);
+    if(previous&&(!previous->layout||previous->layout->generation!=web::documentGraphics().generation))
+        previous.reset();
+    if(!local&&previous&&compatible(*previous->layout,available,viewportHeight,scale)&&
+       previous->layout->sameInput(*previous,doc)){
+        doc.layout=previous->layout->rebindItems(*previous,doc);
+        if(doc.layout)return true;
+    }
+    auto next=std::make_shared<web::Layout>();
+    next->build(doc,available,viewportHeight,scale,previous.get(),local.get());
+    doc.layout=std::move(next);
+    doc.pendingFormReflow=false;
+    return false;
+}
+}
+
 bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     auto& gfx=web::documentGraphics();
     if(!gfx.init())return false;
@@ -16,20 +40,9 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     int start=full?0:top;
     float viewportHeight=std::max(0L,client.bottom-start)/scale;
     auto& layout=doc.layout;
-    if(!layout||layout->width!=available||layout->viewportHeight!=viewportHeight||
-       layout->scale!=scale||layout->generation!=gfx.generation){
+    if(!layout||!compatible(*layout,available,viewportHeight,scale)){
         if(tab.worker)tab.worker->setViewport(scale,available);
-        layout.reset();
-        auto previous=std::move(doc.previousLayout);
-        if(previous&&previous->layout&&previous->layout->generation==gfx.generation&&
-           previous->layout->width==available&&previous->layout->viewportHeight==viewportHeight&&
-           previous->layout->scale==scale&&previous->layout->sameInput(*previous,doc))
-            layout=previous->layout->rebindItems(*previous,doc);
-        if(!layout){
-            layout=std::make_shared<web::Layout>();
-            if(previous&&previous->layout&&previous->layout->generation!=gfx.generation)previous.reset();
-            layout->build(doc,available,viewportHeight,scale,previous.get());
-        }
+        reflow(doc,available,viewportHeight,scale);
     }else doc.previousLayout.reset();
     auto& view=tab.viewport;
     view.limit=std::max(0,int(std::ceil(layout->height*scale))+start-int(client.bottom));
@@ -121,90 +134,32 @@ void invalidateDocumentUpdate(HWND window,web::Document& doc){
     const float factor=(dpi/96.f)*(tab.zoom/100.f);
     const float available=width/factor;
     const float viewportHeight=std::max(0L,client.bottom-contentTop)/factor;
-    if(layout.width!=available||layout.viewportHeight!=viewportHeight||layout.scale!=factor||
-       layout.generation!=web::documentGraphics().generation||(tab.pendingFragmentNavigation&&doc.meta.complete)){
+    if(!compatible(layout,available,viewportHeight,factor)||
+       (tab.pendingFragmentNavigation&&doc.meta.complete)||client.bottom<=contentTop){
         InvalidateRect(window,nullptr,FALSE);
         return;
     }
-    if(layout.sameInput(*previous,doc)){
-        // Hit testing needs a live layout even if no paint is scheduled.
-        doc.layout=layout.rebindItems(*previous,doc);
-        if(!doc.layout){
-            InvalidateRect(window,nullptr,FALSE);
-            return;
-        }
-        doc.previousLayout.reset();
-        if(contentTop>0&&client.right>0&&(previous->title!=doc.title||previous->icon!=doc.icon)){
-            RECT chrome{0,0,client.right,contentTop};
-            InvalidateRect(window,&chrome,FALSE);
-        }
-        return;
+    const bool same=reflow(doc,available,viewportHeight,factor);
+    if(previous->title!=doc.title||previous->icon!=doc.icon){
+        RECT chrome{0,0,client.right,contentTop};
+        InvalidateRect(window,&chrome,FALSE);
     }
-    if(doc.domMutations.empty()){
+    if(same)return;
+
+    // A shorter document can move the entire viewport when its offset is clamped.
+    if(tab.viewport.offset>0&&doc.layout->height!=layout.height){
         InvalidateRect(window,nullptr,FALSE);
         return;
     }
-    // A reflow can shrink the page and clamp a scrolled viewport to a new end.
-    if(tab.viewport.offset>0){
-        InvalidateRect(window,nullptr,FALSE);
-        return;
-    }
-    const float missing=std::numeric_limits<float>::infinity();
-    std::vector<float> topByNode(previous->domNodes.size(),missing);
-    std::vector<float> tableTopByNode(previous->domNodes.size(),missing);
-    auto recordTop=[&](web::DomNodeId id,float y){
-        if(id&&id<topByNode.size())topByNode[id]=std::min(topByNode[id],y);
-    };
-    for(const auto& box:layout.boxes)if(box.style){
-        recordTop(box.style->domNodeId,box.y);
-        if(box.style->flags&web::Table)
-            if(box.style->domNodeId&&box.style->domNodeId<tableTopByNode.size())
-                tableTopByNode[box.style->domNodeId]=std::min(tableTopByNode[box.style->domNodeId],box.y);
-    }
-    for(const auto& line:layout.lines)for(const auto& run:line.runs)
-        if(run.item)recordTop(run.item->domNodeId,line.y);
-    float first=missing;
-    auto consider=[&](web::DomNodeId id){
-        float local=missing;
-        for(unsigned depth=0;id&&depth<=web::domDepthLimit;++depth){
-            if(id<topByNode.size()){
-                local=std::min(local,topByNode[id]);
-                if(std::isfinite(tableTopByNode[id])){
-                    first=std::min(first,tableTopByNode[id]);
-                    return;
-                }
-            }
-            auto node=previous->domNode(id);
-            if(!node)node=doc.domNode(id);
-            if(!node)break;
-            id=node->parent;
-        }
-        if(std::isfinite(local))first=std::min(first,local);
-    };
-    for(const auto& mutation:doc.domMutations)switch(mutation.kind){
-    case web::DomMutationKind::Inserted:consider(mutation.newParent);break;
-    case web::DomMutationKind::Removed:consider(mutation.oldParent);break;
-    case web::DomMutationKind::Reparented:consider(mutation.oldParent);consider(mutation.newParent);break;
-    case web::DomMutationKind::Reordered:consider(mutation.oldParent);break;
-    case web::DomMutationKind::TextChanged:
-    case web::DomMutationKind::AttributesChanged:
-    case web::DomMutationKind::Updated:consider(mutation.node);break;
-    }
-    if(!std::isfinite(first)){
-        InvalidateRect(window,nullptr,FALSE);
-        return;
-    }
-    if(client.right<=0||client.bottom<=contentTop){
-        InvalidateRect(window,nullptr,FALSE);
-        return;
-    }
-    const float screenTop=contentTop+first*factor-tab.viewport.offset;
-    const int dirtyTop=std::isfinite(screenTop)
-        ?int(std::clamp(float(std::floor(screenTop)),float(contentTop),float(client.bottom-1)))
-        :int(client.bottom)-1;
-    RECT dirty{0,dirtyTop,client.right,client.bottom};
+    const float first=doc.layout->damageStart(*previous,doc);
+    if(!std::isfinite(first)&&doc.layout->height==layout.height)return;
+    const float screenTop=contentTop+(first-4.f)*factor-tab.viewport.offset;
+    if(screenTop>=client.bottom&&doc.layout->height==layout.height)return;
+    const float top=std::clamp(screenTop,float(contentTop),float(client.bottom-1));
+    RECT dirty{0,int(std::floor(top)),client.right,client.bottom};
     InvalidateRect(window,&dirty,FALSE);
 }
+
 std::vector<unsigned> visibleLazyImages(const web::Document& doc,float offset,float viewport,float scale){
     std::vector<unsigned> result;
     if(!doc.layout||!std::isfinite(offset)||!std::isfinite(viewport)||!std::isfinite(scale)||scale<=0)return result;

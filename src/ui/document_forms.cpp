@@ -512,7 +512,7 @@ bool resetForm(HWND window,int resetIndex){
             else item.flags&=~web::Checked;
         }
     }
-    doc.layout.reset();
+    doc.invalidateLayout();
     InvalidateRect(window,nullptr,FALSE);
     return true;
 }
@@ -529,7 +529,7 @@ bool selectFormOption(int selectIndex,int optionIndex){
        (option.flags&web::Disabled)||option.controlId!=select.controlId)return false;
     if(select.flags&web::Multiple){
         option.flags^=web::Checked;
-        doc->layout.reset();
+        doc->invalidateLayout();
         return true;
     }
     auto current=doc->formSelections.find(select.domNodeId);
@@ -542,7 +542,7 @@ bool selectFormOption(int selectIndex,int optionIndex){
         }
     }
     doc->formSelections[select.domNodeId]=option.domNodeId;
-    doc->layout.reset();
+    doc->invalidateLayout();
     return true;
 }
 bool openSelectMenu(HWND window,int selectIndex,int x,int y){
@@ -603,7 +603,7 @@ bool activateFormControl(int index){
             if(!owner.detailsElement||owner.kind!=web::Kind::Open||owner.domNodeId!=control.parentDomNodeId)continue;
             owner.detailsOpen=!owner.detailsOpen;
             doc->hasSelection=doc->findActive=false;
-            doc->layout.reset();
+            doc->invalidateLayout();
             doc->previousLayout.reset();
             return true;
         }

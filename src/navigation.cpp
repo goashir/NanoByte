@@ -319,7 +319,7 @@ void maintainEngines(HWND w){
             }
         }
         if(changed){
-            doc.layout.reset();
+            doc.invalidateLayout();
             if(t.uid==tabs[active].uid)InvalidateRect(w,nullptr,FALSE);
         }
         requestEagerImages(t);

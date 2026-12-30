@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <limits>
 #include <cmath>
 #include <unordered_set>
 
@@ -17,6 +18,8 @@ struct Frame {
     bool tableRtl=false;
     float rowTop=0,rowBottom=0;
     std::vector<size_t> cells{};
+    float bottom=-std::numeric_limits<float>::infinity();
+    size_t firstCharacter=0;
 };
 std::vector<unsigned> tableColumns(const Document& doc){
     struct Scope {size_t table;unsigned slots;bool row;};
@@ -218,42 +221,9 @@ bool Layout::pointVisible(const Document& doc,DomNodeId id,float x,float y,bool 
 }
 
 
-bool Layout::sameInput(const Document& a,const Document& b) const{
-    if(a.text!=b.text||a.items!=b.items||a.formValues!=b.formValues||a.formSelections!=b.formSelections||
-       a.meta.limited!=b.meta.limited||a.focusedControl!=b.focusedControl||a.focusedLink!=b.focusedLink||
-       a.focusedNode!=b.focusedNode||a.hasSelection!=b.hasSelection||a.selectionAnchor.item!=b.selectionAnchor.item||
-       a.selectionAnchor.offset!=b.selectionAnchor.offset||a.selectionFocus.item!=b.selectionFocus.item||
-       a.selectionFocus.offset!=b.selectionFocus.offset||a.findQuery!=b.findQuery||a.findActive!=b.findActive||
-       a.images.size()!=b.images.size())return false;
-    for(const auto& [url,image]:a.images){
-        auto other=b.images.find(url);
-        if(other==b.images.end()||other->second!=image)return false;
-    }
-    return true;
-}
-
-std::shared_ptr<Layout> Layout::rebindItems(const Document& previous,const Document& current) const{
-    if(previous.items.size()!=current.items.size())return {};
-    auto copy=std::make_shared<Layout>(*this);
-    bool valid=true;
-    auto rebind=[&](const Item* item)->const Item*{
-        if(!item)return nullptr;
-        if(previous.items.empty()){valid=false;return nullptr;}
-        const auto begin=reinterpret_cast<std::uintptr_t>(previous.items.data());
-        const auto address=reinterpret_cast<std::uintptr_t>(item);
-        const auto offset=address-begin;
-        const auto bytes=previous.items.size()*sizeof(Item);
-        if(address<begin||offset>=bytes||offset%sizeof(Item)){valid=false;return nullptr;}
-        const auto index=size_t(offset/sizeof(Item));
-        if(index>=current.items.size()){valid=false;return nullptr;}
-        return &current.items[index];
-    };
-    for(auto& box:copy->boxes)box.style=rebind(box.style);
-    for(auto& line:copy->lines)for(auto& run:line.runs)run.item=rebind(run.item);
-    return valid?copy:std::shared_ptr<Layout>{};
-}
-
-void Layout::build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous){
+void Layout::build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous,
+                   const Layout* local){
+    if(local)previous=&doc;
     auto& graphics=documentGraphics();
     width=available;viewportHeight=visibleHeight;scale=factor;generation=graphics.generation;
     if(!graphics.documentFormat){
@@ -295,14 +265,14 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             mix(unsigned(item.fontVariantCaps));
             mix(item.fontFeatureOn);mix(item.fontFeatureOff);
             mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
-            mix(std::hash<std::wstring>{}(displayText(owner,item)));
             mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
         }
         return hash;
     };
     std::unordered_multimap<std::uint64_t,size_t> previousLines;
     std::vector<unsigned char> previousLineUsed;
-    if(previous&&previous->layout){
+    if(previous&&previous!=&doc&&!previous->pendingFormReflow&&previous->layout&&
+       previous->layout->generation==generation){
         const auto& oldLines=previous->layout->lines;
         previousLines.reserve(oldLines.size());
         previousLineUsed.resize(oldLines.size());
@@ -320,7 +290,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         Line line{frame.x,y,0,frame.width,flags,{},{},{}};
         // Reuse any unchanged shaped line, even after earlier DOM nodes move it.
         bool hasImage=std::any_of(spans.begin(),spans.end(),[](const Run& run){return run.item->kind==Kind::Image;});
-        if(previous&&previous->layout&&!hasImage){
+        if(!previousLines.empty()&&!hasImage){
             auto key=lineKey(doc,text,frame.width,flags,spans);
             auto [first,last]=previousLines.equal_range(key);
             for(auto candidate=first;candidate!=last;++candidate){
@@ -350,7 +320,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                         a.fontVariantCaps==b.fontVariantCaps&&
                         a.fontFeatureOn==b.fontFeatureOn&&a.fontFeatureOff==b.fontFeatureOff&&
                         a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
-                        displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
+                        previous->read(a.font)==doc.read(b.font);
                 }
                 if(same){
                     line.layout=old.layout;
@@ -457,6 +427,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(line.layout){
             y+=line.height;
             extent=std::max(extent,y);
+            frame.bottom=std::max(frame.bottom,y);
             if(!lines.empty()&&lines.back().y+lines.back().height>line.y)orderedLines=false;
             line.runs=std::move(spans);
             line.text=std::move(text);
@@ -464,7 +435,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         }
         text.clear();spans.clear();
     };
-    auto close=[&]{
+    size_t used=0;
+    auto close=[&](size_t endItem){
         if(stack.size()==1)return;
         auto frame=std::move(stack.back());stack.pop_back();
         auto& s=*frame.style;
@@ -482,15 +454,59 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         box.height=content+frame.verticalEdges;
         extent=std::max(extent,box.y+box.height);
         y=box.y+box.height+s.margin[2];
+        auto& block=blocks[frame.box];
+        block.endItem=endItem;
+        block.endBox=boxes.size();
+        block.endLine=lines.size();
+        block.characters=used-frame.firstCharacter;
+        block.exitY=y;
+        block.bottom=std::max(frame.bottom,box.y+box.height);
+        block.reusable=block.reusable&&endItem!=0;
         auto& parent=stack.back();
+        parent.bottom=std::max(parent.bottom,block.bottom);
+        if(parent.style&&!block.reusable)blocks[parent.box].reusable=false;
         if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow))
             parent.rowBottom=std::max(parent.rowBottom,y);
     };
     DisclosureVisibility disclosure;
-    size_t used=0;
+    std::unordered_multimap<DomNodeId,size_t> oldBlocks;
+    const Layout* oldLayout=local?local:previous?previous->layout.get():nullptr;
+    if(oldLayout&&oldLayout->width==width&&oldLayout->viewportHeight==viewportHeight&&
+       oldLayout->scale==scale&&oldLayout->generation==generation){
+        for(size_t i=0;i<oldLayout->blocks.size();++i){
+            const auto& block=oldLayout->blocks[i];
+            if(block.reusable)oldBlocks.emplace(oldLayout->boxes[i].style->domNodeId,i);
+        }
+    }
+    // Bound failed comparisons on deeply nested or substantially changed pages.
+    size_t comparisons=doc.items.size()*8;
+    auto reuse=[&](size_t index)->size_t{
+        if(oldBlocks.empty()||stack.size()<=2||!disclosure.stack.empty())return 0;
+        auto& parent=stack.back();
+        if(parent.columns||(parent.style&&(parent.style->flags&TableRow)))return 0;
+        const auto [first,last]=oldBlocks.equal_range(doc.items[index].domNodeId);
+        for(auto candidate=first;candidate!=last;++candidate){
+            const size_t oldIndex=candidate->second;
+            const auto& block=oldLayout->blocks[oldIndex];
+            const size_t count=block.endItem-block.firstItem;
+            if(count>comparisons||count>doc.items.size()-index||block.characters>charLimit-std::min<size_t>(used,charLimit)||
+               block.parentX!=parent.x||block.parentWidth!=parent.width||block.parentHeight!=parent.contentHeight)
+                continue;
+            if(!matchesSubtree(*previous,doc,block,index,comparisons))continue;
+            const float delta=y-block.entryY;
+            appendSubtree(*previous,doc,*oldLayout,oldIndex,index,parent.box,delta);
+            y=block.exitY+delta;
+            extent=std::max(extent,block.bottom+delta);
+            parent.bottom=std::max(parent.bottom,block.bottom+delta);
+            used+=block.characters;
+            return count;
+        }
+        return 0;
+    };
     std::unordered_set<unsigned> replacedTextareas;
     for(size_t index=0;index<doc.items.size();++index){
         const auto& s=doc.items[index];
+        if(stack.back().style&&!independentItem(s))blocks[stack.back().box].reusable=false;
         if(!disclosure.visit(s))continue;
         const bool imageElement=s.image.length||s.imageAlt.length;
         if(s.kind==Kind::Image){
@@ -559,9 +575,14 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             continue;
         }
         flush();
-        if(s.kind==Kind::Close){close();continue;}
+        if(s.kind==Kind::Close){close(index+1);continue;}
         if(s.kind!=Kind::Open||stack.size()>web::domDepthLimit+2)break;
+        if(auto count=reuse(index)){index+=count-1;continue;}
         auto& parent=stack.back();
+        blocks.push_back({parent.style?parent.box:LayoutBlock::root,index,0,0,lines.size(),0,0,
+                          parent.x,parent.width,parent.contentHeight,y,0,0,
+                          independentItem(s)&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
+                          !(parent.style&&(parent.style->flags&TableRow))});
         if(stack.size()<=2&&s.backgroundKind==BackgroundKind::Solid&&s.background)paper=s.background;
         float edges=float(2*s.border+s.padding[1]+s.padding[3]);
         float outer=parent.width-s.margin[1]-s.margin[3];
@@ -617,9 +638,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         stack.push_back({x+s.border+s.padding[3]+((s.flags&Rtl)?0.f:markerSpace),
                          std::max(0.f,boxWidth-edges-markerSpace),boxes.size()-1,&s,
                          contentHeight,minHeight,maxHeight,verticalEdges,tracks,0,rtl,y,y});
+        stack.back().firstCharacter=used;
     }
     flush();
-    while(stack.size()>1)close();
+    while(stack.size()>1)close(0);
     height=std::max(y,extent)+(doc.meta.limited?42.f:0.f);
     indexOverflowClips();
 }

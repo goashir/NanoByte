@@ -24,6 +24,7 @@ struct DomNodeRecord {
     std::uint64_t fingerprint=0;
     DomNodeKind kind=DomNodeKind::Other;
     DomNodeId previousSibling=0,firstChild=0,nextSibling=0;
+    bool operator==(const DomNodeRecord&) const=default;
 };
 enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Reordered,TextChanged,AttributesChanged,Updated };
 struct DomMutation {
@@ -186,7 +187,12 @@ struct Document {
     bool hasSelection=false;
     std::wstring findQuery;
     bool findActive=false;
-    std::shared_ptr<Layout> layout;
+    std::shared_ptr<Layout> layout, staleLayout;
+    bool pendingFormReflow=false;
+    // Keep old fragments for local changes that leave the item buffer in place.
+    void invalidateLayout(){
+        if(layout)staleLayout=std::move(layout);
+    }
     std::shared_ptr<const Document> previousLayout;
     const DomNodeRecord* domNode(DomNodeId id) const {
         return id&&id<domNodes.size()&&domNodes[id].id==id?&domNodes[id]:nullptr;

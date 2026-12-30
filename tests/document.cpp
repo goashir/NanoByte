@@ -248,24 +248,89 @@ bool checkViewportSizing(const web::Document& doc){
 }
 bool checkIncrementalLayout(){
     if(!web::documentGraphics().init())return false;
-    auto build=[](std::wstring_view first,const web::Document* previous){
+    auto make=[](std::wstring_view first,bool reversed,bool includeTail){
         web::Document doc;
-        for(auto text:{first,std::wstring_view(L"متن ثابت")}){
-            web::Item open, run, close;
-            open.kind=web::Kind::Open;
-            close.kind=web::Kind::Close;
-            run.text={unsigned(doc.text.size()),unsigned(text.size())};
+        auto block=[&](web::Kind kind,web::DomNodeId id,web::DomNodeId parent){
+            web::Item item;
+            item.kind=kind;
+            item.domNodeId=id;
+            item.parentDomNodeId=parent;
+            doc.items.push_back(item);
+        };
+        auto paragraph=[&](web::DomNodeId id,std::wstring_view text){
+            block(web::Kind::Open,id,2);
+            block(web::Kind::Text,id+1,id);
+            doc.items.back().text={unsigned(doc.text.size()),unsigned(text.size())};
             doc.text+=text;
-            doc.items.insert(doc.items.end(),{open,run,close});
-        }
-        doc.layout=std::make_shared<web::Layout>();
-        doc.layout->build(doc,240,680,1,previous);
+            block(web::Kind::Close,id,2);
+        };
+        block(web::Kind::Open,1,0);
+        block(web::Kind::Open,2,1);
+        paragraph(3,first);
+        if(reversed&&includeTail)paragraph(7,L"Tail");
+        paragraph(5,L"متن ثابت");
+        if(!reversed&&includeTail)paragraph(7,L"Tail");
+        block(web::Kind::Close,2,1);
+        block(web::Kind::Close,1,0);
         return doc;
     };
-    auto initial=build(L"Before",nullptr);
-    auto changed=build(L"A different label\nwith two lines", &initial);
-    auto& old=initial.layout->lines;
-    auto& next=changed.layout->lines;
-    return old.size()==2&&next.size()==2&&old[0].layout.Get()!=next[0].layout.Get()&&
-           old[1].layout.Get()==next[1].layout.Get()&&old[1].y<next[1].y;
+    auto build=[](web::Document& doc,const web::Document* previous,float width=240.f,
+                  const web::Layout* local=nullptr){
+        doc.layout=std::make_shared<web::Layout>();
+        doc.layout->build(doc,width,680,1,previous,local);
+    };
+    auto sameGeometry=[](const web::Layout& a,const web::Layout& b){
+        auto closeEnough=[](float x,float y){return std::abs(x-y)<.01f;};
+        if(!closeEnough(a.height,b.height)||a.orderedLines!=b.orderedLines||
+           a.boxes.size()!=b.boxes.size()||a.lines.size()!=b.lines.size())return false;
+        for(size_t i=0;i<a.boxes.size();++i){
+            const auto& x=a.boxes[i];const auto& y=b.boxes[i];
+            if(x.style!=y.style||!closeEnough(x.x,y.x)||!closeEnough(x.y,y.y)||
+               !closeEnough(x.width,y.width)||!closeEnough(x.height,y.height)||
+               a.blocks[i].parent!=b.blocks[i].parent||a.blocks[i].endBox!=b.blocks[i].endBox||
+               a.blocks[i].endItem!=b.blocks[i].endItem)return false;
+        }
+        for(size_t i=0;i<a.lines.size();++i){
+            const auto& x=a.lines[i];const auto& y=b.lines[i];
+            if(x.text!=y.text||!closeEnough(x.x,y.x)||!closeEnough(x.y,y.y)||!closeEnough(x.height,y.height)||
+               x.runs.size()!=y.runs.size())return false;
+            for(size_t j=0;j<x.runs.size();++j)
+                if(x.runs[j].item!=y.runs[j].item)return false;
+        }
+        return true;
+    };
+    auto initial=make(L"Before",false,true);
+    build(initial,nullptr);
+    auto changed=make(L"A different label\nwith two lines",true,true);
+    build(changed,&initial);
+    const auto& old=*initial.layout;
+    const auto& next=*changed.layout;
+    web::Layout fresh;
+    fresh.build(changed,240,680,1,nullptr);
+    if(!sameGeometry(next,fresh)||next.reusedBlocks!=2||next.lines.size()!=3||
+       next.lines[0].layout.Get()==old.lines[0].layout.Get()||
+       next.lines[2].layout.Get()!=old.lines[1].layout.Get()||next.lines[2].y<=old.lines[1].y)return false;
+
+    auto shorter=make(L"A different label\nwith two lines",false,false);
+    build(shorter,&changed);
+    fresh=web::Layout{};
+    fresh.build(shorter,240,680,1,nullptr);
+    if(shorter.layout->reusedBlocks!=2||!sameGeometry(*shorter.layout,fresh))return false;
+    build(shorter,&changed,120);
+    if(shorter.layout->reusedBlocks!=0)return false;
+
+    // Local changes retain the item buffer, but regenerate the dependent control.
+    auto edited=make(L"Placeholder",false,false);
+    auto& field=edited.items[3];
+    field.control=web::Control::Text;
+    build(edited,nullptr);
+    edited.formValues[field.domNodeId]=L"Replacement that wraps onto another line";
+    edited.invalidateLayout();
+    auto stale=std::move(edited.staleLayout);
+    build(edited,nullptr,240,stale.get());
+    fresh=web::Layout{};
+    fresh.build(edited,240,680,1,nullptr);
+    return edited.layout->reusedBlocks==1&&sameGeometry(*edited.layout,fresh)&&
+           edited.layout->lines[0].text==edited.formValues[field.domNodeId]&&
+           edited.layout->lines[1].layout.Get()==stale->lines[1].layout.Get();
 }
