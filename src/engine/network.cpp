@@ -12,6 +12,20 @@
 #include <optional>
 #include <cwctype>
 namespace net {
+struct StylesheetBatch {
+    std::mutex guard;
+    web::Sheets sheets;
+    size_t pending=0;
+    bool published=false;
+
+    void publish(Page& page){
+        if(published)return;
+        published=true;
+        if(!page.cancel.stop_requested())
+            if(auto worker=page.worker.lock())worker->submitStyles(sheets);
+        sheets={};
+    }
+};
 namespace {
 enum class CacheResult { Miss,Hit,Revalidated };
 struct Context {
@@ -40,8 +54,9 @@ struct Work {
     std::wstring url;
     bool priv;
     unsigned long long generation;
-    bool icon=false;
-    std::vector<std::wstring> styles{};
+    enum class Kind { Document, Stylesheet, Icon };
+    Kind kind=Kind::Document;
+    unsigned sheetSlots=0;
 };
 struct Service {
     std::mutex guard;
@@ -56,6 +71,14 @@ struct Service {
     std::vector<std::jthread> threads;
 };
 Service& service(){static Service s;return s;}
+// Called under the service lock. Preserve FIFO within each priority.
+void enqueue(Service& s,Work work){
+    auto position=std::find_if(s.queue.begin(),s.queue.end(),[&](const Work& queued){
+        return queued.kind>work.kind;
+    });
+    s.queue.insert(position,std::move(work));
+    s.signal.notify_one();
+}
 std::wstring lower(std::wstring s){for(auto& c:s)c=towlower(c);return s;}
 // HTTP dates use UTC so persistent entries survive process and system restarts.
 long long date(const std::wstring& text){
@@ -340,20 +363,24 @@ bool sameOrigin(const std::wstring& document,const std::wstring& url){
            a.dwHostNameLength==b.dwHostNameLength&&!_wcsnicmp(a.lpszHostName,b.lpszHostName,a.dwHostNameLength);
 }
 void receiveStyles(Page& page,const Work& work){
-    web::Sheets sheets;
+    std::string bytes;
     std::stop_callback stop(page.cancel.get_token(),[&]{page.stylesCancel.request_stop();});
-    for(size_t i=0;i<work.styles.size()&&!page.stylesCancel.stop_requested();++i){
-        if(!sameOrigin(page.url,work.styles[i]))continue;
+    if(!page.stylesCancel.stop_requested()){
         try{
             Page resource;
             resource.cancel=page.stylesCancel;
             resource.cache=page.cache;
-            receive(resource,work.styles[i],work.priv,work.generation,true);
+            receive(resource,work.url,work.priv,work.generation,true);
             if(!resource.truncated&&resource.mime.substr(0,resource.mime.find_first_of(L"; \t"))==L"text/css")
-                sheets[i]=std::move(resource.bytes);
+                bytes=std::move(resource.bytes);
         }catch(...){ /* A missing stylesheet must not discard the HTML. */ }
     }
-    if(auto worker=page.worker.lock())worker->submitStyles(sheets);
+    auto& batch=*page.styles;
+    std::lock_guard lock(batch.guard);
+    if(batch.published)return;
+    for(unsigned i=0;i<web::sheetLimit;++i)
+        if(work.sheetSlots&(1u<<i))batch.sheets[i]=bytes;
+    if(--batch.pending==0)batch.publish(page);
 }
 void receiveIcon(Page& page,const Work& work){
     Response r(page.cancel.get_token());
@@ -377,11 +404,11 @@ void run(std::stop_token stop){
         auto work=std::move(s.queue.front());s.queue.pop_front();
         lock.unlock();
         if(auto page=work.page.lock();page&&!page->cancel.stop_requested()){
-            if(!work.styles.empty()){
+            if(work.kind==Work::Kind::Stylesheet){
                 receiveStyles(*page,work);
                 continue;
             }
-            if(work.icon){
+            if(work.kind==Work::Kind::Icon){
                 try{receiveIcon(*page,work);}catch(...){if(auto worker=page->worker.lock())worker->submitIcon({});}
                 continue;
             }
@@ -429,29 +456,44 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker
     }catch(...){page->title=L"Network service unavailable";page->done=true;return page;}
     std::erase_if(s.queue,[](auto& w){return w.page.expired();});
     page->generation=s.contexts[priv].generation;
-    s.queue.push_back({page,std::move(url),priv,page->generation});
-    s.signal.notify_one();
+    enqueue(s,{page,std::move(url),priv,page->generation});
     return page;
 }
 void requestStyles(const std::shared_ptr<Page>& page,bool priv){
-    Work work{page,{},priv,page->generation};
+    auto batch=std::make_shared<StylesheetBatch>();
     auto& doc=*page->document;
+    std::vector<Work> requests;
     for(unsigned i=0;i<std::min(doc.meta.pendingStyles,web::sheetLimit);++i){
-        auto url=doc.read(doc.meta.sheets[i]);
-        work.styles.emplace_back(url.size()<=4096?url:std::wstring_view{});
+        auto ref=doc.read(doc.meta.sheets[i]);
+        if(ref.empty()||ref.size()>4096)continue;
+        std::wstring url(ref.substr(0,ref.find(L'#')));
+        if(!sameOrigin(page->url,url))continue;
+        auto existing=std::find_if(requests.begin(),requests.end(),[&](const Work& work){return work.url==url;});
+        if(existing!=requests.end())existing->sheetSlots|=1u<<i;
+        else requests.push_back({page,std::move(url),priv,page->generation,Work::Kind::Stylesheet,1u<<i});
+    }
+    batch->pending=requests.size();
+    page->styles=batch;
+    if(requests.empty()){
+        batch->publish(*page);
+        return;
     }
     auto& s=service();
     std::lock_guard lock(s.guard);
-    s.queue.push_back(std::move(work));
-    s.signal.notify_one();
+    for(auto& work:requests)enqueue(s,std::move(work));
+}
+void finishStyles(Page& page){
+    if(!page.styles)return;
+    page.stylesCancel.request_stop();
+    std::lock_guard lock(page.styles->guard);
+    page.styles->publish(page);
 }
 bool requestIcon(const std::shared_ptr<Page>& page,std::wstring url,bool priv){
     if(!sameOrigin(page->url,url))return false;
     auto& s=service();
     std::lock_guard lock(s.guard);
     if(s.disconnected)return false;
-    s.queue.push_back({page,std::move(url),priv,page->generation,true});
-    s.signal.notify_one();
+    enqueue(s,{page,std::move(url),priv,page->generation,Work::Kind::Icon});
     return true;
 }
 void shutdown(){

@@ -10,6 +10,7 @@ import uuid
 import zlib
 
 resume = threading.Event()
+last_css_requested = threading.Event()
 hits = Counter()
 
 
@@ -30,6 +31,7 @@ article h1 { font-size:28px; color:#4c309e }
 article > p {color:#53497c} .message {color:green} #lead {color:#185346 !important; font-size:18px}
 a {color:#6630b0; font-weight:bold}
 </style><link rel=stylesheet href="/last.css">
+<link rel=stylesheet href="/last.css#duplicate">
 <link rel=stylesheet href="/redirect.css">
 <link rel=stylesheet href="http://localhost:PORT/foreign.css"></head>
 <body><article><h1>مرورگر نانوبایت</h1>
@@ -50,8 +52,12 @@ class Site(http.server.BaseHTTPRequestHandler):
             prefix = first.replace(b'PORT', str(self.server.server_port).encode())
             body = prefix + second
         elif self.path == '/docs/base.css':
+            if not last_css_requested.wait(3):
+                self.send_error(504)
+                return
             mime, body = 'text/css; charset=utf-8', b'article h1 {color:red} :root {--accent:#147967}'
         elif self.path == '/last.css':
+            last_css_requested.set()
             mime, body = 'text/css', b'a {color:var(--accent)} h1 {font-family:Tahoma}'
         elif self.path == '/redirect.css':
             self.send_response(302)
@@ -125,6 +131,7 @@ if __name__ == '__main__':
         try:
             for backend in ('libcurl', 'WinHTTP'):
                 resume.clear()
+                last_css_requested.clear()
                 hits.clear()
                 env = dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()))
                 env.pop('NANOBYTE_TEST_WINHTTP', None)

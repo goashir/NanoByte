@@ -154,8 +154,7 @@ void tickLoads(HWND w,web::Time now){
                         p.stylesDeadline=now+60000;
                         net::requestStyles(t.response,t.privateMode);
                     }else if(now>=p.stylesDeadline){
-                        p.stylesCancel.request_stop();
-                        t.worker->submitStyles({});
+                        net::finishStyles(p);
                     }
                 }
                 if(p.document&&p.document->meta.complete){

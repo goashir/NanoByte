@@ -50,6 +50,7 @@ struct Response : Metadata {
     bool open(std::wstring url,bool priv,const std::wstring& headers=L"",bool download=false,const unsigned long long* expected=nullptr);
     bool read(char* buffer,DWORD capacity,DWORD& bytes);
 };
+struct StylesheetBatch;
 struct Page {
     std::atomic<bool> done=false;
     std::stop_source cancel;
@@ -65,6 +66,7 @@ struct Page {
     std::vector<std::uint32_t> icon;
     bool waitingIcon=false;
     std::stop_source stylesCancel;
+    std::shared_ptr<StylesheetBatch> styles;
     unsigned long long stylesDeadline=0,generation=0;
 };
 bool external(std::wstring url);
@@ -83,4 +85,5 @@ void shutdown();
 std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={});
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
 void requestStyles(const std::shared_ptr<Page>&,bool);
+void finishStyles(Page&);
 }
