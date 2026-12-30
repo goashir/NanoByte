@@ -2,11 +2,10 @@
 #include <lexbor/style/style.h>
 #include "document.h"
 #include <functional>
-#include <string_view>
+#include "markup_text.h"
 #include <unordered_map>
 
 namespace web::markup {
-using Name=std::string_view;
 using Element=lxb_dom_element_t;
 inline const lxb_char_t* bytes(Name s){ return reinterpret_cast<const lxb_char_t*>(s.data()); }
 inline Name str(const lxb_char_t* s,size_t n){return s?Name(reinterpret_cast<const char*>(s),n):Name{};}
@@ -15,9 +14,6 @@ inline Name attr(Element* e,Name key){
     auto value=lxb_dom_element_get_attribute(e,bytes(key),key.size(),&n);
     return str(value,n);
 }
-std::wstring wide(Name);
-std::string lower(Name);
-std::string utf8(std::wstring_view);
 struct Writer {
     Packet& out;
     std::unordered_map<const lxb_css_rule_t*,size_t> order{};
@@ -34,4 +30,10 @@ struct Style {
     bool block=false,hidden=false,listItem=false;
 };
 Style compute(Writer&,Element*,Name,const Item&);
-}
+bool matchesMedia(Name raw,double viewportWidth);
+// The returned view borrows the HTML attributes of the image or its picture.
+Name responsiveSource(lxb_dom_node_t* image,double density,double viewportWidth);
+void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth,
+                   const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& sheetBases,
+                   std::unordered_map<const lxb_dom_node_t*,DomNodeId>& domIds,DomNodeId& nextDomId);
+} // namespace web::markup

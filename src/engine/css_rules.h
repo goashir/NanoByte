@@ -1,0 +1,13 @@
+#pragma once
+#include "markup.h"
+
+namespace web::markup {
+struct Rule {
+    std::string name,value;
+    lxb_css_selector_specificity_t priority;
+    const lxb_css_rule_t* group;
+    size_t position;
+    size_t order=0;
+};
+std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
+} // namespace web::markup

@@ -1,0 +1,652 @@
+#include "markup_urls.h"
+#include <lexbor/dom/interface.h>
+#include <lexbor/dom/interfaces/processing_instruction.h>
+#include <algorithm>
+#include <charconv>
+#include <limits>
+
+namespace web::markup {
+namespace {
+bool blankTarget(Name value){
+    auto target=lower(value);
+    auto first=target.find_first_not_of(" \t\r\n\f");
+    return first!=target.npos&&target.substr(first,target.find_last_not_of(" \t\r\n\f")-first+1)=="_blank";
+}
+Name tag(Element* element){
+    size_t n=0;
+    auto value=lxb_dom_element_local_name(element,&n);
+    return str(value,n);
+}
+void appendOptionText(lxb_dom_node_t* node,std::string& value,unsigned depth=0){
+    if(!node||depth>domDepthLimit)return;
+    if(node->type==LXB_DOM_NODE_TYPE_TEXT){
+        auto& data=lxb_dom_interface_character_data(node)->data;
+        value.append(str(data.data,data.length));
+        return;
+    }
+    for(auto child=node->first_child;child;child=child->next)appendOptionText(child,value,depth+1);
+}
+std::string optionLabel(lxb_dom_node_t* option){
+    std::string raw,result;
+    appendOptionText(option,raw);
+    bool pendingSpace=false;
+    for(unsigned char c:raw){
+        if(c==' '||c=='\t'||c=='\r'||c=='\n'||c=='\f'){
+            pendingSpace=!result.empty();
+            continue;
+        }
+        if(pendingSpace)result+=' ';
+        pendingSpace=false;
+        result+=char(c);
+    }
+    return result;
+}
+struct ListCounter {
+    bool ordered;
+    long long next;
+    int step;
+};
+long long listInteger(Name input,long long fallback){
+    const auto start=input.find_first_not_of(" \r\n\t\f");
+    if(start==input.npos)return fallback;
+    input.remove_prefix(start);
+    if(input.starts_with('+'))input.remove_prefix(1);
+    long long number=0;
+    auto parsed=std::from_chars(input.data(),input.data()+input.size(),number);
+    return parsed.ec==std::errc{}?std::clamp(number,-2147483648LL,2147483647LL):fallback;
+}
+std::wstring listMarker(ListStyle kind,long long number){
+    switch(kind){
+    case ListStyle::None:return {};
+    case ListStyle::Disc:return L"\u2022";
+    case ListStyle::Circle:return L"\u25E6";
+    case ListStyle::Square:return L"\u25AA";
+    case ListStyle::LowerAlpha:case ListStyle::UpperAlpha:
+        if(number>0){
+            std::wstring letters;
+            auto base=kind==ListStyle::UpperAlpha?L'A':L'a';
+            while(number){
+                --number;
+                letters+=wchar_t(base+number%26);
+                number/=26;
+            }
+            std::reverse(letters.begin(),letters.end());
+            return letters+L".";
+        }
+        break;
+    case ListStyle::LowerRoman:case ListStyle::UpperRoman:
+        if(number>0&&number<4000){
+            constexpr std::pair<int,std::wstring_view> digits[]={{1000,L"M"},{900,L"CM"},{500,L"D"},
+                {400,L"CD"},{100,L"C"},{90,L"XC"},{50,L"L"},{40,L"XL"},{10,L"X"},
+                {9,L"IX"},{5,L"V"},{4,L"IV"},{1,L"I"}};
+            std::wstring roman;
+            for(auto [value,symbol]:digits)
+                while(number>=value){roman+=symbol;number-=value;}
+            if(kind==ListStyle::LowerRoman)for(auto& c:roman)c+=L'a'-L'A';
+            return roman+L".";
+        }
+        break;
+    case ListStyle::Decimal:break;
+    }
+    return std::to_wstring(number)+L".";
+}
+struct Tree {
+    Writer writer;
+    Urls urls;
+    std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& domIds;
+    std::uint32_t& nextDomId;
+    std::vector<std::uint8_t> domRecorded;
+    double targetDensity=1;
+    double viewportWidth=1280;
+    std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
+    bool space=false,atStart=true,baseFound=false;
+    Name icon;
+    unsigned nodes=0,forms=0,implicitLabels=0;
+    std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
+    std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
+    std::unordered_map<std::string,lxb_dom_node_t*> formsById;
+    static void hashBytes(std::uint64_t& hash,const lxb_char_t* value,size_t length){
+        for(size_t i=0;i<length;++i){hash^=value[i];hash*=1099511628211ull;}
+        hash^=0xff;hash*=1099511628211ull;
+    }
+    static void hashNumber(std::uint64_t& hash,std::uint64_t value){
+        for(unsigned i=0;i<8;++i){hash^=std::uint8_t(value>>(i*8));hash*=1099511628211ull;}
+    }
+    static std::uint64_t domFingerprint(const lxb_dom_node_t* node){
+        std::uint64_t hash=14695981039346656037ull;
+        hashNumber(hash,node->type);
+        if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
+            hashNumber(hash,node->ns);hashNumber(hash,node->local_name);
+            std::uint64_t attributeXor=0,attributeSum=0;
+            std::uint32_t attributeCount=0;
+            for(auto attribute=lxb_dom_element_first_attribute(lxb_dom_interface_element(const_cast<lxb_dom_node_t*>(node)));
+                attribute;attribute=lxb_dom_element_next_attribute(attribute)){
+                size_t nameLength=0,valueLength=0;
+                auto name=lxb_dom_attr_qualified_name(attribute,&nameLength);
+                auto value=lxb_dom_attr_value(attribute,&valueLength);
+                std::uint64_t item=14695981039346656037ull;
+                hashNumber(item,nameLength);hashBytes(item,name,nameLength);
+                hashNumber(item,valueLength);hashBytes(item,value,valueLength);
+                item^=item>>30;item*=0xbf58476d1ce4e5b9ull;
+                item^=item>>27;item*=0x94d049bb133111ebull;item^=item>>31;
+                attributeXor^=item;
+                attributeSum+=item;
+                ++attributeCount;
+            }
+            hashNumber(hash,attributeCount);hashNumber(hash,attributeXor);hashNumber(hash,attributeSum);
+        }else if(node->type==LXB_DOM_NODE_TYPE_TEXT||node->type==LXB_DOM_NODE_TYPE_COMMENT||
+                 node->type==LXB_DOM_NODE_TYPE_CDATA_SECTION||
+                 node->type==LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION){
+            const auto& data=lxb_dom_interface_character_data(const_cast<lxb_dom_node_t*>(node))->data;
+            hashBytes(hash,data.data,data.length);
+            if(node->type==LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION){
+                size_t targetLength=0;
+                auto target=lxb_dom_processing_instruction_target(
+                    lxb_dom_interface_processing_instruction(const_cast<lxb_dom_node_t*>(node)),&targetLength);
+                hashNumber(hash,targetLength);
+                hashBytes(hash,target,targetLength);
+            }
+        }
+        return hash;
+    }
+    static DomNodeKind domNodeKind(const lxb_dom_node_t* node){
+        if(node->type==LXB_DOM_NODE_TYPE_ELEMENT)return DomNodeKind::Element;
+        if(node->type==LXB_DOM_NODE_TYPE_TEXT)return DomNodeKind::Text;
+        if(node->type==LXB_DOM_NODE_TYPE_DOCUMENT)return DomNodeKind::Document;
+        return DomNodeKind::Other;
+    }
+    Tree(Packet& packet,Name url,float density,float width,
+         std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& ids,std::uint32_t& nextId):
+        writer{packet},urls(url),domIds(ids),nextDomId(nextId),domRecorded(domNodeLimit+1),
+        targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){
+        writer.resolveUrl=[this](Name reference,std::wstring_view base){
+            if(base.empty())return urls.target(reference);
+            auto key=std::wstring(base);
+            auto found=stylesheetUrls.find(key);
+            if(found==stylesheetUrls.end())
+                found=stylesheetUrls.emplace(key,std::make_unique<Urls>(utf8(base))).first;
+            return found->second->target(reference);
+        };
+    }
+    DomNodeId domId(const lxb_dom_node_t* node) const{
+        if(!node)return 0;
+        auto found=domIds.find(node);
+        return found!=domIds.end()&&domRecorded[found->second]?found->second:0;
+    }
+    std::uint32_t domParentId(const lxb_dom_node_t* node){
+        auto parent=node?node->parent:nullptr;
+        return parent&&(parent->type==LXB_DOM_NODE_TYPE_ELEMENT||parent->type==LXB_DOM_NODE_TYPE_DOCUMENT)?domId(parent):0;
+    }
+    // Emit in tree order. IDs survive snapshots, but a new node may precede an older one.
+    DomNodeId indexDomAndForms(lxb_dom_node_t* node,DomNodeId parent=0,DomNodeId previous=0,
+                               unsigned depth=0,bool formsAllowed=true){
+        auto& packet=writer.out;
+        if(!node||depth>domDepthLimit+1||packet.meta.domCount>=domNodeLimit)return 0;
+        auto found=domIds.find(node);
+        if(found==domIds.end()){
+            if(nextDomId>domNodeLimit)return 0;
+            found=domIds.emplace(node,nextDomId++).first;
+        }
+        const auto nodeId=found->second;
+        domRecorded[nodeId]=1;
+        packet.domNodes[packet.meta.domCount++]={nodeId,parent,domFingerprint(node),domNodeKind(node),previous};
+        bool childFormsAllowed=formsAllowed;
+        if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
+            auto element=lxb_dom_interface_element(node);
+            auto name=tag(element);
+            if(name=="head"||name=="script"||name=="style"||name=="template"||name=="noscript"||
+               name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")
+                childFormsAllowed=false;
+            if(name=="form"&&formsAllowed){
+                auto id=++forms;
+                formNumbers.emplace(node,id);
+                auto name=attr(element,"id");
+                if(!name.empty())formsById.try_emplace(std::string(name),node);
+            }
+        }
+        DomNodeId sibling=0;
+        for(auto child=node->first_child;child;child=child->next){
+            sibling=indexDomAndForms(child,nodeId,sibling,depth+1,childFormsAllowed);
+            if(!sibling)break;
+        }
+        return nodeId;
+    }
+    void bindForm(Item& item,lxb_dom_node_t* node,unsigned id){
+        auto element=lxb_dom_interface_element(node);
+        item.formId=id;
+        item.formAction={};
+        item.formPost=lower(attr(element,"method"))=="post";
+        item.formValid=true;
+        item.flags&=~(FormNewContext|NoValidate);
+        if(lxb_dom_element_has_attribute(element,bytes("novalidate"),10))item.flags|=NoValidate;
+        if(blankTarget(attr(element,"target")))item.flags|=FormNewContext;
+        auto action=attr(element,"action");
+        if(!action.empty()){
+            auto target=urls.target(action);
+            item.formValid=!target.empty();
+            if(item.formValid)item.formAction=writer.putUrl(target);
+        }
+    }
+    lxb_dom_node_t* firstLegend(lxb_dom_node_t* fieldset){
+        auto [entry,inserted]=firstLegends.try_emplace(fieldset,nullptr);
+        if(inserted)for(auto child=fieldset->first_child;child;child=child->next){
+            if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="legend"){
+                entry->second=child;break;
+            }
+        }
+        return entry->second;
+    }
+    bool disabledByFieldset(lxb_dom_node_t* node){
+        for(auto ancestor=node->parent;ancestor;ancestor=ancestor->parent){
+            if(ancestor->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
+            auto fieldset=lxb_dom_interface_element(ancestor);
+            if(tag(fieldset)!="fieldset"||!lxb_dom_element_has_attribute(fieldset,bytes("disabled"),8))continue;
+            auto legend=firstLegend(ancestor);
+            bool exempt=false;
+            for(auto current=node;current&&current!=ancestor;current=current->parent)
+                if(current==legend){exempt=true;break;}
+            if(!exempt)return true;
+        }
+        return false;
+    }
+    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false){
+        auto& m=writer.out.meta;
+        if(!node||m.limited)return;
+        if(depth>domDepthLimit||++nodes>domNodeLimit||!domId(node)){m.limited=1;return;}
+        if(node->type==LXB_DOM_NODE_TYPE_TEXT){
+            auto& data=lxb_dom_interface_character_data(node)->data;
+            auto value=str(data.data,data.length);
+            std::string text;
+            auto mode=parent.whiteSpace;
+            if(mode==WhiteSpaceMode::Pre||mode==WhiteSpaceMode::PreWrap||mode==WhiteSpaceMode::BreakSpaces){
+                if(space&&!atStart)text+=' ';
+                text+=value;
+                space=false;
+                if(!value.empty())atStart=value.back()=='\n'||value.back()=='\r';
+            }else if(mode==WhiteSpaceMode::PreLine){
+                for(size_t i=0;i<value.size();++i){
+                    char c=value[i];
+                    if(c=='\r'||c=='\n'||c=='\f'){
+                        if(c=='\r'&&i+1<value.size()&&value[i+1]=='\n')++i;
+                        text+='\n';space=false;atStart=true;
+                    }else if(c==' '||c=='\t')space=!atStart;
+                    else{
+                        if(space)text+=' ';
+                        space=false;atStart=false;text+=c;
+                    }
+                }
+            }else for(char c:value){
+                if(c==' '||c=='\n'||c=='\r'||c=='\t'||c=='\f'){space=!atStart;continue;}
+                if(space)text+=' ';
+                space=atStart=false;
+                text+=c;
+            }
+            if(!text.empty()){
+                Item item=parent;item.kind=Kind::Text;
+                item.domNodeId=domId(node);
+                item.parentDomNodeId=domParentId(node);
+                auto rendered=wide(text);
+                if(mode==WhiteSpaceMode::NoWrap||mode==WhiteSpaceMode::Pre)
+                    std::replace(rendered.begin(),rendered.end(),L' ',L'\u00a0');
+                item.text=writer.put(rendered);writer.emit(item);
+            }
+            return;
+        }
+        if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)return;
+        auto e=lxb_dom_interface_element(node);
+        auto name=tag(e);
+        if(name=="base"&&!baseFound){
+            if(auto url=urls.resolve(attr(e,"href"),urls.origin)){urls.base=url;baseFound=true;}
+        }
+        if(name=="link"&&icon.empty()&&relContains(e,"icon"))icon=attr(e,"href");
+        if(name=="head"){
+            for(auto child=node->first_child;child;child=child->next){
+                if(child->local_name==LXB_TAG_BASE||child->local_name==LXB_TAG_LINK)
+                    walk(child,parent,depth+1);
+            }
+            return;
+        }
+        if(name=="script"||name=="style"||name=="template"||name=="noscript"||name=="title"||
+           name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
+        auto style=compute(writer,e,name,parent);
+        if(style.hidden)return;
+        auto& item=style.item;
+        item.domNodeId=domId(node);
+        item.parentDomNodeId=domParentId(node);
+        item.tabIndex=0;
+        item.hasTabIndex=false;
+        Name tabIndex=trim(attr(e,"tabindex"));
+        if(!tabIndex.empty()){
+            if(tabIndex.front()=='+')tabIndex.remove_prefix(1);
+            long long value=0;
+            auto parsed=std::from_chars(tabIndex.data(),tabIndex.data()+tabIndex.size(),value);
+            if(parsed.ec==std::errc{}&&parsed.ptr==tabIndex.data()+tabIndex.size()){
+                item.tabIndex=int(std::clamp(value,static_cast<long long>(std::numeric_limits<int>::min()),
+                                                   static_cast<long long>(std::numeric_limits<int>::max())));
+                item.hasTabIndex=true;
+            }
+        }
+        auto elementId=attr(e,"id");
+        if(!elementId.empty())item.elementId=writer.put(wide(elementId));
+        if(name=="details"){
+            item.detailsElement=true;
+            item.detailsOpen=lxb_dom_element_has_attribute(e,bytes("open"),4);
+        }
+        item.summaryElement=summary;
+        if(item.detailsElement||item.summaryElement)style.block=true;
+        if(name=="label"){
+            auto target=attr(e,"for");
+            bool explicitTarget=lxb_dom_element_has_attribute(e,bytes("for"),3);
+            item.labelFor=target.empty()?Span{}:writer.put(wide(target));
+            item.implicitLabel=explicitTarget?0:++implicitLabels;
+        }
+        item.formId=parent.formId;
+        item.formAction=parent.formAction;
+        item.formPost=parent.formPost;
+        item.formValid=parent.formValid;
+        if(name=="form"){
+            auto form=formNumbers.find(node);
+            bindForm(item,node,form==formNumbers.end()?0:form->second);
+        }else if((name=="input"||name=="textarea"||name=="select"||name=="button")&&
+                 lxb_dom_element_has_attribute(e,bytes("form"),4)){
+            auto reference=attr(e,"form");
+            auto form=formsById.find(std::string(reference));
+            if(form==formsById.end()){
+                item.formId=0;item.formAction={};item.formPost=false;item.formValid=true;item.flags&=~FormNewContext;
+            }else{
+                auto id=formNumbers.find(form->second);
+                bindForm(item,form->second,id==formNumbers.end()?0:id->second);
+            }
+        }
+        Name inputValue{},inputPlaceholder{};
+        if(name=="input"){
+            const auto type=lower(attr(e,"type"));
+            if(type=="hidden")item.control=Control::Hidden;
+            else if(type=="checkbox")item.control=Control::Checkbox;
+            else if(type=="radio")item.control=Control::Radio;
+            else if(type=="range"){
+                item.control=Control::Range;
+                item.minValue=writer.put(wide(attr(e,"min")));
+                item.maxValue=writer.put(wide(attr(e,"max")));
+                item.stepValue=writer.put(wide(attr(e,"step")));
+            }
+            else if(type=="button"||type=="submit"||type=="reset"){
+                item.control=Control::Button;
+                if(type=="submit"){
+                    item.flags|=Submit;
+                    if(!lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                        item.flags|=HasValue;
+                        item.value=writer.put(L"Submit");
+                    }
+                }else if(type=="reset"){
+                    item.flags|=Reset;
+                    if(!lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                        item.flags|=HasValue;
+                        item.value=writer.put(L"Reset");
+                    }
+                }
+            }
+            else item.control=Control::Text;
+            if(type=="search")item.textType=TextType::Search;
+            else if(type=="email"){
+                item.textType=TextType::Email;
+                if(lxb_dom_element_has_attribute(e,bytes("multiple"),8))item.flags|=Multiple;
+            }else if(type=="url")item.textType=TextType::Url;
+            else if(type=="number"){
+                item.textType=TextType::Number;
+                item.minValue=writer.put(wide(attr(e,"min")));
+                item.maxValue=writer.put(wide(attr(e,"max")));
+                item.stepValue=writer.put(wide(attr(e,"step")));
+            }
+            if(type=="password")item.flags|=Password;
+            inputValue=attr(e,"value");
+            inputPlaceholder=attr(e,"placeholder");
+            item.name=writer.put(wide(attr(e,"name")));
+            if(lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                item.flags|=HasValue;
+                item.value=writer.put(wide(inputValue));
+            }
+            if(inputValue.empty()&&!inputPlaceholder.empty())item.placeholder=writer.put(wide(inputPlaceholder));
+            if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked|InitialChecked;
+        }else if(name=="textarea"){
+            item.control=Control::TextArea;
+            item.name=writer.put(wide(attr(e,"name")));
+        }else if(name=="select"){
+            item.control=Control::Select;
+            item.name=writer.put(wide(attr(e,"name")));
+            if(lxb_dom_element_has_attribute(e,bytes("multiple"),8))item.flags|=Multiple;
+        }else if(name=="button"){
+            item.control=Control::Button;
+            item.name=writer.put(wide(attr(e,"name")));
+            if(lxb_dom_element_has_attribute(e,bytes("value"),5)){
+                item.flags|=HasValue;
+                item.value=writer.put(wide(attr(e,"value")));
+            }
+            auto type=lower(attr(e,"type"));
+            if(type.empty()||type=="submit")item.flags|=Submit;
+            else if(type=="reset")item.flags|=Reset;
+        }
+        if(item.control!=Control::None){
+            if(lxb_dom_element_has_attribute(e,bytes("disabled"),8)||disabledByFieldset(node))item.flags|=Disabled;
+            if(lxb_dom_element_has_attribute(e,bytes("required"),8))item.flags|=Required;
+            if(item.control==Control::Button&&(item.flags&Submit)){
+                if(lxb_dom_element_has_attribute(e,bytes("formnovalidate"),14))item.flags|=NoValidate;
+                if(lxb_dom_element_has_attribute(e,bytes("formaction"),10)){
+                    auto action=attr(e,"formaction");
+                    item.formAction={};
+                    item.formValid=action.empty();
+                    if(!action.empty()){
+                        auto target=urls.target(action);
+                        item.formValid=!target.empty();
+                        if(item.formValid)item.formAction=writer.putUrl(target);
+                    }
+                }
+                if(lxb_dom_element_has_attribute(e,bytes("formmethod"),10))
+                    item.formPost=lower(attr(e,"formmethod"))=="post";
+                if(lxb_dom_element_has_attribute(e,bytes("formtarget"),10)){
+                    if(blankTarget(attr(e,"formtarget")))item.flags|=FormNewContext;
+                    else item.flags&=~FormNewContext;
+                }
+            }
+            if((item.control==Control::Text||item.control==Control::TextArea)&&
+               lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
+            if((item.control==Control::Text&&item.textType!=TextType::Number)||item.control==Control::TextArea){
+                auto minimum=attr(e,"minlength"),maximum=attr(e,"maxlength");
+                if(!minimum.empty()){
+                    auto length=listInteger(minimum,-1);
+                    if(length>=0)item.minLength=unsigned(std::min(length,4096LL));
+                }
+                if(!maximum.empty()){
+                    auto length=listInteger(maximum,-1);
+                    if(length>=0)item.maxLength=unsigned(std::min(length,4096LL));
+                }
+            }
+        }
+        if(item.control!=Control::None)item.controlId=writer.out.meta.count;
+        if(item.control==Control::Hidden){item.kind=Kind::Text;writer.emit(item);return;}
+        if(item.flags&TableCell)
+            item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"colspan"),1),1LL,64LL));
+        ListCounter local{};
+        if(name=="ol"||name=="ul"||name=="menu"){
+            local={name=="ol",1,1};
+            if(local.ordered){
+                if(lxb_dom_element_has_attribute(e,bytes("reversed"),8)){
+                    local.step=-1;
+                    local.next=0;
+                    for(auto child=node->first_child;child;child=child->next)
+                        if(child->local_name==LXB_TAG_LI)++local.next;
+                }
+                local.next=listInteger(attr(e,"start"),local.next);
+            }
+            list=&local;
+        }
+        if(style.listItem){
+            long long number=1;
+            if(list&&list->ordered){
+                number=name=="li"?listInteger(attr(e,"value"),list->next):list->next;
+                list->next=number+list->step;
+            }
+            item.marker=writer.put(listMarker(item.listStyle,number));
+        }
+        if(name=="a"){
+            item.link=writer.putUrl(urls.target(attr(e,"href")));
+            item.linkId=item.link.length?item.domNodeId:0;
+            auto anchorName=attr(e,"name");
+            if(!anchorName.empty()){
+                item.name=writer.put(wide(anchorName));
+                item.namedAnchor=true;
+            }
+            if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
+        }
+        if(name=="img"){
+            auto fallback=urls.target(attr(e,"src"));
+            auto source=urls.target(responsiveSource(node,targetDensity,viewportWidth));
+            if(source.empty())source=std::move(fallback);
+            // Match the network cache key for both intrinsic sizing and paint.
+            if(auto fragment=source.find(L'#');fragment!=source.npos)source.resize(fragment);
+            item.image=writer.putUrl(source);
+            item.imageAlt=writer.put(wide(attr(e,"alt")));
+            item.lazyImage=lower(attr(e,"loading"))=="lazy";
+        }
+        if(name=="img"&&!style.block){
+            if(space&&!atStart){Item gap=parent;gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);gap.text=writer.put(L" ");writer.emit(gap);}
+            if(item.image.length||item.imageAlt.length){item.kind=Kind::Image;writer.emit(item);}
+            atStart=false;space=false;
+            return;
+        }
+        if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
+        if(style.block){
+            item.kind=Kind::Open;
+            if(!writer.emit(item))return;
+            atStart=true;space=false;
+        }
+        if(name=="input"){
+            auto value=inputValue.empty()?inputPlaceholder:inputValue;
+            bool placeholder=inputValue.empty()&&!inputPlaceholder.empty();
+            if(item.control==Control::Text&&value.size()<=4096){
+                auto rendered=wide(value);
+                if(lower(attr(e,"type"))=="password")std::fill(rendered.begin(),rendered.end(),L'\u2022');
+                Item text=item;text.kind=Kind::Text;text.text=writer.put(rendered);
+                if(placeholder){text.flags|=Placeholder;text.color=0xff85828a;}
+                // Empty fields still need a run for edits made after parsing.
+                writer.emit(text);
+            }else if(item.control==Control::Button&&(item.flags&HasValue)){
+                Item text=item;text.kind=Kind::Text;text.text=item.value;
+                if(text.text.length)writer.emit(text);
+            }
+        }
+        if(name=="select"){
+            std::vector<std::pair<lxb_dom_node_t*,bool>> options;
+            for(auto child=node->first_child;child;child=child->next){
+                if(child->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
+                auto childTag=tag(lxb_dom_interface_element(child));
+                if(childTag=="option")options.emplace_back(child,false);
+                else if(childTag=="optgroup"){
+                    auto group=lxb_dom_interface_element(child);
+                    bool disabled=lxb_dom_element_has_attribute(group,bytes("disabled"),8);
+                    for(auto option=child->first_child;option;option=option->next)
+                        if(option->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(option))=="option")
+                            options.emplace_back(option,disabled);
+                }
+            }
+            bool multiple=item.flags&Multiple;
+            size_t chosen=0;
+            bool selected=false;
+            if(!multiple)for(size_t i=0;i<options.size();++i){
+                auto option=lxb_dom_interface_element(options[i].first);
+                if(lxb_dom_element_has_attribute(option,bytes("selected"),8)){chosen=i;selected=true;break;}
+            }
+            std::wstring selectedLabel;
+            bool hasSelection=false;
+            for(size_t i=0;i<options.size()&&!m.limited;++i){
+                auto option=lxb_dom_interface_element(options[i].first);
+                auto label=optionLabel(options[i].first);
+                auto value=lxb_dom_element_has_attribute(option,bytes("value"),5)?attr(option,"value"):Name(label);
+                Item entry=item;
+                entry.kind=Kind::Text;
+                entry.domNodeId=domId(options[i].first);
+                entry.parentDomNodeId=domParentId(options[i].first);
+                entry.flags|=SelectOption;
+                if(options[i].second||lxb_dom_element_has_attribute(option,bytes("disabled"),8))entry.flags|=Disabled;
+                entry.text=writer.put(wide(label));
+                entry.optionValue=writer.put(wide(value));
+                bool optionSelected=multiple?lxb_dom_element_has_attribute(option,bytes("selected"),8):
+                    selected?i==chosen:i==0;
+                if(optionSelected){
+                    entry.flags|=Checked|InitialChecked;
+                    if(hasSelection)selectedLabel+=L", ";
+                    selectedLabel+=wide(label);
+                    hasSelection=true;
+                }
+                writer.emit(entry);
+            }
+            if(hasSelection){
+                Item visible=item;
+                visible.kind=Kind::Text;
+                visible.text=writer.put(selectedLabel);
+                writer.emit(visible);
+                atStart=false;space=false;
+            }
+        }else{
+            lxb_dom_node_t* firstSummary=nullptr;
+            if(item.detailsElement&&!m.limited){
+                for(auto child=node->first_child;child;child=child->next)
+                    if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="summary"){
+                        firstSummary=child;
+                        break;
+                    }
+                if(!firstSummary){
+                    Item label{};
+                    label.kind=Kind::Open;
+                    label.parentDomNodeId=item.domNodeId;
+                    label.summaryElement=true;
+                    label.size=item.size;
+                    label.color=item.color;
+                    label.font=item.font;
+                    label.flags=item.flags&Rtl;
+                    if(!writer.emit(label))return;
+                    Item text=label;
+                    text.kind=Kind::Text;
+                    text.text=writer.put(L"Details");
+                    if(!writer.emit(text))return;
+                    label.kind=Kind::Close;
+                    if(!writer.emit(label))return;
+                }
+            }
+            for(auto child=node->first_child;child&&!m.limited;child=child->next)
+                walk(child,item,depth+1,list,child==firstSummary);
+        }
+        if(name=="textarea"&&!m.limited){
+            bool hasText=false;
+            auto firstChild=item.controlId+(style.block?1u:0u);
+            for(unsigned i=firstChild;i<m.count;++i){
+                const auto& child=writer.out.items[i];
+                if(child.controlId==item.controlId&&
+                   (child.kind==Kind::Text||child.kind==Kind::Break)){hasText=true;break;}
+            }
+            if(!hasText){Item text=item;text.kind=Kind::Text;writer.emit(text);}
+        }
+        if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=true;space=false;}
+    }
+};
+}
+
+void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth,
+                   const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>& sheetBases,
+                   std::unordered_map<const lxb_dom_node_t*,DomNodeId>& domIds,DomNodeId& nextDomId){
+    Tree tree(packet,url,density,viewportWidth,domIds,nextDomId);
+    tree.writer.indexSheets(doc,sheetBases);
+    size_t length=0;
+    auto title=lxb_html_document_title(doc,&length);
+    packet.meta.title=tree.writer.put(wide(str(title,std::min<size_t>(length,2048))));
+    auto root=lxb_dom_document_element(&doc->dom_document);
+    if(root){
+        auto node=lxb_dom_interface_node(root);
+        tree.indexDomAndForms(lxb_dom_interface_node(&doc->dom_document));
+        tree.walk(node,Item{},0);
+    }
+    auto icon=tree.urls.target(tree.icon);
+    if(icon.empty())icon=tree.urls.target("/favicon.ico",true);
+    packet.meta.icon=tree.writer.putUrl(icon);
+}
+} // namespace web::markup

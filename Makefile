@@ -21,7 +21,8 @@ $(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a $(DEPS)/lib/libcurl.a $
     build/deps/openssl-3.5.10/libssl.a build/deps/openssl-3.5.10/libcrypto.a $(DEPS)/lib/liblexbor_static.a
 	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
-build/$(MODE)/src/engine/document.o build/$(MODE)/src/engine/style.o: $(DEPS)/lib/liblexbor_static.a
+LEXBOR_SOURCES := document dom_snapshot responsive_images style css_rules
+$(addprefix build/$(MODE)/src/engine/,$(addsuffix .o,$(LEXBOR_SOURCES))): $(DEPS)/lib/liblexbor_static.a
 
 build/$(MODE)/%.o: %.cpp Makefile
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
