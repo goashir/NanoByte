@@ -56,6 +56,21 @@ std::optional<float> spacingLength(Name raw,int em){
     else if(unit!="px"&&!(unit.empty()&&amount==0))return {};
     return float(std::clamp(amount,-256.,256.));
 }
+std::optional<std::pair<LineHeightKind,float>> lineHeightValue(Name raw,int em){
+    raw=trim(raw);
+    std::string value(raw);
+    char* end=nullptr;
+    double amount=std::strtod(value.c_str(),&end);
+    if(end==value.c_str()||!std::isfinite(amount)||amount<=0)return {};
+    Name unit=trim(end);
+    if(unit.empty())return std::pair{LineHeightKind::Number,float(std::min(amount,512.))};
+    if(unit=="em")amount*=em;
+    else if(unit=="rem")amount*=16;
+    else if(unit=="pt")amount*=4./3;
+    else if(unit=="%")amount*=em/100.;
+    else if(unit!="px")return {};
+    return std::pair{LineHeightKind::Length,float(std::min(amount,8192.))};
+}
 unsigned color(Name raw,unsigned fallback){
     auto s=trim(raw);
     if(s.starts_with('#')){
@@ -609,6 +624,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="unset"||value=="revert"||spacingLength(value,16).has_value();
     if(property=="word-spacing")return value=="normal"||value=="inherit"||value=="initial"||
         value=="unset"||value=="revert"||spacingLength(value,16).has_value();
+    if(property=="line-height")return value=="normal"||value=="inherit"||value=="initial"||
+        value=="unset"||value=="revert"||lineHeightValue(value,16).has_value();
     if(property=="text-decoration"||property=="text-decoration-line"){
         if(value=="none"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")return true;
         bool underline=false,strike=false;
@@ -690,6 +707,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.strikeThrough=parent.strikeThrough;
     item.letterSpacing=parent.letterSpacing;
     item.wordSpacing=parent.wordSpacing;
+    item.lineHeightKind=parent.lineHeightKind;
+    item.lineHeight=parent.lineHeight;
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
@@ -981,6 +1000,17 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="inherit"||value=="unset")item.wordSpacing=parent.wordSpacing;
             else if(value=="normal"||value=="initial"||value=="revert")item.wordSpacing=0;
             else if(auto spacing=spacingLength(value,item.size))item.wordSpacing=*spacing;
+        }else if(key=="line-height"){
+            if(value=="inherit"||value=="unset"){
+                item.lineHeightKind=parent.lineHeightKind;
+                item.lineHeight=parent.lineHeight;
+            }else if(value=="normal"||value=="initial"||value=="revert"){
+                item.lineHeightKind=LineHeightKind::Normal;
+                item.lineHeight=0;
+            }else if(auto height=lineHeightValue(value,item.size)){
+                item.lineHeightKind=height->first;
+                item.lineHeight=height->second;
+            }
         }else if(key=="text-decoration"||key=="text-decoration-line"){
             if(value=="inherit"){
                 flag(item,Underline,bool(parent.flags&Underline));

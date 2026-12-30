@@ -583,6 +583,7 @@ struct Layout {
                 mix(item.strikeThrough);
                 mix(std::hash<float>{}(item.letterSpacing));
                 mix(std::hash<float>{}(item.wordSpacing));
+                mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
                 mix(std::hash<std::wstring>{}(displayText(owner,item)));
                 mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
             }
@@ -629,6 +630,7 @@ struct Layout {
                             a.strikeThrough==b.strikeThrough&&
                             a.letterSpacing==b.letterSpacing&&
                             a.wordSpacing==b.wordSpacing&&
+                            a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
                             displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                     }
                     if(same){
@@ -687,6 +689,33 @@ struct Layout {
                         if(auto value=doc.formValues.find(style.domNodeId);value!=doc.formValues.end()&&!value->second.empty())
                             color=doc.items[style.controlId].color;
                     if(auto b=brush(color))layout->SetDrawingEffect(b,range);
+                }
+                float requestedLineHeight=0.f;
+                bool explicitLineHeight=false,hasNormalLineHeight=false;
+                for(const auto& run:spans){
+                    const auto& style=*run.item;
+                    if(style.lineHeightKind==LineHeightKind::Normal){hasNormalLineHeight=true;continue;}
+                    const float requested=style.lineHeightKind==LineHeightKind::Number?
+                        style.lineHeight*float(style.size):style.lineHeight;
+                    requestedLineHeight=std::max(requestedLineHeight,std::min(requested,8192.f));
+                    explicitLineHeight=true;
+                }
+                if(explicitLineHeight){
+                    UINT32 metricCount=0;
+                    layout->GetLineMetrics(nullptr,0,&metricCount);
+                    if(metricCount){
+                        std::vector<DWRITE_LINE_METRICS> lineMetrics(metricCount);
+                        if(SUCCEEDED(layout->GetLineMetrics(lineMetrics.data(),metricCount,&metricCount))&&!lineMetrics.empty()){
+                            const float naturalHeight=lineMetrics.front().height;
+                            const float targetHeight=hasNormalLineHeight?
+                                std::max(naturalHeight,requestedLineHeight):requestedLineHeight;
+                            if(targetHeight>0&&(!hasNormalLineHeight||targetHeight>naturalHeight)){
+                                const float baseline=std::clamp(lineMetrics.front().baseline+
+                                    (targetHeight-naturalHeight)*.5f,0.f,targetHeight);
+                                layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,targetHeight,baseline);
+                            }
+                        }
+                    }
                 }
                 DWRITE_TEXT_METRICS metrics{};
                 layout->GetMetrics(&metrics);

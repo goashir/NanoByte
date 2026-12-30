@@ -39,6 +39,7 @@ enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
 enum class BackgroundKind : unsigned { Solid,LinearGradient,RadialGradient };
 enum class BackgroundRepeat : unsigned { Both,Horizontal,Vertical,None };
 enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,TopLeft };
+enum class LineHeightKind : unsigned { Normal,Length,Number };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
@@ -83,6 +84,8 @@ struct Item {
     bool overflowClip=false;
     bool strikeThrough=false;
     float letterSpacing=0,wordSpacing=0;
+    LineHeightKind lineHeightKind=LineHeightKind::Normal;
+    float lineHeight=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
     Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{},image{},imageAlt{};
@@ -101,7 +104,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,letterSpacing,wordSpacing,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,font,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,formPost,formValid,lazyImage)==
@@ -115,7 +118,7 @@ struct Item {
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,
-                        other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,other.letterSpacing,other.wordSpacing,
+                        other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.font,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
