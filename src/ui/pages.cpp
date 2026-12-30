@@ -369,6 +369,12 @@ void drawPage(HWND w,HDC h){
     RestoreDC(h,saved);
 }
 void pageClick(HWND w,int id,std::wstring value){
+    if(id==retryErrorPage||id==backFromErrorPage){
+        if(!isErrorPage())return;
+        if(id==retryErrorPage)reloadPage(w);
+        else travel(w,true);
+        return;
+    }
     if(id<0) return;
     settingsTyping=false;
     if(id>=1000){if(id-1000<count()) activate(w,id-1000);return;}

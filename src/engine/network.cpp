@@ -256,7 +256,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     if(disk)saved=s.disk.get(url,encoding);
     {
         std::lock_guard lock(s.guard);
-        if(generation!=ctx.generation){page.title=L"Session changed";return;}
+        if(generation!=ctx.generation){page.failed=true;page.title=L"Session changed";return;}
         if(saved){
             if(disk)ctx.cache.put(url,*saved,saved->cost());
             if(saved->until>std::time(nullptr)||(s.disconnected&&!saved->revalidate)){
@@ -280,10 +280,11 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     r.progress=&page.stage;
     page.percent=8;
     if(!r.open(url,priv,old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):L"If-None-Match: "+old.etag+L"\r\n",false,&generation)){
-        record(CacheResult::Miss);page.title=r.error;return;
+        record(CacheResult::Miss);page.failed=true;page.title=r.error;return;
     }
     page.stage=Stage::Receiving;
     page.url=r.finalUrl;
+    page.httpStatus=r.status;
     auto type=lower(r.header(Header::Type));
     page.mime=type.substr(0,511);
     page.title=(r.http3?L"HTTP/3 ":r.http2?L"HTTP/2 ":L"HTTP ")+std::to_wstring(r.status)+L"   /   "+type;
@@ -332,6 +333,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
         ctx.cache.erase(url);
         if(r.status==304)return;
     }
+    if(r.status>=400&&!page.worker.expired())return;
     if(css&&(r.status!=200||type.substr(0,type.find_first_of(L"; \t"))!=L"text/css"))return;
     if(!type.starts_with(L"text/")&&type.find(L"json")==type.npos&&type.find(L"xml")==type.npos){
         page.body=L"Binary response. Use Ctrl+J and Download URL to save this file.";return;
@@ -343,7 +345,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     const size_t limit=html?web::htmlLimit:css?web::sheetBytes:web::textLimit;
     for(;;){
         if(page.cancel.stop_requested())return;
-        if(!r.read(data,sizeof(data),n)){page.title=r.error;return;}
+        if(!r.read(data,sizeof(data),n)){page.failed=true;page.title=r.error;return;}
         if(!n)break;
         body.append(data,n);
         page.percent=std::min<unsigned>(95,15+body.size()*80/limit);
@@ -416,9 +418,9 @@ void run(std::stop_token stop){
                 receive(*page,work.url,work.priv,work.generation);
                 if(auto worker=page->worker.lock();worker&&!page->bytes.empty()&&
                    !worker->submit(page->bytes,page->url,page->mime,true)){
-                    page->title=L"Unable to deliver document";page->bytes.clear();
+                    page->failed=true;page->title=L"Unable to deliver document";page->bytes.clear();
                 }
-            }catch(...){page->title=L"Network request failed";page->bytes.clear();}
+            }catch(...){page->failed=true;page->title=L"Network request failed";page->bytes.clear();}
             page->done=true;
         }
     }
@@ -453,7 +455,7 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker
     std::lock_guard lock(s.guard);
     try{
         if(s.threads.empty())for(int i=0;i<3;i++)s.threads.emplace_back(run);
-    }catch(...){page->title=L"Network service unavailable";page->done=true;return page;}
+    }catch(...){page->failed=true;page->title=L"Network service unavailable";page->done=true;return page;}
     std::erase_if(s.queue,[](auto& w){return w.page.expired();});
     page->generation=s.contexts[priv].generation;
     enqueue(s,{page,std::move(url),priv,page->generation});

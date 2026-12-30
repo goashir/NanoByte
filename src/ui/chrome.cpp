@@ -406,23 +406,11 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
     auto bg=(HBRUSH)GetClassLongPtr(w,GCLP_HBRBACKGROUND);
     RECT notice=noticeBounds(),overlap{};
     bool overlay=noticeStart&&!header&&IntersectRect(&overlap,&dirty,&notice);
-    if(tabs[active].crashed){
-        links.clear();
-        FillRect(dc,&dirty,bg);
-        RECT client;GetClientRect(w,&client);
-        client.top=px(96);
-        auto state=SaveDC(dc);
-        SetBkMode(dc,TRANSPARENT);
-        SetTextColor(dc,appearance::color(RGB(232,222,255)));
-        SelectObject(dc,ui);
-        DrawText(dc,L"This tab stopped. Press F5 to restart it.",-1,&client,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-        RestoreDC(dc,state);
-        return;
-    }
+    const bool error=isErrorPage();
     auto& response=tabs[active].response;
     const bool html=response&&response->document&&response->document->meta.html;
     const bool preview=html||(response&&response->done&&response->bytes.empty());
-    if(!preview&&internal()<0){
+    if(!error&&!preview&&internal()<0){
         RECT widgets=overlay?notice:RECT{0,px(96),width,px(128)};
         if(!overlay&&(!header||!bookmarksBar)){
             links.clear();
@@ -443,7 +431,8 @@ static void paintPage(HWND w,HDC dc,RECT dirty){
     if(dest) SetViewportOrgEx(h,-dirty.left,-dirty.top,nullptr);
     FillRect(h,&dirty,bg);
     drawPage(w,h);
-    if(html){
+    if(error)drawErrorPage(w,h);
+    else if(html){
         if(!paintDocument(w,h,dirty,*response->document)){
             RECT area{px(20),px(132),width,px(190)};
             SetTextColor(h,RGB(180,160,230));

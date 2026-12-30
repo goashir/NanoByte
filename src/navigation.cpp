@@ -182,6 +182,7 @@ void tickLoads(HWND w,web::Time now){
             if(!done&&now-load.started>60000){
                 p.cancel.request_stop();
                 t.response=std::make_shared<net::Page>();
+                t.response->failed=true;
                 t.response->title=L"Network timeout";
                 t.response->done=true;
                 load.fraction=1;

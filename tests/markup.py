@@ -64,6 +64,9 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header('Location', '/unexpected.css')
             self.end_headers()
             return
+        elif self.path == '/missing':
+            self.send_error(404)
+            return
         elif self.path == '/sizing':
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'

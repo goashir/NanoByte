@@ -59,7 +59,8 @@ struct Page {
     std::shared_ptr<TabCache> cache;
     std::wstring title,body,url,mime;
     std::string bytes;
-    bool truncated=false;
+    bool truncated=false,failed=false;
+    DWORD httpStatus=0;
     std::weak_ptr<web::Worker> worker;
     // Only the UI thread reads or replaces display snapshots.
     std::shared_ptr<web::Document> document;

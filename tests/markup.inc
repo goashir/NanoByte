@@ -140,5 +140,30 @@ if(options.starts_with(L"--markup=")){
     if(!reopened||text(*reopened)!=L"After the old HTML limit")return 133;
     auto restored=net::cacheSnapshot(tabs[active].cache);
     if(restored.hits!=counts.hits+1||restored.misses!=counts.misses)return 134;
+    auto waitError=[&]{
+        for(int i=0;i<800;++i){
+            tickLoads(w,GetTickCount64());
+            if(!tabs[active].load)return isErrorPage();
+            Sleep(10);
+        }
+        return false;
+    };
+    net::configure(true,L"direct");
+    navigate(w,base+L"/missing");
+    if(!waitError()||!tabs[active].response->failed||tabs[active].response->title!=L"Offline")return 137;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    auto retry=std::find_if(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;});
+    if(retry==links.end())return 138;
+    POINT point{(retry->r.left+retry->r.right)/2,(retry->r.top+retry->r.bottom)/2};
+    net::configure(false,L"direct");
+    SendMessage(w,WM_LBUTTONDOWN,0,MAKELPARAM(point.x,point.y));
+    if(!waitError()||tabs[active].response->httpStatus!=404||tabs[active].response->document)return 139;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!preview(dc,L"build/native-error.png",px(680)))return 140;
+    SetWindowPos(w,nullptr,0,0,px(480),px(200),SWP_NOACTIVATE|SWP_NOZORDER);
+    RECT compact{};
+    GetClientRect(w,&compact);
+    paintContent(w,dc,compact);
+    if(std::none_of(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;}))return 141;
     return 0;
 }
