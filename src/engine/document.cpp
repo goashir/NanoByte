@@ -739,6 +739,7 @@ struct Tree {
                 auto value=lxb_dom_element_has_attribute(option,bytes("value"),5)?attr(option,"value"):Name(label);
                 Item entry=item;
                 entry.kind=Kind::Text;
+                entry.domNodeId=domId(options[i].first);
                 entry.flags|=SelectOption;
                 if(options[i].second||lxb_dom_element_has_attribute(option,bytes("disabled"),8))entry.flags|=Disabled;
                 entry.text=writer.put(wide(label));
