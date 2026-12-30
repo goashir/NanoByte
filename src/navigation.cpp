@@ -35,9 +35,11 @@ void adoptDocument(net::Page& page,web::Document update){
         update.domMutations.reserve(std::min(maximumMutations,std::max<size_t>(16,recentMutations*2)));
         for(const auto& node:update.domNodes)if(node.id){
             auto previous=old->domNode(node.id);
-            if(!previous)
+            if(!previous){
+                // The new parent already represents this whole inserted subtree.
+                if(node.parent&&!old->domNode(node.parent))continue;
                 update.domMutations.push_back({web::DomMutationKind::Inserted,node.id,0,node.parent});
-            else{
+            }else{
                 if(previous->parent!=node.parent)
                     update.domMutations.push_back({web::DomMutationKind::Reparented,node.id,previous->parent,node.parent});
                 if(previous->parent==node.parent){
@@ -55,8 +57,11 @@ void adoptDocument(net::Page& page,web::Document update){
                         node.id,node.parent,node.parent});
             }
         }
-        for(const auto& node:old->domNodes)if(node.id&&!update.domNode(node.id))
+        for(const auto& node:old->domNodes)if(node.id&&!update.domNode(node.id)){
+            // The removed parent already represents this whole removed subtree.
+            if(node.parent&&!update.domNode(node.parent))continue;
             update.domMutations.push_back({web::DomMutationKind::Removed,node.id,node.parent,0});
+        }
         update.previousLayout=old->layout?old:old->previousLayout;
         update.focusedLink=old->focusedLink;
         update.findQuery=old->findQuery;
