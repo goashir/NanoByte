@@ -120,20 +120,25 @@ void activateTab(HWND w,int index,TabFocus focus){
     follow=true;
     reveal(w,true);
     hover=-1;
-    if(focus==TabFocus::Content)SetFocus(w);
+    if(focus==TabFocus::Content||GetFocus()==edit)SetFocus(w);
     auto value=tabs[active].address;
     SetWindowText(edit,value.c_str());
     syncing=false;
     if(waking) reloadPage(w);
     if(focus==TabFocus::Address){
         SetFocus(edit);
-        SendMessage(edit,EM_SETSEL,0,-1);
+        SendMessage(edit,EM_SETSEL,0,value.empty()?0:-1);
     }
     refresh(w);
 }
 }
 void activate(HWND w,int index){
     activateTab(w,index,TabFocus::Address);
+}
+void switchTab(HWND w,int index){
+    if(index==active)return;
+    saveAddress();
+    activateTab(w,index,TabFocus::Content);
 }
 void newTab(HWND w,bool reopen,bool priv){
     if(reopen && closed.empty()) return;

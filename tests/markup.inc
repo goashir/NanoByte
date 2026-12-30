@@ -94,6 +94,11 @@ if(options.starts_with(L"--markup=")){
     newTab(w);
     auto other=active;
     activate(w,index);
+    SendMessage(edit,EM_SETSEL,1,5);
+    switchTab(w,other);
+    if(GetFocus()!=w||!inputText().empty())return 174;
+    switchTab(w,index);
+    if(GetFocus()!=w||inputText()!=tabs[active].address)return 175;
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(tabs[active].viewport.offset!=offset||tabs[active].load||large->layout!=layout)return 125;
     closeTab(w,other);

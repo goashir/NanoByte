@@ -135,6 +135,7 @@ std::wstring inputText();
 void saveAddress();
 void changeMode(HWND,int);
 void activate(HWND,int);
+void switchTab(HWND,int);
 void newTab(HWND,bool reopen=false,bool priv=false);
 void closeTab(HWND,int);
 int hit(int,int);

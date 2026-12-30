@@ -45,7 +45,7 @@ void runLoop(HWND w){
             if(m.wParam==VK_LEFT||m.wParam==VK_RIGHT){travel(w,m.wParam==VK_LEFT);continue;}
             if(m.wParam>='1'&&m.wParam<='9'){
                 int i=m.wParam=='9'?count()-1:int(m.wParam-'1');
-                if(i<count()) activate(w,i);
+                if(i<count()) switchTab(w,i);
                 continue;
             }
         }
@@ -170,8 +170,7 @@ void runLoop(HWND w){
                 continue;
             case VK_TAB: case VK_NEXT: case VK_PRIOR:{
                 bool back=m.wParam==VK_PRIOR||(m.wParam==VK_TAB&&shift);
-                saveAddress();
-                activate(w,(active+count()+(back?-1:1))%count());
+                switchTab(w,(active+count()+(back?-1:1))%count());
                 continue;
             }
             }
@@ -179,7 +178,7 @@ void runLoop(HWND w){
             if(key>=VK_NUMPAD1&&key<=VK_NUMPAD9) key=key-VK_NUMPAD1+'1';
             if(key>='1'&&key<='9'){
                 int index=key=='9'?count()-1:int(key-'1');
-                if(index<count()){ saveAddress(); activate(w,index); }
+                if(index<count())switchTab(w,index);
                 continue;
             }
         }

@@ -610,7 +610,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(index>=count()) return 0;
             if(msg==WM_MBUTTONUP||part==1) closeTab(w,index);
             else if(part==2){ session::mark(w); tabs[index].muted=!tabs[index].muted; refresh(w); }
-            else {saveAddress();activate(w,index);}
+            else switchTab(w,index);
         } else if(msg==WM_LBUTTONUP){
             if(id>=toolBase&&id<toolBase+shown){
                 toolAction(w,buttons[id-toolBase]);return 0;
