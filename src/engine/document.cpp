@@ -286,6 +286,10 @@ struct Tree {
                 }
             }
             else item.control=Control::Text;
+            if(type=="email"){
+                item.textType=TextType::Email;
+                if(lxb_dom_element_has_attribute(e,bytes("multiple"),8))item.flags|=Multiple;
+            }
             if(type=="password")item.flags|=Password;
             inputValue=attr(e,"value");
             inputPlaceholder=attr(e,"placeholder");

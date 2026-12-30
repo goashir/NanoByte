@@ -1453,6 +1453,52 @@ std::string formEncode(std::wstring_view input){
     }
     return output;
 }
+std::wstring_view trimEmailSpace(std::wstring_view value){
+    auto space=[](wchar_t c){return c==L' '||c==L'\t'||c==L'\r'||c==L'\n'||c==L'\f';};
+    while(!value.empty()&&space(value.front()))value.remove_prefix(1);
+    while(!value.empty()&&space(value.back()))value.remove_suffix(1);
+    return value;
+}
+bool validEmailAddress(std::wstring_view value){
+    auto at=value.find(L'@');
+    if(at==value.npos||at==0||at+1==value.size()||value.find(L'@',at+1)!=value.npos)return false;
+    auto local=value.substr(0,at),domain=value.substr(at+1);
+    if(local.front()==L'.'||local.back()==L'.'||local.find(L"..")!=local.npos||domain.front()==L'.'||domain.back()==L'.')return false;
+    constexpr std::wstring_view localMarks=L".!#$%&'*+/=?^_`{|}~-";
+    for(wchar_t c:local)
+        if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||localMarks.find(c)!=localMarks.npos))return false;
+    size_t start=0;
+    while(start<domain.size()){
+        auto dot=domain.find(L'.',start);
+        auto label=domain.substr(start,dot==domain.npos?domain.size()-start:dot-start);
+        if(label.empty()||label.front()==L'-'||label.back()==L'-')return false;
+        for(wchar_t c:label)
+            if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'-'))return false;
+        if(dot==domain.npos)break;
+        start=dot+1;
+    }
+    return true;
+}
+bool normalizeEmailValue(std::wstring_view value,bool multiple,std::wstring& normalized){
+    normalized.clear();
+    if(value.empty()||(multiple&&trimEmailSpace(value).empty()))return true;
+    if(!multiple){
+        auto trimmed=trimEmailSpace(value);
+        normalized.assign(trimmed);
+        return normalized.empty()||validEmailAddress(normalized);
+    }
+    size_t start=0;
+    while(start<=value.size()){
+        auto comma=value.find(L',',start);
+        auto address=trimEmailSpace(value.substr(start,comma==value.npos?value.size()-start:comma-start));
+        if(!validEmailAddress(address))return false;
+        if(!normalized.empty())normalized+=L',';
+        normalized.append(address);
+        if(comma==value.npos)break;
+        start=comma+1;
+    }
+    return true;
+}
 std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
     if(field.control==web::Control::Text){
         if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
@@ -1513,6 +1559,11 @@ int invalidFormField(const web::Document& doc,unsigned formId){
             if(!checked)return int(i);
         }else if(field.control==web::Control::Text||field.control==web::Control::TextArea){
             auto value=formFieldValue(doc,field,i);
+            if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
+                std::wstring normalized;
+                if(!normalizeEmailValue(value,field.flags&web::Multiple,normalized))return int(i);
+                value=std::move(normalized);
+            }
             if((field.flags&web::Required)&&value.empty())return int(i);
             if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId))return int(i);
         }else if(field.control==web::Control::Select&&(field.flags&web::Required)){
@@ -1570,6 +1621,10 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
             continue;
         }
         auto value=formFieldValue(doc,field,i);
+        if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
+            std::wstring normalized;
+            if(normalizeEmailValue(value,field.flags&web::Multiple,normalized))value=std::move(normalized);
+        }
         if(field.control==web::Control::TextArea)value=normalizeFormText(value);
         if(!appendPair(doc.read(field.name),value))return false;
     }
@@ -1596,10 +1651,12 @@ bool submitForm(HWND window,int submitIndex){
         if(int invalid=invalidFormField(doc,submitter.formId);invalid>=0){
             const auto& field=doc.items[invalid];
             auto value=formFieldValue(doc,field,invalid);
-            auto message=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
-                         !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId)
-                ?L"This field is shorter than its minimum length."
-                :L"Please complete the required field before submitting this form.";
+            bool tooShort=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
+                          !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId);
+            auto message=tooShort?L"This field is shorter than its minimum length.":
+                field.control==web::Control::Text&&field.textType==web::TextType::Email&&!value.empty()
+                    ?(field.flags&web::Multiple?L"Enter valid email addresses.":L"Enter a valid email address.")
+                    :L"Please complete the required field before submitting this form.";
             MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
             focusFormControl(window,invalid);
             return true;

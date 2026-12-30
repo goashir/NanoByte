@@ -133,6 +133,7 @@ struct Process final : Worker {
             if(item.elementId.start>meta.used||item.elementId.length>meta.used-item.elementId.start)item.elementId={};
             if(item.labelFor.start>meta.used||item.labelFor.length>meta.used-item.labelFor.start)item.labelFor={};
             if(item.control>Control::Hidden)item.control=Control::None;
+            if(item.textType>TextType::Email)item.textType=TextType::Plain;
             if(item.controlId>=itemLimit)item.controlId=0;
             item.minLength=std::min(item.minLength,4096u);
             item.maxLength=std::min(item.maxLength,4096u);
