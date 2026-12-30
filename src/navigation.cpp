@@ -30,7 +30,9 @@ web::DomNodeId previousSharedSibling(const web::Document& source,const web::Docu
 void adoptDocument(net::Page& page,web::Document update){
     if(auto old=page.document){
         update.domMutations.clear();
-        update.domMutations.reserve(update.domNodes.size()+old->domNodes.size());
+        const auto maximumMutations=update.domNodes.size()+old->domNodes.size();
+        const auto recentMutations=old->domMutations.size();
+        update.domMutations.reserve(std::min(maximumMutations,std::max<size_t>(16,recentMutations*2)));
         for(const auto& node:update.domNodes)if(node.id){
             auto previous=old->domNode(node.id);
             if(!previous)
