@@ -290,15 +290,18 @@ void drawFittedImage(ID2D1RenderTarget* target,ID2D1Bitmap* bitmap,D2D1_RECT_F r
 
 struct Layout {
     struct GradientKey {
-        unsigned start=0,end=0;
-        float startPosition=0,endPosition=1;
+        std::array<unsigned,gradientStopLimit> colors{};
+        std::array<float,gradientStopLimit> positions{};
+        unsigned count=0;
         bool operator==(const GradientKey&) const=default;
     };
     struct GradientHash {
         size_t operator()(const GradientKey& key) const noexcept {
-            auto hash=std::hash<std::uint64_t>{}((std::uint64_t(key.start)<<32)|key.end);
-            hash^=std::hash<float>{}(key.startPosition)+0x9e3779b9+(hash<<6)+(hash>>2);
-            hash^=std::hash<float>{}(key.endPosition)+0x9e3779b9+(hash<<6)+(hash>>2);
+            auto hash=std::hash<unsigned>{}(key.count);
+            for(unsigned i=0;i<key.count;++i){
+                hash^=std::hash<unsigned>{}(key.colors[i])+0x9e3779b9+(hash<<6)+(hash>>2);
+                hash^=std::hash<float>{}(key.positions[i])+0x9e3779b9+(hash<<6)+(hash>>2);
+            }
             return hash;
         }
     };
@@ -381,13 +384,16 @@ struct Layout {
             if(style.background)if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
             float width=rect.right-rect.left,height=rect.bottom-rect.top;
             if(width<=0||height<=0)return;
-            GradientKey key{style.gradientStart,style.gradientEnd,style.gradientStartPosition,style.gradientEndPosition};
+            GradientKey key;
+            key.count=std::clamp(style.gradientStopCount,2u,gradientStopLimit);
+            std::copy_n(style.gradientColors.begin(),key.count,key.colors.begin());
+            std::copy_n(style.gradientPositions.begin(),key.count,key.positions.begin());
             ComPtr<ID2D1GradientStopCollection> stops;
             if(auto cached=gradients.find(key);cached!=gradients.end())stops=cached->second;
             else{
-                D2D1_GRADIENT_STOP values[]={{style.gradientStartPosition,rgba(style.gradientStart)},
-                                              {style.gradientEndPosition,rgba(style.gradientEnd)}};
-                if(SUCCEEDED(target->CreateGradientStopCollection(values,2,stops.GetAddressOf()))&&gradients.size()<256)
+                std::array<D2D1_GRADIENT_STOP,gradientStopLimit> values{};
+                for(unsigned i=0;i<key.count;++i)values[i]={key.positions[i],rgba(key.colors[i])};
+                if(SUCCEEDED(target->CreateGradientStopCollection(values.data(),key.count,stops.GetAddressOf()))&&gradients.size()<256)
                     gradients.emplace(key,stops);
             }
             if(!stops)return;

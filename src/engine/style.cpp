@@ -118,10 +118,13 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
         angle=float(std::fmod(std::fmod(value,360.)+360.,360.));
         first=1;
     }
-    if(parts.size()!=first+2)return false;
-    auto stop=[&](Name part,unsigned& result,float& position,float fallbackPosition){
+    if(parts.size()<first+2||parts.size()>first+gradientStopLimit)return false;
+    const auto count=parts.size()-first;
+    std::array<unsigned,gradientStopLimit> colors{};
+    std::array<float,gradientStopLimit> positions{};
+    std::array<bool,gradientStopLimit> specified{};
+    auto stop=[&](Name part,unsigned& result,float& position,bool& hasPosition){
         Name colorPart=part;
-        position=fallbackPosition;
         unsigned depth=0;
         size_t split=Name::npos;
         for(size_t i=0;i<part.size();++i){
@@ -138,6 +141,7 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
                 if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||
                    !std::isfinite(percent)||percent<0||percent>100)return false;
                 position=float(percent/100.);
+                hasPosition=true;
                 colorPart=trim(part.substr(0,split));
             }
         }
@@ -145,17 +149,33 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
         result=color(colorPart,invalid);
         return result!=invalid;
     };
-    constexpr unsigned invalid=0x01020304;
-    unsigned begin=invalid,end=invalid;
-    float beginPosition=0.f,endPosition=1.f;
-    if(!stop(parts[first],begin,beginPosition,0.f)||!stop(parts[first+1],end,endPosition,1.f))return false;
+    for(size_t i=0;i<count;++i)
+        if(!stop(parts[first+i],colors[i],positions[i],specified[i]))return false;
+    if(!specified[0]){positions[0]=0.f;specified[0]=true;}
+    if(!specified[count-1]){positions[count-1]=1.f;specified[count-1]=true;}
+    for(size_t i=1;i<count;){
+        if(specified[i]){
+            positions[i]=std::max(positions[i],positions[i-1]);
+            ++i;
+            continue;
+        }
+        const size_t start=i-1;
+        size_t end=i;
+        while(end<count&&!specified[end])++end;
+        if(end==count)return false;
+        positions[end]=std::max(positions[end],positions[start]);
+        const float span=positions[end]-positions[start];
+        const auto gaps=float(end-start);
+        for(size_t j=i;j<end;++j)
+            positions[j]=positions[start]+span*float(j-start)/gaps;
+        i=end+1;
+    }
     item.backgroundKind=BackgroundKind::LinearGradient;
     if(clearColor)item.background=0;
-    item.gradientStart=begin;
-    item.gradientEnd=end;
+    item.gradientColors=colors;
+    item.gradientPositions=positions;
+    item.gradientStopCount=unsigned(count);
     item.gradientAngle=angle;
-    item.gradientStartPosition=beginPosition;
-    item.gradientEndPosition=std::max(beginPosition,endPosition);
     item.backgroundImage={};
     return true;
 }
