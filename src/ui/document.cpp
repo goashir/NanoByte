@@ -272,19 +272,22 @@ public:
         return S_OK;
     }
 };
-void drawFittedImage(ID2D1RenderTarget* target,ID2D1Bitmap* bitmap,D2D1_RECT_F rect,ObjectFit fit){
+void drawFittedImage(ID2D1RenderTarget* target,ID2D1Bitmap* bitmap,D2D1_RECT_F rect,const Item& style){
     float width=rect.right-rect.left,height=rect.bottom-rect.top;
     if(width<=0||height<=0)return;
-    if(fit==ObjectFit::Fill){target->DrawBitmap(bitmap,rect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);return;}
+    if(style.objectFit==ObjectFit::Fill){target->DrawBitmap(bitmap,rect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);return;}
     auto source=bitmap->GetSize();
     float scaleX=width/std::max(1.f,source.width),scaleY=height/std::max(1.f,source.height);
-    float factor=fit==ObjectFit::Contain?std::min(scaleX,scaleY):std::max(scaleX,scaleY);
+    float factor=style.objectFit==ObjectFit::Contain?std::min(scaleX,scaleY):std::max(scaleX,scaleY);
     float drawWidth=source.width*factor,drawHeight=source.height*factor;
-    auto destination=D2D1::RectF(rect.left+(width-drawWidth)*.5f,rect.top+(height-drawHeight)*.5f,
-                                 rect.left+(width+drawWidth)*.5f,rect.top+(height+drawHeight)*.5f);
-    if(fit==ObjectFit::Cover)target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
+    float x=style.objectFromRight?rect.right-drawWidth-style.objectOffsetX:
+        rect.left+(width-drawWidth)*style.objectPositionX+style.objectOffsetX;
+    float y=style.objectFromBottom?rect.bottom-drawHeight-style.objectOffsetY:
+        rect.top+(height-drawHeight)*style.objectPositionY+style.objectOffsetY;
+    auto destination=D2D1::RectF(x,y,x+drawWidth,y+drawHeight);
+    if(style.objectFit==ObjectFit::Cover)target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
     target->DrawBitmap(bitmap,destination,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    if(fit==ObjectFit::Cover)target->PopAxisAlignedClip();
+    if(style.objectFit==ObjectFit::Cover)target->PopAxisAlignedClip();
 }
 }
 
@@ -684,7 +687,7 @@ struct Layout {
                     std::max(box.x+s.border+s.padding[3],box.x+box.width-s.border-s.padding[1]),
                     std::max(box.y+s.border+s.padding[0],box.y+box.height-s.border-s.padding[2]));
                 if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end()){
-                    drawFittedImage(target,image->second.Get(),imageRect,s.objectFit);
+                    drawFittedImage(target,image->second.Get(),imageRect,s);
                 }else{
                     if(auto b=brush(s.background?s.background:0xffe8e5eb))target->FillRectangle(rect,b);
                     auto alt=doc.read(s.imageAlt);
@@ -826,7 +829,7 @@ struct Layout {
                     outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
                 auto url=std::wstring(doc.read(run.item->image));
                 if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())
-                    drawFittedImage(target,image->second.Get(),imageRect,run.item->objectFit);
+                    drawFittedImage(target,image->second.Get(),imageRect,*run.item);
                 else{
                     if(auto fill=brush(run.item->background?run.item->background:0xffe8e5eb))target->FillRectangle(imageRect,fill);
                     auto alt=doc.read(run.item->imageAlt);

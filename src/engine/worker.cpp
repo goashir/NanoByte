@@ -153,6 +153,10 @@ struct Process final : Worker {
             if(item.control>Control::Range)item.control=Control::None;
             if(item.textType>TextType::Number)item.textType=TextType::Plain;
             if(item.objectFit>ObjectFit::Cover)item.objectFit=ObjectFit::Fill;
+            if(!std::isfinite(item.objectPositionX)||std::abs(item.objectPositionX)>10)item.objectPositionX=.5f;
+            if(!std::isfinite(item.objectPositionY)||std::abs(item.objectPositionY)>10)item.objectPositionY=.5f;
+            if(!std::isfinite(item.objectOffsetX)||std::abs(item.objectOffsetX)>8192)item.objectOffsetX=0.f;
+            if(!std::isfinite(item.objectOffsetY)||std::abs(item.objectOffsetY)>8192)item.objectOffsetY=0.f;
             if(item.backgroundSize>BackgroundSize::Explicit)item.backgroundSize=BackgroundSize::Auto;
             if(item.backgroundRepeat>BackgroundRepeat::None)item.backgroundRepeat=BackgroundRepeat::Both;
             if(item.backgroundKind>BackgroundKind::LinearGradient)item.backgroundKind=BackgroundKind::Solid;
@@ -255,7 +259,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=31;
+    p->data->version=32;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
@@ -306,7 +310,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=31||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=32||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;

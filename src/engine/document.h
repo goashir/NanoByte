@@ -38,6 +38,9 @@ struct Item {
     Kind kind=Kind::Text;
     unsigned flags=0,color=0xff202124,background=0,borderColor=0xff202124;
     ObjectFit objectFit=ObjectFit::Fill;
+    float objectPositionX=.5f,objectPositionY=.5f;
+    float objectOffsetX=0.f,objectOffsetY=0.f;
+    bool objectFromRight=false,objectFromBottom=false;
     BackgroundKind backgroundKind=BackgroundKind::Solid;
     std::array<unsigned,gradientStopLimit> gradientColors{0xff000000,0xffffffff};
     std::array<float,gradientStopLimit> gradientPositions{0.f,1.f};

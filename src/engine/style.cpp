@@ -748,6 +748,26 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="contain")item.objectFit=ObjectFit::Contain;
             else if(value=="cover")item.objectFit=ObjectFit::Cover;
             else if(value=="fill"||value=="initial"||value=="unset"||value=="revert")item.objectFit=ObjectFit::Fill;
+        }else if(key=="object-position"){
+            if(value=="inherit"){
+                item.objectPositionX=parent.objectPositionX;
+                item.objectPositionY=parent.objectPositionY;
+                item.objectOffsetX=parent.objectOffsetX;
+                item.objectOffsetY=parent.objectOffsetY;
+                item.objectFromRight=parent.objectFromRight;
+                item.objectFromBottom=parent.objectFromBottom;
+            }else if(value=="initial"||value=="unset"||value=="revert"){
+                item.objectPositionX=item.objectPositionY=.5f;
+                item.objectOffsetX=item.objectOffsetY=0.f;
+                item.objectFromRight=item.objectFromBottom=false;
+            }else if(auto position=backgroundPosition(value)){
+                item.objectPositionX=position->x;
+                item.objectPositionY=position->y;
+                item.objectOffsetX=position->offsetX;
+                item.objectOffsetY=position->offsetY;
+                item.objectFromRight=position->fromRight;
+                item.objectFromBottom=position->fromBottom;
+            }
         }
         else if(key=="font-weight")flag(item,Bold,value=="bold"||value=="bolder"||length(value,16)>=600);
         else if(key=="font-style")flag(item,Italic,value=="italic"||value=="oblique");
