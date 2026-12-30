@@ -35,7 +35,7 @@ struct Item {
     int margin[4]{},padding[4]{};
     Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{};
     ListStyle listStyle=ListStyle::Disc;
-    unsigned columnSpan=1,linkId=0;
+    unsigned columnSpan=1,linkId=0,implicitLabel=0;
     Control control=Control::None;
     unsigned controlId=0,formId=0,minLength=0,maxLength=4096;
     bool formPost=false,formValid=true;

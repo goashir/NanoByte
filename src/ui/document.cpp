@@ -1149,15 +1149,19 @@ int formControlAt(int x,int y){
         for(const auto& run:line.runs){
             if(hit.textPosition<run.range.startPosition||hit.textPosition-run.range.startPosition>=run.range.length)continue;
             auto target=doc->read(run.item->labelFor);
-            if(target.empty())return -1;
+            auto implicitLabel=run.item->implicitLabel;
+            if(target.empty()&&!implicitLabel)return -1;
             for(size_t i=0;i<doc->items.size();++i){
                 const auto& item=doc->items[i];
-                if(item.kind!=web::Kind::Open||(item.flags&web::Disabled)||doc->read(item.elementId)!=target)continue;
+                if(item.kind!=web::Kind::Open)continue;
+                bool associated=target.empty()?implicitLabel&&item.implicitLabel==implicitLabel:doc->read(item.elementId)==target;
+                if(!associated)continue;
                 auto control=item.control;
+                if(item.flags&web::Disabled)return -1;
                 if(control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
                    control==web::Control::Text||control==web::Control::TextArea||
                    (control==web::Control::Button&&(item.flags&(web::Submit|web::Reset))))return int(i);
-                return -1;
+                if(!target.empty())return -1;
             }
             return -1;
         }

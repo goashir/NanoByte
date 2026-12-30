@@ -225,6 +225,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|LinkNewContext|FormNewContext);
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.labelFor=parent.labelFor;
+    item.implicitLabel=parent.implicitLabel;
     auto dir=lower(attr(e,"dir"));
     if(dir=="rtl"||dir=="ltr"){
         item.flags&=~AutoDirection;

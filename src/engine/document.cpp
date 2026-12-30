@@ -175,7 +175,7 @@ struct Tree {
     Urls urls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
-    unsigned nodes=0,forms=0,linkIds=0;
+    unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     lxb_dom_node_t* firstLegend(lxb_dom_node_t* fieldset){
         auto [entry,inserted]=firstLegends.try_emplace(fieldset,nullptr);
@@ -243,7 +243,9 @@ struct Tree {
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
         if(name=="label"){
             auto target=attr(e,"for");
+            bool explicitTarget=lxb_dom_element_has_attribute(e,bytes("for"),3);
             item.labelFor=target.empty()?Span{}:writer.put(wide(target));
+            item.implicitLabel=explicitTarget?0:++implicitLabels;
         }
         item.formId=parent.formId;
         item.formAction=parent.formAction;
@@ -471,7 +473,7 @@ struct Tree {
 };
 }
 void display(Packet& packet,lxb_html_document_t* doc,Name url){
-    Tree tree{{packet},Urls(url),false,true,false,{},0,0,0,{}};
+    Tree tree{{packet},Urls(url),false,true,false,{},0,0,0,0,{}};
     tree.writer.indexSheets(doc);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
