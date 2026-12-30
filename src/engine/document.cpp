@@ -27,6 +27,11 @@ std::string lower(Name s){
     for(char& c:out)if(c>='A'&&c<='Z')c+='a'-'A';
     return out;
 }
+bool blankTarget(Name value){
+    auto target=lower(value);
+    auto first=target.find_first_not_of(" \t\r\n\f");
+    return first!=target.npos&&target.substr(first,target.find_last_not_of(" \t\r\n\f")-first+1)=="_blank";
+}
 Span Writer::put(std::wstring_view s){
     if(s.empty())return {};
     auto& m=out.meta;
@@ -240,6 +245,7 @@ struct Tree {
         item.formValid=parent.formValid;
         if(name=="form"){
             item.formId=++forms;
+            if(blankTarget(attr(e,"target")))item.flags|=FormNewContext;
             auto action=attr(e,"action");
             item.formValid=action.empty();
             if(!action.empty()){
@@ -317,6 +323,10 @@ struct Tree {
                 }
                 if(lxb_dom_element_has_attribute(e,bytes("formmethod"),10))
                     item.formPost=lower(attr(e,"formmethod"))=="post";
+                if(lxb_dom_element_has_attribute(e,bytes("formtarget"),10)){
+                    if(blankTarget(attr(e,"formtarget")))item.flags|=FormNewContext;
+                    else item.flags&=~FormNewContext;
+                }
             }
             if((item.control==Control::Text||item.control==Control::TextArea)&&
                lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
@@ -360,12 +370,7 @@ struct Tree {
         }
         if(name=="a"){
             item.link=writer.putUrl(urls.target(attr(e,"href")));
-            auto target=lower(attr(e,"target"));
-            auto first=target.find_first_not_of(" \t\r\n\f");
-            if(first!=target.npos){
-                target=target.substr(first,target.find_last_not_of(" \t\r\n\f")-first+1);
-                if(target=="_blank")item.flags|=NewContext;
-            }
+            if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
         }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){

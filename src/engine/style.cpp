@@ -222,7 +222,7 @@ void Writer::indexSheets(lxb_html_document_t* doc){
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
-    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|NewContext);
+    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|LinkNewContext|FormNewContext);
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;
     auto dir=lower(attr(e,"dir"));
     if(dir=="rtl"||dir=="ltr"){

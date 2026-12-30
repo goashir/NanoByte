@@ -790,7 +790,7 @@ std::wstring documentLink(int x,int y,bool* newContext){
             if(link.empty()||link.size()>4096)return {};
             std::wstring url(link);
             if((url.starts_with(L"https://")||url.starts_with(L"http://"))&&net::valid(url)){
-                if(newContext)*newContext=bool(run.item->flags&web::NewContext);
+                if(newContext)*newContext=bool(run.item->flags&web::LinkNewContext);
                 return url;
             }
             return {};
@@ -999,6 +999,9 @@ bool submitForm(HWND window,int submitIndex){
         MessageBoxW(window,L"This form cannot be submitted by the current preview.",L"NanoByte",MB_OK|MB_ICONWARNING);
         return true;
     }
+    bool newContext=bool(submitter.flags&web::FormNewContext);
+    bool privateMode=tab.privateMode;
+    if(newContext)newTab(window,false,privateMode);
     navigate(window,std::move(url),true,std::move(method),std::move(body));
     return true;
 }
