@@ -133,6 +133,7 @@ struct Process final : Worker {
         }
         std::vector<unsigned char> seenDomIds(domNodeLimit+1);
         std::vector<DomNodeId> parentById(domNodeLimit+1);
+        DomNodeId maxDomId=0;
         for(unsigned i=0;i<meta.domCount;++i){
             const auto& node=packet.domNodes[i];
             if(!node.id||node.id>domNodeLimit||node.parent>=node.id||node.previousSibling>=node.id||
@@ -142,6 +143,7 @@ struct Process final : Worker {
             }
             seenDomIds[node.id]=1;
             parentById[node.id]=node.parent;
+            maxDomId=std::max(maxDomId,node.id);
         }
         for(unsigned i=0;i<meta.domCount;++i){
             const auto& node=packet.domNodes[i];
@@ -153,21 +155,8 @@ struct Process final : Worker {
         }
         doc.meta=meta;
         doc.text.assign(packet.text,meta.used);
-        doc.domNodes.assign(packet.domNodes,packet.domNodes+meta.domCount);
-        doc.domParents.clear();
-        doc.domPreviousSiblings.clear();
-        doc.domFingerprints.clear();
-        doc.domKinds.clear();
-        doc.domParents.reserve(meta.domCount);
-        doc.domPreviousSiblings.reserve(meta.domCount);
-        doc.domFingerprints.reserve(meta.domCount);
-        doc.domKinds.reserve(meta.domCount);
-        for(const auto& node:doc.domNodes){
-            doc.domParents.emplace(node.id,node.parent);
-            doc.domPreviousSiblings.emplace(node.id,node.previousSibling);
-            doc.domFingerprints.emplace(node.id,node.fingerprint);
-            doc.domKinds.emplace(node.id,node.kind);
-        }
+        doc.domNodes.assign(std::size_t(maxDomId)+1,{});
+        for(unsigned i=0;i<meta.domCount;++i)doc.domNodes[packet.domNodes[i].id]=packet.domNodes[i];
         doc.items.assign(packet.items,packet.items+meta.count);
         InterlockedExchange(&data->ready,0);
         SetEvent(changed);

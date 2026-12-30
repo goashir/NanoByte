@@ -16,17 +16,14 @@ bool imageReferenced(const web::Document& doc,const std::wstring& url){
     }
     return false;
 }
-web::DomNodeId previousSharedSibling(const std::unordered_map<web::DomNodeId,web::DomNodeId>& siblings,
-                                     const std::unordered_map<web::DomNodeId,web::DomNodeId>& parents,
-                                     const std::unordered_map<web::DomNodeId,web::DomNodeId>& otherParents,
+web::DomNodeId previousSharedSibling(const web::Document& source,const web::Document& other,
                                      web::DomNodeId node,web::DomNodeId parent){
-    auto previous=siblings.find(node);
-    while(previous!=siblings.end()&&previous->second){
-        auto candidate=previous->second;
-        auto currentParent=parents.find(candidate),otherParent=otherParents.find(candidate);
-        if(currentParent!=parents.end()&&currentParent->second==parent&&
-           otherParent!=otherParents.end()&&otherParent->second==parent)return candidate;
-        previous=siblings.find(candidate);
+    auto current=source.domNode(node);
+    while(current&&current->previousSibling){
+        auto candidate=current->previousSibling;
+        auto sourceNode=source.domNode(candidate),otherNode=other.domNode(candidate);
+        if(sourceNode&&sourceNode->parent==parent&&otherNode&&otherNode->parent==parent)return candidate;
+        current=sourceNode;
     }
     return 0;
 }
@@ -34,26 +31,24 @@ void adoptDocument(net::Page& page,web::Document update){
     if(auto old=page.document){
         update.domMutations.clear();
         update.domMutations.reserve(update.domNodes.size()+old->domNodes.size());
-        for(const auto& node:update.domNodes){
-            auto previous=old->domParents.find(node.id);
-            if(previous==old->domParents.end())
+        for(const auto& node:update.domNodes)if(node.id){
+            auto previous=old->domNode(node.id);
+            if(!previous)
                 update.domMutations.push_back({web::DomMutationKind::Inserted,node.id,0,node.parent});
             else{
-                if(previous->second!=node.parent)
-                    update.domMutations.push_back({web::DomMutationKind::Reparented,node.id,previous->second,node.parent});
-                auto previousSibling=old->domPreviousSiblings.find(node.id);
-                if(previous->second==node.parent&&previousSibling!=old->domPreviousSiblings.end()){
-                    auto oldCommonPrevious=previousSharedSibling(old->domPreviousSiblings,old->domParents,update.domParents,node.id,node.parent);
-                    auto newCommonPrevious=previousSharedSibling(update.domPreviousSiblings,update.domParents,old->domParents,node.id,node.parent);
+                if(previous->parent!=node.parent)
+                    update.domMutations.push_back({web::DomMutationKind::Reparented,node.id,previous->parent,node.parent});
+                if(previous->parent==node.parent){
+                    auto oldCommonPrevious=previousSharedSibling(*old,update,node.id,node.parent);
+                    auto newCommonPrevious=previousSharedSibling(update,*old,node.id,node.parent);
                     if(oldCommonPrevious!=newCommonPrevious)
-                        update.domMutations.push_back({web::DomMutationKind::Reordered,node.id,node.parent,node.parent,previousSibling->second,node.previousSibling});
+                        update.domMutations.push_back({web::DomMutationKind::Reordered,node.id,node.parent,node.parent,previous->previousSibling,node.previousSibling});
                 }
-                auto previousFingerprint=old->domFingerprints.find(node.id);
-                if(previousFingerprint!=old->domFingerprints.end()&&previousFingerprint->second!=node.fingerprint)
+                if(previous->fingerprint!=node.fingerprint)
                     update.domMutations.push_back({web::DomMutationKind::Updated,node.id,node.parent,node.parent});
             }
         }
-        for(const auto& node:old->domNodes)if(!update.domParents.contains(node.id))
+        for(const auto& node:old->domNodes)if(node.id&&!update.domNode(node.id))
             update.domMutations.push_back({web::DomMutationKind::Removed,node.id,node.parent,0});
         update.previousLayout=old->layout?old:old->previousLayout;
         update.focusedLink=old->focusedLink;

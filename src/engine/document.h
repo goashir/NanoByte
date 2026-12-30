@@ -98,13 +98,10 @@ struct TextPoint { unsigned item=0,offset=0; };
 struct Document {
     Meta meta;
     std::wstring text,title,icon;
+    // Indexed by stable DOM ID; record 0 and unoccupied IDs are empty.
     std::vector<DomNodeRecord> domNodes;
     std::vector<DomMutation> domMutations;
     std::vector<Item> items;
-    std::unordered_map<DomNodeId,DomNodeId> domParents;
-    std::unordered_map<DomNodeId,DomNodeId> domPreviousSiblings;
-    std::unordered_map<DomNodeId,std::uint64_t> domFingerprints;
-    std::unordered_map<DomNodeId,DomNodeKind> domKinds;
     std::unordered_map<DomNodeId,unsigned> linkItemsByNode;
     std::unordered_map<DomNodeId,std::wstring> formValues;
     // Both the select key and selected option value use stable DOM node IDs.
@@ -118,18 +115,21 @@ struct Document {
     bool findActive=false;
     std::shared_ptr<Layout> layout;
     std::shared_ptr<const Document> previousLayout;
+    const DomNodeRecord* domNode(DomNodeId id) const {
+        return id&&id<domNodes.size()&&domNodes[id].id==id?&domNodes[id]:nullptr;
+    }
     std::vector<DomNodeId> domEventPath(DomNodeId target) const {
         std::vector<DomNodeId> path;
-        if(auto kind=domKinds.find(target);kind!=domKinds.end()&&kind->second==DomNodeKind::Text){
-            auto parent=domParents.find(target);
-            if(parent==domParents.end()||!parent->second)return path;
-            target=parent->second;
+        if(auto node=domNode(target);node&&node->kind==DomNodeKind::Text){
+            if(!node->parent||!domNode(node->parent))return path;
+            target=node->parent;
         }
         for(unsigned depth=0;target&&depth<=domDepthLimit;++depth){
+            auto node=domNode(target);
+            if(!node)break;
             path.push_back(target);
-            auto parent=domParents.find(target);
-            if(parent==domParents.end()||!parent->second)break;
-            target=parent->second;
+            if(!node->parent)break;
+            target=node->parent;
             for(auto ancestor:path)if(ancestor==target)return path;
         }
         return path;
