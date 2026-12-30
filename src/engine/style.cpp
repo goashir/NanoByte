@@ -556,10 +556,36 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 }
 }
 namespace {
-bool supportsCondition(Name condition){
+bool conditionSpace(char value){return value==' '||value=='\t'||value=='\r'||value=='\n'||value=='\f';}
+size_t conditionOperator(Name condition,Name operation){
+    unsigned depth=0;
+    char quote=0;
+    for(size_t i=0;i+operation.size()<=condition.size();++i){
+        auto value=condition[i];
+        if(quote){if(value==quote)quote=0;continue;}
+        if(value=='\''||value=='"'){quote=value;continue;}
+        if(value=='('){++depth;continue;}
+        if(value==')'){if(depth)--depth;continue;}
+        if(!depth&&condition.substr(i,operation.size())==operation&&i&&
+           i+operation.size()<condition.size()&&conditionSpace(condition[i-1])&&
+           conditionSpace(condition[i+operation.size()]))return i;
+    }
+    return Name::npos;
+}
+bool supportsCondition(Name condition,unsigned depth=0){
+    if(depth>16)return false;
     condition=trim(condition);
-    if(condition.size()<3||condition.front()!='('||condition.back()!=')')return false;
-    condition=trim(condition.substr(1,condition.size()-2));
+    auto folded=lower(condition);
+    condition=folded;
+    if(auto split=conditionOperator(condition,"or");split!=condition.npos)
+        return supportsCondition(condition.substr(0,split),depth+1)||
+               supportsCondition(condition.substr(split+2),depth+1);
+    if(auto split=conditionOperator(condition,"and");split!=condition.npos)
+        return supportsCondition(condition.substr(0,split),depth+1)&&
+               supportsCondition(condition.substr(split+3),depth+1);
+    if(condition.starts_with("not "))return !supportsCondition(condition.substr(4),depth+1);
+    if(condition.size()>=2&&condition.front()=='('&&condition.back()==')')
+        return supportsCondition(condition.substr(1,condition.size()-2),depth+1);
     auto colon=condition.find(':');
     if(colon==condition.npos)return false;
     auto property=lower(trim(condition.substr(0,colon)));
