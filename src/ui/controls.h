@@ -44,7 +44,7 @@ bool isFormEditor(HWND);
 void hideFormEditor(HWND);
 void drawNotice(HDC,int,int);
 
-struct MenuRow { int command; std::wstring name, shortcut; };
+struct MenuRow { int command; std::wstring name, shortcut; bool disabled=false; };
 int trackPopup(HWND,POINT,std::vector<MenuRow>,int,bool alignRight=false);
 int trackActions(HWND,POINT);
 void showMenu(HWND);

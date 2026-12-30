@@ -399,31 +399,36 @@ struct Tree {
             }
         }
         if(name=="select"){
-            std::vector<lxb_dom_node_t*> options;
+            std::vector<std::pair<lxb_dom_node_t*,bool>> options;
             for(auto child=node->first_child;child;child=child->next){
                 if(child->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
                 auto childTag=tag(lxb_dom_interface_element(child));
-                if(childTag=="option")options.push_back(child);
-                else if(childTag=="optgroup")for(auto option=child->first_child;option;option=option->next)
-                    if(option->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(option))=="option")
-                        options.push_back(option);
+                if(childTag=="option")options.emplace_back(child,false);
+                else if(childTag=="optgroup"){
+                    auto group=lxb_dom_interface_element(child);
+                    bool disabled=lxb_dom_element_has_attribute(group,bytes("disabled"),8);
+                    for(auto option=child->first_child;option;option=option->next)
+                        if(option->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(option))=="option")
+                            options.emplace_back(option,disabled);
+                }
             }
             bool multiple=item.flags&Multiple;
             size_t chosen=0;
             bool selected=false;
             if(!multiple)for(size_t i=0;i<options.size();++i){
-                auto option=lxb_dom_interface_element(options[i]);
+                auto option=lxb_dom_interface_element(options[i].first);
                 if(lxb_dom_element_has_attribute(option,bytes("selected"),8)){chosen=i;selected=true;break;}
             }
             std::wstring selectedLabel;
             bool hasSelection=false;
             for(size_t i=0;i<options.size()&&!m.limited;++i){
-                auto option=lxb_dom_interface_element(options[i]);
-                auto label=optionLabel(options[i]);
+                auto option=lxb_dom_interface_element(options[i].first);
+                auto label=optionLabel(options[i].first);
                 auto value=lxb_dom_element_has_attribute(option,bytes("value"),5)?attr(option,"value"):Name(label);
                 Item entry=item;
                 entry.kind=Kind::Text;
                 entry.flags|=SelectOption;
+                if(options[i].second||lxb_dom_element_has_attribute(option,bytes("disabled"),8))entry.flags|=Disabled;
                 entry.text=writer.put(wide(label));
                 entry.optionValue=writer.put(wide(value));
                 bool optionSelected=multiple?lxb_dom_element_has_attribute(option,bytes("selected"),8):

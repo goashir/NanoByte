@@ -43,7 +43,8 @@ struct Layout {
         height=px(y+5);
     }
     bool enabled(int i) const {
-        return i>=0&&i<int(rows.size())&&rows[i].command>0&&(rows[i].command!=2||!closed.empty());
+        return i>=0&&i<int(rows.size())&&rows[i].command>0&&!rows[i].disabled&&
+               (rows[i].command!=2||!closed.empty());
     }
     int hit(int x,int y) const {
         if(x<0||x>=width) return -1;

@@ -1136,6 +1136,48 @@ bool ensureFocusedControlVisible(HWND window,web::Document& doc,int index){
     }
     return true;
 }
+bool moveSelectSelection(web::Document& doc,int index,WPARAM key){
+    if(index<0||size_t(index)>=doc.items.size())return false;
+    const auto& select=doc.items[index];
+    if(select.control!=web::Control::Select||(select.flags&web::Multiple))return false;
+    bool home=key==VK_HOME,end=key==VK_END;
+    int step=0;
+    if(key==VK_DOWN||key==VK_RIGHT||key==VK_NEXT)step=key==VK_NEXT?10:1;
+    else if(key==VK_UP||key==VK_LEFT||key==VK_PRIOR)step=key==VK_PRIOR?-10:-1;
+    else return false;
+    if((key==VK_LEFT||key==VK_RIGHT)&&(select.flags&web::Rtl))step=-step;
+    std::vector<unsigned> options,enabled;
+    for(unsigned i=0;i<doc.items.size();++i){
+        const auto& option=doc.items[i];
+        if(option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=select.controlId)continue;
+        options.push_back(i);
+        if(!(option.flags&web::Disabled))enabled.push_back(i);
+    }
+    if(enabled.empty())return true;
+    unsigned current=~0u;
+    if(auto value=doc.formSelections.find(select.controlId);value!=doc.formSelections.end())current=value->second;
+    if(std::find(options.begin(),options.end(),current)==options.end()){
+        current=~0u;
+        for(auto option:options)if(doc.items[option].flags&web::Checked){current=option;break;}
+    }
+    int target=-1;
+    if(home)target=int(enabled.front());
+    else if(end)target=int(enabled.back());
+    else{
+        auto currentAt=std::find(options.begin(),options.end(),current);
+        if(currentAt==options.end())target=int(step<0?enabled.back():enabled.front());
+        else{
+            int position=int(currentAt-options.begin());
+            int candidate=std::clamp(position+step,0,int(options.size())-1);
+            int direction=step<0?-1:1;
+            while(candidate>=0&&candidate<int(options.size())&&
+                  (doc.items[options[size_t(candidate)]].flags&web::Disabled))candidate+=direction;
+            if(candidate>=0&&candidate<int(options.size()))target=int(options[size_t(candidate)]);
+        }
+    }
+    if(target>=0)selectFormOption(index,target);
+    return true;
+}
 }
 bool focusFormControl(HWND window,int index){
     auto& tab=tabs[active];
@@ -1176,6 +1218,10 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
     const auto& item=doc.items[doc.focusedControl];
     if(!keyboardFocusable(item))return false;
+    if(item.control==web::Control::Select&&moveSelectSelection(doc,int(doc.focusedControl),key)){
+        InvalidateRect(window,nullptr,FALSE);
+        return true;
+    }
     if(item.control==web::Control::Radio&&
        (key==VK_LEFT||key==VK_RIGHT||key==VK_UP||key==VK_DOWN)&&!doc.read(item.name).empty()){
         std::vector<unsigned> group;
@@ -1265,7 +1311,8 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
         for(unsigned i=0;i<doc.items.size();++i){
             const auto& option=doc.items[i];
             if(option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=field.controlId)continue;
-            if(selected==i||(selected==std::numeric_limits<unsigned>::max()&&(option.flags&web::Checked)))
+            if(!(option.flags&web::Disabled)&&
+               (selected==i||(selected==std::numeric_limits<unsigned>::max()&&(option.flags&web::Checked))))
                 return std::wstring(doc.read(option.optionValue));
         }
         return {};
@@ -1303,7 +1350,8 @@ int invalidFormField(const web::Document& doc,unsigned formId){
             bool selected=false;
             for(const auto& option:doc.items)
                 if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
-                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!doc.read(option.optionValue).empty()){
+                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!(option.flags&web::Disabled)&&
+                   !doc.read(option.optionValue).empty()){
                     selected=true;break;
                 }
             if(!selected)return int(i);
@@ -1347,7 +1395,7 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         if(field.control==web::Control::Select&&(field.flags&web::Multiple)){
             for(const auto& option:doc.items){
                 if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
-                   option.controlId==field.controlId&&(option.flags&web::Checked)&&
+                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!(option.flags&web::Disabled)&&
                    !appendPair(doc.read(field.name),doc.read(option.optionValue)))return false;
             }
             continue;
@@ -1435,7 +1483,8 @@ bool selectFormOption(int selectIndex,int optionIndex){
     const auto& select=doc->items[selectIndex];
     auto& option=doc->items[optionIndex];
     if(select.kind!=web::Kind::Open||select.control!=web::Control::Select||
-       option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=select.controlId)return false;
+       option.control!=web::Control::Select||!(option.flags&web::SelectOption)||
+       (option.flags&web::Disabled)||option.controlId!=select.controlId)return false;
     if(select.flags&web::Multiple){
         option.flags^=web::Checked;
         doc->layout.reset();
@@ -1481,7 +1530,8 @@ bool openSelectMenu(HWND window,int selectIndex,int x,int y){
         auto label=std::wstring(doc->read(doc->items[index].text));
         if(label.size()>130)label=label.substr(0,127)+L"...";
         bool checked=multiple?(doc->items[index].flags&web::Checked):index==selected;
-        rows.push_back({int(index+1),checked?L"\u2713  "+label:L"    "+label,L""});
+        rows.push_back({int(index+1),checked?L"\u2713  "+label:L"    "+label,L"",
+                        bool(doc->items[index].flags&web::Disabled)});
     }
     if(options.size()>count)rows.push_back({-1,L"More options are outside this preview",L""});
     POINT anchor{x,y};
