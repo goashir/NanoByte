@@ -188,7 +188,14 @@ std::wstring rangeNumberText(double value){
 }
 Document* editingDocument(){
     auto tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& candidate){return candidate.uid==formEditorTab;});
-    return tab==tabs.end()||!tab->response?nullptr:tab->response->document.get();
+    if(tab==tabs.end()||!tab->response||!tab->response->document)return nullptr;
+    auto* doc=tab->response->document.get();
+    if(formEditor&&doc->focusedControl<doc->items.size()){
+        const auto& item=doc->items[doc->focusedControl];
+        if(item.kind==Kind::Open&&(item.control==Control::Text||item.control==Control::TextArea))
+            formEditorItem=int(doc->focusedControl);
+    }
+    return doc;
 }
 void finishFormEditor(HWND window){
     auto doc=editingDocument();
@@ -919,7 +926,8 @@ struct Layout {
 };
 namespace {
 void positionFormEditor(const Tab& tab,const Layout& layout){
-    if(!formEditor||!IsWindowVisible(formEditor)||formEditorTab!=tab.uid||formEditorItem<0)return;
+    if(!formEditor||!IsWindowVisible(formEditor)||formEditorTab!=tab.uid||!tab.response)return;
+    if(editingDocument()!=tab.response->document.get()||formEditorItem<0)return;
     auto& doc=*tab.response->document;
     if(size_t(formEditorItem)>=doc.items.size())return;
     const Box* target=nullptr;
