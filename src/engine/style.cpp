@@ -342,22 +342,97 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
         return (unsigned(std::round(alpha*255.))<<24)|(channel(red)<<16)|(channel(green)<<8)|channel(blue);
     }
     if(s.starts_with("rgb(")||s.starts_with("rgba(")){
-        std::string input(s.substr(s.find('(')+1));
-        char* p=input.data();
-        unsigned result=0;
-        for(int i=0;i<4;i++){
-            p+=std::strspn(p," ,\t/");
-            if(i==3&&*p==')')return 0xff000000|result;
-            char* next=nullptr;
-            double n=std::strtod(p,&next);
-            if(p==next||!std::isfinite(n))return fallback;
-            p=next;
-            if(*p=='%'){++p;n=n/100*255;}
-            else if(i==3)n*=255;
-            auto component=unsigned(std::round(std::clamp(n,0.,255.)));
-            if(i==3)return result|(component<<24);
-            result=(result<<8)|component;
+        const auto open=s.find('('),close=s.find(')',open+1);
+        if(close==s.npos||!trim(s.substr(close+1)).empty())return fallback;
+        const auto body=s.substr(open+1,close-open-1);
+        const bool legacy=body.find(',')!=Name::npos;
+        if(legacy&&body.find('/')!=Name::npos)return fallback;
+        std::vector<Name> parts;
+        bool slash=false;
+        if(legacy){
+            size_t start=0;
+            while(start<=body.size()){
+                auto comma=body.find(',',start);
+                auto end=comma==Name::npos?body.size():comma;
+                auto part=trim(body.substr(start,end-start));
+                if(part.empty()||part.find_first_of(" \t\r\n\f")!=Name::npos)return fallback;
+                parts.push_back(part);
+                if(comma==Name::npos)break;
+                start=comma+1;
+            }
+        }else{
+            for(size_t at=0;at<body.size();){
+                if(body[at]==' '||body[at]=='\t'||body[at]=='\r'||body[at]=='\n'||body[at]=='\f'){
+                    ++at;
+                    continue;
+                }
+                if(body[at]=='/'){
+                    if(slash||parts.size()!=3)return fallback;
+                    slash=true;
+                    ++at;
+                    continue;
+                }
+                const auto start=at;
+                while(at<body.size()&&body[at]!=' '&&body[at]!='\t'&&body[at]!='\r'&&
+                      body[at]!='\n'&&body[at]!='\f'&&body[at]!='/')++at;
+                if(start==at)return fallback;
+                parts.push_back(body.substr(start,at-start));
+                if(parts.size()>(slash?4u:3u))return fallback;
+            }
         }
+        if(!legacy&&slash&&parts.size()!=4)return fallback;
+        if(parts.size()<3||parts.size()>4)return fallback;
+        struct Component{double value=0;bool percent=false,missing=false;};
+        auto parse=[](Name token,bool allowNone)->std::optional<Component>{
+            if(token=="none"){
+                if(!allowNone)return {};
+                return Component{0,false,true};
+            }
+            const bool percent=token.ends_with('%');
+            if(percent)token.remove_suffix(1);
+            if(token.empty())return {};
+            size_t at=0;
+            if(token[at]=='+'||token[at]=='-')++at;
+            size_t digits=0;
+            while(at<token.size()&&token[at]>='0'&&token[at]<='9'){++at;++digits;}
+            if(at<token.size()&&token[at]=='.'){
+                ++at;
+                while(at<token.size()&&token[at]>='0'&&token[at]<='9'){++at;++digits;}
+            }
+            if(!digits)return {};
+            if(at<token.size()&&(token[at]=='e'||token[at]=='E')){
+                ++at;
+                if(at<token.size()&&(token[at]=='+'||token[at]=='-'))++at;
+                const auto exponentStart=at;
+                while(at<token.size()&&token[at]>='0'&&token[at]<='9')++at;
+                if(at==exponentStart)return {};
+            }
+            if(at!=token.size())return {};
+            std::string input(token);
+            char* end=nullptr;
+            double value=std::strtod(input.c_str(),&end);
+            if(end==input.c_str()||end!=input.c_str()+input.size()||!std::isfinite(value))return {};
+            return Component{value,percent,false};
+        };
+        std::array<Component,3> channels{};
+        for(size_t i=0;i<channels.size();++i){
+            auto component=parse(parts[i],!legacy);
+            if(!component)return fallback;
+            channels[i]=*component;
+            if(legacy&&i&&channels[i].percent!=channels[0].percent)return fallback;
+        }
+        auto byte=[](Component component){
+            auto value=component.percent?component.value*255./100.:component.value;
+            return unsigned(std::round(std::clamp(value,0.,255.)));
+        };
+        double alpha=1.;
+        if(parts.size()==4){
+            auto component=parse(parts[3],!legacy);
+            if(!component)return fallback;
+            alpha=component->missing?0.:component->percent?component->value/100.:component->value;
+        }
+        return (unsigned(std::round(std::clamp(alpha,0.,1.)*255.))<<24)|
+               (byte(channels[0])<<16)|(byte(channels[1])<<8)|byte(channels[2]);
     }
     static constexpr std::pair<Name,unsigned> named[]={
         {"aliceblue",0xf0f8ff},{"antiquewhite",0xfaebd7},{"aqua",0x00ffff},{"aquamarine",0x7fffd4},
