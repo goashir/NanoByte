@@ -29,6 +29,7 @@ enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Reordered,Te
 struct DomMutation {
     DomMutationKind kind=DomMutationKind::Inserted;
     DomNodeId node=0,oldParent=0,newParent=0,oldPreviousSibling=0,newPreviousSibling=0;
+    unsigned subtreeSize=0;
 };
 enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
@@ -155,6 +156,25 @@ struct Document {
     std::shared_ptr<const Document> previousLayout;
     const DomNodeRecord* domNode(DomNodeId id) const {
         return id&&id<domNodes.size()&&domNodes[id].id==id?&domNodes[id]:nullptr;
+    }
+    template<class Visitor>
+    bool walkDomSubtree(DomNodeId root,Visitor&& visitor) const{
+        unsigned visited=0;
+        auto walk=[&](auto&& self,DomNodeId id,unsigned depth)->bool{
+            auto node=domNode(id);
+            if(!node||depth>domDepthLimit||++visited>domNodeLimit)return false;
+            visitor(*node);
+            auto child=node->firstChild;
+            for(unsigned sibling=0;child&&sibling<domNodeLimit;++sibling){
+                auto current=domNode(child);
+                if(!current||current->parent!=id)return false;
+                auto next=current->nextSibling;
+                if(!self(self,child,depth+1))return false;
+                child=next;
+            }
+            return child==0;
+        };
+        return walk(walk,root,0);
     }
     std::vector<DomNodeId> domEventPath(DomNodeId target) const {
         std::vector<DomNodeId> path;

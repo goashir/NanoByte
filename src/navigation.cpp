@@ -27,6 +27,17 @@ web::DomNodeId previousSharedSibling(const web::Document& source,const web::Docu
     }
     return 0;
 }
+void appendSubtreeMutation(web::Document& target,const web::Document& source,web::DomMutationKind kind,
+                           web::DomNodeId node,web::DomNodeId oldParent,web::DomNodeId newParent){
+    web::DomMutation mutation;
+    mutation.kind=kind;
+    mutation.node=node;
+    mutation.oldParent=oldParent;
+    mutation.newParent=newParent;
+    if(!source.walkDomSubtree(node,[&](const web::DomNodeRecord&){++mutation.subtreeSize;}))
+        mutation.subtreeSize=0;
+    target.domMutations.push_back(mutation);
+}
 void adoptDocument(net::Page& page,web::Document update){
     if(auto old=page.document){
         update.domMutations.clear();
@@ -38,7 +49,7 @@ void adoptDocument(net::Page& page,web::Document update){
             if(!previous){
                 // The new parent already represents this whole inserted subtree.
                 if(node.parent&&!old->domNode(node.parent))continue;
-                update.domMutations.push_back({web::DomMutationKind::Inserted,node.id,0,node.parent});
+                appendSubtreeMutation(update,update,web::DomMutationKind::Inserted,node.id,0,node.parent);
             }else{
                 if(previous->parent!=node.parent)
                     update.domMutations.push_back({web::DomMutationKind::Reparented,node.id,previous->parent,node.parent});
@@ -60,7 +71,7 @@ void adoptDocument(net::Page& page,web::Document update){
         for(const auto& node:old->domNodes)if(node.id&&!update.domNode(node.id)){
             // The removed parent already represents this whole removed subtree.
             if(node.parent&&!update.domNode(node.parent))continue;
-            update.domMutations.push_back({web::DomMutationKind::Removed,node.id,node.parent,0});
+            appendSubtreeMutation(update,*old,web::DomMutationKind::Removed,node.id,node.parent,0);
         }
         update.previousLayout=old->layout?old:old->previousLayout;
         update.focusedLink=old->focusedLink;
