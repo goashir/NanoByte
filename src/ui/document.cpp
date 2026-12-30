@@ -5,6 +5,8 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <unordered_map>
+#include <unordered_set>
+#include <limits>
 
 namespace web {
 using Microsoft::WRL::ComPtr;
@@ -124,9 +126,10 @@ void finishFormEditor(HWND window){
     if(formEditor&&IsWindow(formEditor))ShowWindow(formEditor,SW_HIDE);
 }
 LRESULT CALLBACK formEditProc(HWND child,UINT message,WPARAM wParam,LPARAM lParam,UINT_PTR,DWORD_PTR){
-    if(message==WM_MOUSEWHEEL||message==WM_MOUSEHWHEEL)
+    auto style=GetWindowLongPtr(child,GWL_STYLE);
+    if((message==WM_MOUSEWHEEL||message==WM_MOUSEHWHEEL)&&!(style&ES_MULTILINE))
         return SendMessage(GetParent(child),message,wParam,lParam);
-    if(message==WM_KEYDOWN&&(wParam==VK_RETURN||wParam==VK_ESCAPE)){
+    if(message==WM_KEYDOWN&&(wParam==VK_ESCAPE||(wParam==VK_RETURN&&!(style&ES_MULTILINE)))){
         SetFocus(GetParent(child));
         return 0;
     }
@@ -246,9 +249,22 @@ struct Layout {
                 parent.rowBottom=std::max(parent.rowBottom,y);
         };
         size_t used=0;
+        std::unordered_set<unsigned> replacedTextareas;
         for(size_t index=0;index<doc.items.size();++index){
             const auto& s=doc.items[index];
             if(s.kind==Kind::Text||s.kind==Kind::Break){
+                if(s.control==Control::TextArea){
+                    auto current=doc.formValues.find(s.controlId);
+                    if(current!=doc.formValues.end()){
+                        if(!replacedTextareas.insert(s.controlId).second)continue;
+                        if(current->second.empty())continue;
+                        spans.push_back({{UINT32(text.size()),UINT32(current->second.size())},&s});
+                        text+=current->second;
+                        used+=current->second.size();
+                        if(used>charLimit)break;
+                        continue;
+                    }
+                }
                 // Bound expansion even if a compromised child repeats a span.
                 auto rendered=s.kind==Kind::Break?std::wstring(L"\n"):displayText(doc,s);
                 std::wstring_view piece=rendered;
@@ -432,7 +448,7 @@ bool checkFormControls(const web::Document& doc){
     layout.build(doc,800,600,1,nullptr);
     std::vector<const web::Box*> controls;
     for(const auto& box:layout.boxes)if(box.style->control!=web::Control::None)controls.push_back(&box);
-    if(controls.size()!=8)return false;
+    if(controls.size()!=9)return false;
     auto hasText=[&](std::wstring_view value){
         return std::any_of(doc.items.begin(),doc.items.end(),[&](const auto& item){
             return item.kind==web::Kind::Text&&doc.read(item.text)==value;
@@ -445,7 +461,8 @@ bool checkFormControls(const web::Document& doc){
            controls[4]->style->control==web::Control::Radio&&!(controls[4]->style->flags&web::Checked)&&
            controls[5]->style->control==web::Control::TextArea&&controls[5]->width==320&&hasText(L"first line\nsecond line")&&
            controls[6]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
-           controls[7]->style->control==web::Control::Button&&hasText(L"Send");
+           controls[7]->style->control==web::Control::Button&&hasText(L"Send")&&
+           controls[8]->style->control==web::Control::TextArea;
 }
 bool checkFormControlInteraction(HWND window,web::Document& doc){
     if(!doc.layout)return false;
@@ -513,6 +530,67 @@ bool checkFormTextEditing(HWND window,web::Document& doc){
     SetFocus(window);
     auto restored=doc.formValues.find(controlId);
     return restored!=doc.formValues.end()&&restored->second==L"nanobyte"&&doc.layout==nullptr;
+}
+bool checkFormTextareaEditing(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)
+        if(box.style->control==web::Control::TextArea){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
+                top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    auto index=int(field->style-doc.items.data());
+    auto controlId=doc.items[index].controlId;
+    if(formControlAt(point.x,point.y)!=index)return false;
+    auto coordinates=MAKELPARAM(point.x,point.y);
+    SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+    SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    if(!web::formEditor||GetFocus()!=web::formEditor||
+       !(GetWindowLongPtr(web::formEditor,GWL_STYLE)&ES_MULTILINE))return false;
+    wchar_t initial[128]{};
+    GetWindowText(web::formEditor,initial,int(std::size(initial)));
+    if(std::wstring_view(initial).find(L"first line")==std::wstring_view::npos)return false;
+    constexpr wchar_t edited[]=L"typed first\r\ntyped second";
+    SetWindowText(web::formEditor,edited);
+    auto changed=doc.formValues.find(controlId);
+    if(changed==doc.formValues.end()||changed->second!=edited)return false;
+    SetFocus(window);
+    auto restored=doc.formValues.find(controlId);
+    return restored!=doc.formValues.end()&&restored->second==edited&&doc.layout==nullptr;
+}
+bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(auto at=doc.layout->boxes.rbegin();at!=doc.layout->boxes.rend();++at)
+        if(at->style->control==web::Control::TextArea){field=&*at;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
+                top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    auto index=int(field->style-doc.items.data());
+    auto controlId=doc.items[index].controlId;
+    if(formControlAt(point.x,point.y)!=index)return false;
+    auto coordinates=MAKELPARAM(point.x,point.y);
+    SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+    SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    if(!web::formEditor||GetFocus()!=web::formEditor||GetWindowTextLength(web::formEditor)!=0)return false;
+    constexpr wchar_t edited[]=L"empty area";
+    SetWindowText(web::formEditor,edited);
+    SetFocus(window);
+    auto value=doc.formValues.find(controlId);
+    return value!=doc.formValues.end()&&value->second==edited&&doc.layout==nullptr;
+}
+bool checkFormTextareaRendered(const web::Document& doc){
+    if(!doc.layout)return false;
+    unsigned controlId=std::numeric_limits<unsigned>::max();
+    for(const auto& item:doc.items)
+        if(item.kind==web::Kind::Open&&item.control==web::Control::TextArea)controlId=item.controlId;
+    auto value=doc.formValues.find(controlId);
+    if(value==doc.formValues.end())return false;
+    for(const auto& line:doc.layout->lines)for(const auto& run:line.runs)
+        if(run.item->controlId==controlId&&run.range.length==value->second.size())return true;
+    return false;
 }
 bool checkViewportSizing(const web::Document& doc){
     if(!web::graphics.init())return false;
@@ -631,7 +709,8 @@ int formControlAt(int x,int y){
     float horizontal=x/view.scale;
     for(const auto& box:view.boxes){
         auto control=box.style->control;
-        if((control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Text)&&
+        if((control==web::Control::Checkbox||control==web::Control::Radio||
+            control==web::Control::Text||control==web::Control::TextArea)&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
             return int(box.style-doc->items.data());
     }
@@ -662,7 +741,8 @@ bool openFormEditor(HWND window,int index){
     auto doc=tab.response->document;
     if(!doc||!doc->layout||index<0||size_t(index)>=doc->items.size())return false;
     auto& item=doc->items[index];
-    if(item.kind!=web::Kind::Open||item.control!=web::Control::Text)return false;
+    if(item.kind!=web::Kind::Open||
+       (item.control!=web::Control::Text&&item.control!=web::Control::TextArea))return false;
     if(web::formEditor&&web::formEditorTab==tab.uid&&web::formEditorItem==index){SetFocus(web::formEditor);return true;}
     if(web::formEditor&&GetFocus()==web::formEditor)SetFocus(window);
     if(!web::formEditor){
@@ -677,20 +757,32 @@ bool openFormEditor(HWND window,int index){
     web::dirtyFormEditor=false;
     std::wstring value;
     if(auto existing=doc->formValues.find(item.controlId);existing!=doc->formValues.end())value=existing->second;
-    else if(!(item.flags&(web::Password|web::Placeholder)))
+    else if(item.control==web::Control::TextArea){
+        for(size_t i=size_t(index)+1;i<doc->items.size();++i){
+            const auto& child=doc->items[i];
+            if(child.kind==web::Kind::Close&&child.controlId==item.controlId)break;
+            if(child.controlId!=item.controlId)continue;
+            if(child.kind==web::Kind::Text)value+=doc->read(child.text);
+            else if(child.kind==web::Kind::Break)value+=L"\r\n";
+        }
+    }else if(!(item.flags&(web::Password|web::Placeholder)))
         for(size_t i=size_t(index)+1;i<doc->items.size();++i){
             const auto& text=doc->items[i];
             if(text.kind==web::Kind::Close)break;
             if(text.kind==web::Kind::Text&&text.controlId==item.controlId){value=doc->read(text.text);break;}
         }
     LONG_PTR style=GetWindowLongPtr(web::formEditor,GWL_STYLE);
+    style&=~(ES_MULTILINE|ES_AUTOHSCROLL|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL|ES_PASSWORD);
+    if(item.control==web::Control::TextArea)style|=ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL;
+    else style|=ES_AUTOHSCROLL;
     if(item.flags&web::Password){
         SetWindowLongPtr(web::formEditor,GWL_STYLE,style|ES_PASSWORD);
         SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0x25cf,0);
     }else{
-        SetWindowLongPtr(web::formEditor,GWL_STYLE,style&~ES_PASSWORD);
+        SetWindowLongPtr(web::formEditor,GWL_STYLE,style);
         SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0,0);
     }
+    SetWindowPos(web::formEditor,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
     SendMessage(web::formEditor,EM_SETLIMITTEXT,4096,0);
     web::syncingFormEditor=true;
     SetWindowText(web::formEditor,value.c_str());

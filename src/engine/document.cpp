@@ -265,6 +265,16 @@ struct Tree {
             if(chosen)for(auto child=chosen->first_child;child&&!m.limited;child=child->next)
                 walk(child,item,depth+1,list);
         }else for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1,list);
+        if(name=="textarea"&&!m.limited){
+            bool hasText=false;
+            auto firstChild=item.controlId+(style.block?1u:0u);
+            for(unsigned i=firstChild;i<m.count;++i){
+                const auto& child=writer.out.items[i];
+                if(child.controlId==item.controlId&&
+                   (child.kind==Kind::Text||child.kind==Kind::Break)){hasText=true;break;}
+            }
+            if(!hasText){Item text=item;text.kind=Kind::Text;writer.emit(text);}
+        }
         if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=true;space=false;}
     }
 };

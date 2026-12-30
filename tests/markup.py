@@ -91,7 +91,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<input type=radio name=choice>'
                     '<textarea>first line\nsecond line</textarea>'
                     '<select><option>Red<option selected>Blue</select>'
-                    '<button>Send</button></form></html>').encode()
+                    '<button>Send</button><textarea></textarea></form></html>').encode()
         elif self.path == '/logical':
             body = ('<style>'
                     '.sample {margin-inline:12px 26px;padding-inline-start:19px;'
