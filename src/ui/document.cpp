@@ -777,7 +777,8 @@ int formControlAt(int x,int y){
     float horizontal=x/view.scale;
     for(const auto& box:view.boxes){
         auto control=box.style->control;
-        if((control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
+        if(!(box.style->flags&web::Disabled)&&
+           (control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea||
             (control==web::Control::Button&&(box.style->flags&web::Submit)))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
@@ -848,12 +849,37 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
     }
     return {};
 }
+int requiredFormField(const web::Document& doc,unsigned formId){
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& field=doc.items[i];
+        if(field.kind!=web::Kind::Open||field.formId!=formId||!(field.flags&web::Required)||
+           (field.flags&(web::Disabled|web::ReadOnly)))continue;
+        if(field.control==web::Control::Checkbox){
+            if(!(field.flags&web::Checked))return int(i);
+        }else if(field.control==web::Control::Radio){
+            auto name=doc.read(field.name);
+            bool checked=false;
+            for(const auto& candidate:doc.items){
+                if(candidate.kind==web::Kind::Open&&candidate.formId==formId&&candidate.control==web::Control::Radio&&
+                   (candidate.flags&web::Checked)&&!(candidate.flags&web::Disabled)&&
+                   (name.empty()?&candidate==&field:doc.read(candidate.name)==name)){
+                    checked=true;break;
+                }
+            }
+            if(!checked)return int(i);
+        }else if(field.control==web::Control::Text||field.control==web::Control::TextArea||
+                 field.control==web::Control::Select){
+            if(formFieldValue(doc,field,i).empty())return int(i);
+        }
+    }
+    return -1;
+}
 }
 bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url,std::wstring& method,std::string& body){
     if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
     const auto& submitter=doc.items[submitIndex];
     if(submitter.kind!=web::Kind::Open||submitter.control!=web::Control::Button||
-       !(submitter.flags&web::Submit)||!submitter.formId||!submitter.formValid)return false;
+       !(submitter.flags&web::Submit)||(submitter.flags&web::Disabled)||!submitter.formId||!submitter.formValid)return false;
     method=submitter.formPost?L"POST":L"GET";
     url=std::wstring(doc.read(submitter.formAction));
     if(url.empty()&&!tabs.empty())url=tabs[active].location;
@@ -896,9 +922,24 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
 bool submitForm(HWND window,int submitIndex){
     auto& tab=tabs[active];
     if(!tab.response||!tab.response->document)return false;
+    auto& doc=*tab.response->document;
+    if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
+    const auto& submitter=doc.items[submitIndex];
+    if(submitter.kind!=web::Kind::Open||submitter.control!=web::Control::Button||!(submitter.flags&web::Submit))return false;
+    if(!submitter.formId||(submitter.flags&web::Disabled))return true;
+    if(int invalid=requiredFormField(doc,submitter.formId);invalid>=0){
+        const auto& field=doc.items[invalid];
+        MessageBoxW(window,L"Please complete the required field before submitting this form.",L"NanoByte",MB_OK|MB_ICONWARNING);
+        if(field.control==web::Control::Text||field.control==web::Control::TextArea)openFormEditor(window,invalid);
+        else SetFocus(window);
+        return true;
+    }
     std::wstring url,method;
     std::string body;
-    if(!buildFormRequest(*tab.response->document,submitIndex,url,method,body))return false;
+    if(!buildFormRequest(doc,submitIndex,url,method,body)){
+        MessageBoxW(window,L"This form cannot be submitted by the current preview.",L"NanoByte",MB_OK|MB_ICONWARNING);
+        return true;
+    }
     navigate(window,std::move(url),true,std::move(method),std::move(body));
     return true;
 }
@@ -966,7 +1007,7 @@ bool activateFormControl(int index){
     auto doc=tab.response->document;
     if(!doc||index<0||size_t(index)>=doc->items.size())return false;
     auto& control=doc->items[index];
-    if(control.kind!=web::Kind::Open)return false;
+    if(control.kind!=web::Kind::Open||(control.flags&web::Disabled))return false;
     if(control.control==web::Control::Checkbox){
         control.flags^=web::Checked;
         return true;
@@ -974,7 +1015,8 @@ bool activateFormControl(int index){
     if(control.control!=web::Control::Radio)return false;
     auto name=doc->read(control.name);
     if(!name.empty())for(auto& item:doc->items)
-        if(item.kind==web::Kind::Open&&item.control==web::Control::Radio&&doc->read(item.name)==name)
+        if(item.kind==web::Kind::Open&&item.formId==control.formId&&item.control==web::Control::Radio&&
+           doc->read(item.name)==name)
             item.flags&=~web::Checked;
     control.flags|=web::Checked;
     return true;
@@ -985,7 +1027,7 @@ bool openFormEditor(HWND window,int index){
     auto doc=tab.response->document;
     if(!doc||!doc->layout||index<0||size_t(index)>=doc->items.size())return false;
     auto& item=doc->items[index];
-    if(item.kind!=web::Kind::Open||
+    if(item.kind!=web::Kind::Open||(item.flags&(web::Disabled|web::ReadOnly))||
        (item.control!=web::Control::Text&&item.control!=web::Control::TextArea))return false;
     if(web::formEditor&&web::formEditorTab==tab.uid&&web::formEditorItem==index){SetFocus(web::formEditor);return true;}
     if(web::formEditor&&GetFocus()==web::formEditor)SetFocus(window);
