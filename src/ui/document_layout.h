@@ -30,13 +30,14 @@ struct Line {
     std::vector<Run> runs;
     std::wstring text;
     std::vector<LineBox> lineBoxes;
+    size_t owner=size_t(-1);
     std::optional<D2D1_RECT_F> objectBounds(const Run& run) const;
 };
 struct Box {
     float x,y,width,height;
     const Item* style;
     bool expanded=false;
-    std::array<float,4> padding{};
+    std::array<float,4> padding{},margin{};
 };
 
 // Process the same stream for layout and tab order, including before first paint.
@@ -77,6 +78,11 @@ struct LayoutBlock {
     float incomingMargin=0,outgoingMargin=0;
 };
 
+struct PaintPass {
+    std::vector<size_t> boxes,lines;
+};
+std::optional<float> positionInset(BoxLength length,float basis,float viewportWidth,float viewportHeight);
+
 struct Layout {
 private:
     struct GradientKey {
@@ -114,11 +120,30 @@ public:
     std::shared_ptr<Layout> rebindItems(const Document& previous,const Document& current) const;
     std::optional<D2D1_RECT_F> clipBounds(const Document& doc,DomNodeId id,bool includeSelf=false) const;
     bool pointVisible(const Document& doc,DomNodeId id,float x,float y,bool includeSelf=false) const;
+    bool hasScrollPositioning() const {return scrollPositioned;}
+    void syncPosition(float scrollY);
+    const Item* topHit(const Document& doc,float x,float y) const;
+    bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;
+    std::vector<PaintPass> paintPasses;
     void prepareImages(const Document& doc);
     void paint(const Document& doc,float first,float last);
 
 private:
+    struct FragmentOrigin {float x=0,y=0;};
+    struct PositionedBox {
+        FragmentOrigin origin,shift;
+        size_t containing=LayoutBlock::root;
+        bool fixed=false,clipped=false,localScroll=false;
+    };
+    std::vector<PositionedBox> positioned;
+    std::vector<FragmentOrigin> lineOrigins;
+    std::unordered_map<DomNodeId,size_t> fixedNodes;
+    bool scrollPositioned=false;
+    float positionScroll=-1.f;
+    void finishPositioning(float flowBottom);
+    void buildPaintPasses();
     unsigned paper=0xffffffff;
+    size_t paperBox=LayoutBlock::root;
     std::unordered_map<DomNodeId,D2D1_RECT_F> overflowClips;
     ComPtr<IDWriteTextFormat> truncated;
     std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;

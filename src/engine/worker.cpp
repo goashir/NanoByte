@@ -218,6 +218,13 @@ struct Process final : Worker {
                 if(!std::isfinite(size->value)||size->unit>SizeUnit::Percent)*size={};
                 else size->value=std::clamp(size->value,0.f,size->unit==SizeUnit::Percent?1000.f:8192.f);
             }
+            auto& position=item.position;
+            if(position.mode>PositionMode::Sticky)position={};
+            position.z=std::clamp(position.z,-1000000,1000000);
+            for(auto& length:position.inset){
+                if(!std::isfinite(length.value)||length.unit>SizeUnit::ViewHeight)length={};
+                else length.value=std::clamp(length.value,-8192.f,8192.f);
+            }
             auto& flex=item.flex;
             if(flex.direction>FlexDirection::ColumnReverse||flex.wrap>FlexWrap::WrapReverse||
                flex.justify>FlexAlign::Baseline||flex.items>FlexAlign::Baseline||

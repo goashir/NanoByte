@@ -230,6 +230,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="inline"||value=="inline-block"){result.block=false;result.listItem=false;}
             else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
+        }else if(isPositionProperty(key)){
+            applyPositionProperty(item,parent,key,value);
         }else if(isFlexProperty(key)){
             applyFlexProperty(item,parent,key,value);
         }else if(key=="background-image"){
@@ -556,10 +558,16 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             }
         }
         else if(key=="overflow"){
-            if(value=="inherit")item.overflowClip=parent.overflowClip;
-            else if(value=="hidden"||value=="clip")item.overflowClip=true;
-            else if(value=="visible"||value=="auto"||value=="scroll"||
-                    value=="initial"||value=="unset"||value=="revert")item.overflowClip=false;
+            if(value=="inherit"){
+                item.overflowClip=parent.overflowClip;
+                item.overflowScrollContainer=parent.overflowScrollContainer;
+            }else if(value=="hidden"||value=="clip"||value=="auto"||value=="scroll"){
+                item.overflowClip=true;
+                item.overflowScrollContainer=value!="clip";
+            }else if(value=="visible"||value=="initial"||value=="unset"||value=="revert"){
+                item.overflowClip=false;
+                item.overflowScrollContainer=false;
+            }
         }
         else if(key=="border-color")item.borderColor=color(value,item.color,item.color);
         else if(key=="border-width")item.border=length(value,item.size);

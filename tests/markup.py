@@ -143,6 +143,33 @@ class Site(http.server.BaseHTTPRequestHandler):
                 '<div id=paragraph>Before <span id=inline><span id=i1>I</span><span id=i2>II</span></span> after</div>'
                 '<div id=anonymous>Left <span id=fixed>Fixed</span> Right</div>'
             ).encode()
+        elif self.path == '/position':
+            body = (
+                '<style>'
+                '#stage {position:relative;z-index:0;width:260px;height:220px;padding:10px;border:2px solid #000;'
+                'background:#eee}'
+                '#relative {position:relative;left:18px;top:5px;height:30px}'
+                '#absolute {position:absolute;inset:8px 16px auto 12px;height:24px;z-index:2;background:#b9defa}'
+                '#after {height:20px}'
+                '#weak {position:absolute;left:15px;top:65px;width:85px;height:40px;z-index:1}'
+                '#nested {position:absolute;inset:0;z-index:90;background:#ffa}'
+                '#cover {position:absolute;left:15px;top:65px;width:85px;height:40px;z-index:2;background:#cfa}'
+                '#negative {position:absolute;left:190px;top:65px;width:40px;height:36px;z-index:-1;background:#acf}'
+                '#sticky-area {height:150px;background:#eee}'
+                '#lead {height:40px}'
+                '#sticky {position:sticky;top:12px;height:24px;z-index:4;background:#fac}'
+                '#fixed {position:fixed;right:12px;bottom:20px;width:40px;height:28px;z-index:6;background:#fcc}'
+                '#hidden {position:relative;overflow:hidden;width:80px;height:25px}'
+                '#fixed-in-clip {position:fixed;left:40px;top:6px;width:45px;height:18px;z-index:5;background:#faf}'
+                '#inline-relative {position:relative;top:-4px;inset-inline-start:5px}'
+                '#tall {height:1500px}'
+                '</style><div id=stage><div id=relative>Relative</div><div id=absolute>Absolute</div>'
+                '<div id=after>Flow continues</div><div id=weak><a id=nested href=/weak>Under</a></div>'
+                '<a id=cover href=/front>Over</a><div id=negative></div></div>'
+                '<div id=sticky-area><div id=lead></div><div id=sticky>Sticky</div></div>'
+                '<div id=fixed>Fixed</div><div id=hidden><div id=fixed-in-clip>Visible</div></div>'
+                '<div>Before <span id=inline-relative>inline</span> after</div><div id=tall></div>'
+            ).encode()
         elif self.path == '/sizing':
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'

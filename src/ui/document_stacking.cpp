@@ -1,0 +1,112 @@
+#include "document_layout.h"
+#include <algorithm>
+#include <numeric>
+
+namespace web {
+void Layout::buildPaintPasses(){
+    if(std::none_of(boxes.begin(),boxes.end(),[](const Box& box){
+        const auto& style=box.style->position;
+        return style.mode!=PositionMode::Static||!style.zAuto;
+    }))return;
+    using Block=LayoutBlock;
+    struct Layer {
+        size_t root=Block::root;
+        size_t rank=0;
+        int z=0;
+        PaintPass normal;
+        std::vector<size_t> children;
+    };
+    std::vector<Layer> layers(1);
+    std::vector<size_t> owners(boxes.size()),contexts(boxes.size()),rank(boxes.size());
+    std::iota(rank.begin(),rank.end(),0);
+    for(size_t i=0;i<boxPaintOrder.size();++i)rank[boxPaintOrder[i]]=i;
+    for(size_t i=0;i<boxes.size();++i){
+        const auto parent=blocks[i].parent;
+        const auto inherited=parent==Block::root?0:owners[parent];
+        const auto context=parent==Block::root?0:contexts[parent];
+        const auto& style=boxes[i].style->position;
+        const bool positionedBox=style.mode!=PositionMode::Static;
+        const bool flexItem=parent!=Block::root&&boxes[parent].style->flex.container;
+        const bool explicitZ=!style.zAuto&&(positionedBox||flexItem);
+        const bool ownContext=explicitZ||style.mode==PositionMode::Fixed||style.mode==PositionMode::Sticky;
+        if(!positionedBox&&!ownContext){
+            owners[i]=inherited;
+            contexts[i]=context;
+            continue;
+        }
+        const size_t id=layers.size();
+        layers.push_back({i,rank[i],explicitZ?style.z:0,{},{}});
+        layers[context].children.push_back(id);
+        owners[i]=id;
+        contexts[i]=ownContext?id:context;
+    }
+    if(layers.size()==1)return;
+    for(size_t order=0;order<boxes.size();++order){
+        auto index=boxPaintOrder.empty()?order:boxPaintOrder[order];
+        auto& layer=layers[owners[index]];
+        if(layer.root!=index)layer.normal.boxes.push_back(index);
+    }
+    for(size_t order=0;order<lines.size();++order){
+        auto index=linePaintOrder.empty()?order:linePaintOrder[order];
+        const auto owner=lines[index].owner;
+        layers[owner==Block::root?0:owners[owner]].normal.lines.push_back(index);
+    }
+    for(auto& layer:layers)std::stable_sort(layer.children.begin(),layer.children.end(),[&](size_t a,size_t b){
+        const auto& x=layers[a];const auto& y=layers[b];
+        return x.z!=y.z?x.z<y.z:x.rank<y.rank;
+    });
+    auto emit=[&](auto&& self,size_t id)->void{
+        auto& layer=layers[id];
+        if(layer.root!=Block::root)paintPasses.push_back({{layer.root},{}});
+        auto child=layer.children.begin();
+        for(;child!=layer.children.end()&&layers[*child].z<0;++child)self(self,*child);
+        if(!layer.normal.boxes.empty()||!layer.normal.lines.empty())paintPasses.push_back(std::move(layer.normal));
+        for(;child!=layer.children.end();++child)self(self,*child);
+    };
+    emit(emit,0);
+}
+
+const Item* Layout::topHit(const Document& doc,float x,float y) const{
+    for(auto pass=paintPasses.rbegin();pass!=paintPasses.rend();++pass){
+        for(auto i=pass->lines.rbegin();i!=pass->lines.rend();++i){
+            const auto& line=lines[*i];
+            if(y<line.y||y>=line.y+line.height)continue;
+            BOOL trailing=FALSE,inside=FALSE;
+            DWRITE_HIT_TEST_METRICS hit{};
+            if(FAILED(line.layout->HitTestPoint(x-line.x,y-line.y,&trailing,&inside,&hit))||!inside)continue;
+            for(const auto& run:line.runs){
+                if(run.inlineEndBox||hit.textPosition<run.range.startPosition||
+                   hit.textPosition-run.range.startPosition>=run.range.length||
+                   !pointVisible(doc,run.item->domNodeId,x,y,true))continue;
+                if(run.object()){
+                    const auto bounds=line.objectBounds(run);
+                    if(!bounds||x<bounds->left+run.margin[3]||x>=bounds->right-run.margin[1]||
+                       y<bounds->top+run.margin[0]||y>=bounds->bottom-run.margin[2])continue;
+                }
+                return run.item;
+            }
+        }
+        for(auto i=pass->boxes.rbegin();i!=pass->boxes.rend();++i){
+            const auto& box=boxes[*i];
+            if(x>=box.x&&x<box.x+box.width&&y>=box.y&&y<box.y+box.height&&
+               pointVisible(doc,box.style->domNodeId,x,y,false))return box.style;
+        }
+    }
+    return nullptr;
+}
+
+bool Layout::acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const{
+    if(paintPasses.empty())return true;
+    if(!hit)return false;
+    if(hit==&candidate)return true;
+    if(!candidate.domNodeId)return false;
+    auto id=hit->domNodeId?hit->domNodeId:hit->parentDomNodeId;
+    for(unsigned depth=0;id&&depth<=domDepthLimit;++depth){
+        if(id==candidate.domNodeId)return true;
+        const auto node=doc.domNode(id);
+        if(!node)break;
+        id=node->parent;
+    }
+    return false;
+}
+} // namespace web

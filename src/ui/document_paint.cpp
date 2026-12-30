@@ -281,6 +281,7 @@ void Layout::paint(const Document& doc,float first,float last){
         auto current=firstNode?firstNode->id:0;
         for(unsigned depth=0;current&&depth<=domDepthLimit;++depth){
             if(overflowClips.contains(current))candidates.push_back(current);
+            if(fixedNodes.contains(current))break;
             auto node=doc.domNode(current);
             if(!node)break;
             current=node->parent;
@@ -318,268 +319,270 @@ void Layout::paint(const Document& doc,float first,float last){
         target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry.Get()),layer.Get());
         return true;
     };
-    for(size_t i=0;i<boxes.size();++i){
-        const auto& box=boxes[boxPaintOrder.empty()?i:boxPaintOrder[i]];
-        if(box.y+box.height<first||box.y>last)continue;
-        auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
-        auto& s=*box.style;
-        PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId,false));
-        ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
-        ComPtr<ID2D1Layer> roundedLayer;
-        const bool rounded=pushRoundedClip(s,rect,roundedGeometry,roundedLayer);
-        if(s.backgroundKind!=BackgroundKind::Solid||s.background)fillBackground(s,rect);
-        paintBackgroundImage(doc,s,rect);
-        if(s.image.length||s.imageAlt.length){
-            auto url=std::wstring(doc.read(s.image));
-            auto imageRect=D2D1::RectF(box.x+s.border+box.padding[3],box.y+s.border+box.padding[0],
-                std::max(box.x+s.border+box.padding[3],box.x+box.width-s.border-box.padding[1]),
-                std::max(box.y+s.border+box.padding[0],box.y+box.height-s.border-box.padding[2]));
-            if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end()){
-                drawFittedImage(target,image->second.Get(),imageRect,s);
-            }else{
-                if(auto b=brush(s.background?s.background:0xffe8e5eb))target->FillRectangle(rect,b);
-                auto alt=doc.read(s.imageAlt);
-                if(!alt.empty()&&graphics.documentFormat)
-                    target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),rect,
-                                     brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            }
-            if(s.border)if(auto b=brush(s.borderColor)){
-                auto rounded=roundedRect(s,rect);
-                if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,b,float(s.border));
-                else target->DrawRectangle(rect,b,float(s.border));
-            }
-            if(rounded)target->PopLayer();
-            continue;
-        }
-        if(s.border){
-            if(auto b=brush(s.borderColor)){
-                if(s.control==Control::Radio){
-                    target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f),
-                        std::max(0.f,box.width*.5f-float(s.border)*.5f),
-                        std::max(0.f,box.height*.5f-float(s.border)*.5f)),b,float(s.border));
+    auto drawPass=[&](const PaintPass* pass){
+        const size_t boxCount=pass?pass->boxes.size():boxes.size();
+        const size_t lineCount=pass?pass->lines.size():lines.size();
+        auto boxIndex=[&](size_t i){return pass?pass->boxes[i]:boxPaintOrder.empty()?i:boxPaintOrder[i];};
+        auto lineIndex=[&](size_t i){return pass?pass->lines[i]:linePaintOrder.empty()?i:linePaintOrder[i];};
+        const bool sorted=!pass&&linePaintOrder.empty()&&orderedLines;
+        const size_t firstLine=sorted?size_t(std::lower_bound(lines.begin(),lines.end(),first,
+            [](const Line& line,float y){return line.y+line.height<y;})-lines.begin()):0;
+        for(size_t i=0;i<boxCount;++i){
+            const size_t boxId=boxIndex(i);
+            const auto& box=boxes[boxId];
+            if(box.y+box.height<first||box.y>last)continue;
+            auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
+            auto& s=*box.style;
+            PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId,false));
+            ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
+            ComPtr<ID2D1Layer> roundedLayer;
+            const bool rounded=pushRoundedClip(s,rect,roundedGeometry,roundedLayer);
+            if(boxId!=paperBox&&(s.backgroundKind!=BackgroundKind::Solid||s.background))fillBackground(s,rect);
+            paintBackgroundImage(doc,s,rect);
+            if(s.image.length||s.imageAlt.length){
+                auto url=std::wstring(doc.read(s.image));
+                auto imageRect=D2D1::RectF(box.x+s.border+box.padding[3],box.y+s.border+box.padding[0],
+                    std::max(box.x+s.border+box.padding[3],box.x+box.width-s.border-box.padding[1]),
+                    std::max(box.y+s.border+box.padding[0],box.y+box.height-s.border-box.padding[2]));
+                if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end()){
+                    drawFittedImage(target,image->second.Get(),imageRect,s);
                 }else{
-                    float half=s.border*.5f;
-                    rect.left+=half;rect.right-=half;rect.top+=half;rect.bottom-=half;
+                    if(auto b=brush(s.background?s.background:0xffe8e5eb))target->FillRectangle(rect,b);
+                    auto alt=doc.read(s.imageAlt);
+                    if(!alt.empty()&&graphics.documentFormat)
+                        target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),rect,
+                                         brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                if(s.border)if(auto b=brush(s.borderColor)){
                     auto rounded=roundedRect(s,rect);
                     if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,b,float(s.border));
                     else target->DrawRectangle(rect,b,float(s.border));
                 }
+                if(rounded)target->PopLayer();
+                continue;
             }
-        }
-        if(s.control==Control::Checkbox&&(s.flags&Checked)){
-            if(auto b=brush(s.color)){
-                auto x=box.x+box.width*.22f,y=box.y+box.height*.52f;
-                target->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),b,2);
-                target->DrawLine(D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),
-                                 D2D1::Point2F(box.x+box.width*.8f,box.y+box.height*.25f),b,2);
-            }
-        }else if(s.control==Control::Radio&&(s.flags&Checked)){
-            if(auto b=brush(s.color)){
-                auto center=D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f);
-                target->FillEllipse(D2D1::Ellipse(center,std::max(2.f,box.width*.24f),std::max(2.f,box.height*.24f)),b);
-            }
-        }else if(s.control==Control::Range){
-            auto state=rangeState(doc,s);
-            float left=box.x+8.f,right=std::max(left+1.f,box.x+box.width-8.f);
-            float center=box.y+box.height*.5f;
-            double scale=std::max({1.0,std::abs(state.minimum),std::abs(state.maximum)});
-            double low=state.minimum/scale,high=state.maximum/scale;
-            double ratio=high>low?(state.value/scale-low)/(high-low):0.0;
-            float progress=float(std::clamp(ratio,0.0,1.0));
-            float thumb=left+(right-left)*std::clamp(progress,0.f,1.f);
-            auto trackColor=s.flags&Disabled?0xff77737b:0xff5b5662;
-            auto fillColor=s.flags&Disabled?0xff77737b:0xff9b6bff;
-            if(auto b=brush(trackColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(right,center),b,4);
-            if(auto b=brush(fillColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(thumb,center),b,4);
-            if(auto b=brush(s.flags&Disabled?0xffb0adb5:0xffeeeaf4))
-                target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b);
-            if(auto b=brush(fillColor))
-                target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b,1.5f);
-        }else if(s.summaryElement){
-            if(auto b=brush(s.color)){
-                const bool rtl=s.flags&Rtl;
-                const float x=rtl?box.x+box.width-s.border-box.padding[1]-s.size*.5f:
-                                  box.x+s.border+box.padding[3]+s.size*.5f;
-                const float y=box.y+s.border+box.padding[0]+s.size*.62f;
-                const float d=s.size*.24f,dx=rtl?-d:d;
-                auto tip=box.expanded?D2D1::Point2F(x,y+d*.5f):D2D1::Point2F(x+dx*.5f,y);
-                for(float side:{-1.f,1.f}){
-                    auto end=box.expanded?D2D1::Point2F(x+side*d,y-d*.5f):D2D1::Point2F(x-dx*.5f,y+side*d);
-                    target->DrawLine(end,tip,b,std::max(1.f,s.size*.1f));
+            if(s.border){
+                if(auto b=brush(s.borderColor)){
+                    if(s.control==Control::Radio){
+                        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f),
+                            std::max(0.f,box.width*.5f-float(s.border)*.5f),
+                            std::max(0.f,box.height*.5f-float(s.border)*.5f)),b,float(s.border));
+                    }else{
+                        float half=s.border*.5f;
+                        rect.left+=half;rect.right-=half;rect.top+=half;rect.bottom-=half;
+                        auto rounded=roundedRect(s,rect);
+                        if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,b,float(s.border));
+                        else target->DrawRectangle(rect,b,float(s.border));
+                    }
                 }
             }
-        }else if(s.control==Control::Select){
-            if(auto b=brush(0xff5b5662)){
-                auto right=(s.flags&Rtl)?box.x+12:box.x+box.width-12;
-                auto center=box.y+box.height*.5f;
-                target->DrawLine(D2D1::Point2F(right-4,center-2),D2D1::Point2F(right,center+2),b,1.5f);
-                target->DrawLine(D2D1::Point2F(right,center+2),D2D1::Point2F(right+4,center-2),b,1.5f);
+            if(s.control==Control::Checkbox&&(s.flags&Checked)){
+                if(auto b=brush(s.color)){
+                    auto x=box.x+box.width*.22f,y=box.y+box.height*.52f;
+                    target->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),b,2);
+                    target->DrawLine(D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),
+                                     D2D1::Point2F(box.x+box.width*.8f,box.y+box.height*.25f),b,2);
+                }
+            }else if(s.control==Control::Radio&&(s.flags&Checked)){
+                if(auto b=brush(s.color)){
+                    auto center=D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f);
+                    target->FillEllipse(D2D1::Ellipse(center,std::max(2.f,box.width*.24f),std::max(2.f,box.height*.24f)),b);
+                }
+            }else if(s.control==Control::Range){
+                auto state=rangeState(doc,s);
+                float left=box.x+8.f,right=std::max(left+1.f,box.x+box.width-8.f);
+                float center=box.y+box.height*.5f;
+                double scale=std::max({1.0,std::abs(state.minimum),std::abs(state.maximum)});
+                double low=state.minimum/scale,high=state.maximum/scale;
+                double ratio=high>low?(state.value/scale-low)/(high-low):0.0;
+                float progress=float(std::clamp(ratio,0.0,1.0));
+                float thumb=left+(right-left)*std::clamp(progress,0.f,1.f);
+                auto trackColor=s.flags&Disabled?0xff77737b:0xff5b5662;
+                auto fillColor=s.flags&Disabled?0xff77737b:0xff9b6bff;
+                if(auto b=brush(trackColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(right,center),b,4);
+                if(auto b=brush(fillColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(thumb,center),b,4);
+                if(auto b=brush(s.flags&Disabled?0xffb0adb5:0xffeeeaf4))
+                    target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b);
+                if(auto b=brush(fillColor))
+                    target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b,1.5f);
+            }else if(s.summaryElement){
+                if(auto b=brush(s.color)){
+                    const bool rtl=s.flags&Rtl;
+                    const float x=rtl?box.x+box.width-s.border-box.padding[1]-s.size*.5f:
+                                      box.x+s.border+box.padding[3]+s.size*.5f;
+                    const float y=box.y+s.border+box.padding[0]+s.size*.62f;
+                    const float d=s.size*.24f,dx=rtl?-d:d;
+                    auto tip=box.expanded?D2D1::Point2F(x,y+d*.5f):D2D1::Point2F(x+dx*.5f,y);
+                    for(float side:{-1.f,1.f}){
+                        auto end=box.expanded?D2D1::Point2F(x+side*d,y-d*.5f):D2D1::Point2F(x-dx*.5f,y+side*d);
+                        target->DrawLine(end,tip,b,std::max(1.f,s.size*.1f));
+                    }
+                }
+            }else if(s.control==Control::Select){
+                if(auto b=brush(0xff5b5662)){
+                    auto right=(s.flags&Rtl)?box.x+12:box.x+box.width-12;
+                    auto center=box.y+box.height*.5f;
+                    target->DrawLine(D2D1::Point2F(right-4,center-2),D2D1::Point2F(right,center+2),b,1.5f);
+                    target->DrawLine(D2D1::Point2F(right,center+2),D2D1::Point2F(right+4,center-2),b,1.5f);
+                }
+            }
+            if(rounded)target->PopLayer();
+            if(doc.focusedControl==unsigned(&s-doc.items.data())&&(s.control!=Control::None||s.summaryElement)){
+                if(auto b=brush(0xff9b6bff))
+                    target->DrawRectangle(D2D1::RectF(box.x-2,box.y-2,box.x+box.width+2,box.y+box.height+2),b,2);
+            }
+            if(doc.focusedNode&&s.domNodeId==doc.focusedNode&&s.hasTabIndex&&s.control==Control::None){
+                if(auto b=brush(0xff9b6bff))
+                    target->DrawRectangle(D2D1::RectF(box.x-3,box.y-3,box.x+box.width+3,box.y+box.height+3),b,1.5f);
             }
         }
-        if(rounded)target->PopLayer();
-        if(doc.focusedControl==unsigned(&s-doc.items.data())&&(s.control!=Control::None||s.summaryElement)){
-            if(auto b=brush(0xff9b6bff))
-                target->DrawRectangle(D2D1::RectF(box.x-2,box.y-2,box.x+box.width+2,box.y+box.height+2),b,2);
+        for(size_t i=0;i<boxCount;++i){
+            const auto& box=boxes[boxIndex(i)];
+            auto& style=*box.style;
+            auto marker=doc.read(style.marker);
+            float top=box.y+style.border+box.padding[0];
+            float bottom=top+style.size*1.5f;
+            if(marker.empty()||marker.size()>24||bottom<first||top>last)continue;
+            bool rtl=style.flags&Rtl;
+            float edge=rtl?box.x+box.width+7.f:box.x-7.f;
+            const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
+            PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
+            if(auto ink=brush(style.color)){
+                auto format=graphics.documentFormat.Get();
+                format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
+                target->DrawText(marker.data(),UINT32(marker.size()),format,rect,ink);
+                format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
         }
-        if(doc.focusedNode&&s.domNodeId==doc.focusedNode&&s.hasTabIndex&&s.control==Control::None){
-            if(auto b=brush(0xff9b6bff))
-                target->DrawRectangle(D2D1::RectF(box.x-3,box.y-3,box.x+box.width+3,box.y+box.height+3),b,1.5f);
+        if(doc.hasSelection){
+            auto begin=doc.selectionAnchor,end=doc.selectionFocus;
+            if(begin.item>end.item||(begin.item==end.item&&begin.offset>end.offset))std::swap(begin,end);
+            auto highlight=brush(0xffb7d2ff);
+            if(highlight)for(size_t i=firstLine;i<lineCount;++i){
+                const auto& line=lines[lineIndex(i)];
+                if(sorted&&line.y>last)break;
+                if(line.y+line.height<first||line.y>last)continue;
+                PaintClip ancestorClip(target,lineClip(line));
+                for(const auto& run:line.runs){
+                    auto index=unsigned(run.item-doc.items.data());
+                    if(index<begin.item||index>end.item)continue;
+                    auto from=index==begin.item?begin.offset:0u;
+                    auto to=index==end.item?end.offset:run.range.length;
+                    from=std::min(from,run.range.length);
+                    to=std::min(to,run.range.length);
+                    if(to<=from||run.range.startPosition+to>line.text.size())continue;
+                    DWRITE_TEXT_RANGE range{run.range.startPosition+from,to-from};
+                    UINT32 count=0;
+                    line.layout->HitTestTextRange(range.startPosition,range.length,line.x,line.y,nullptr,0,&count);
+                    if(!count)continue;
+                    std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+                    if(FAILED(line.layout->HitTestTextRange(range.startPosition,range.length,line.x,line.y,
+                        metrics.data(),count,&count)))continue;
+                    for(UINT32 i=0;i<count;++i){
+                        const auto& hit=metrics[i];
+                        target->FillRectangle(D2D1::RectF(hit.left,hit.top,hit.left+hit.width,hit.top+hit.height),highlight);
+                    }
+                }
+            }
         }
-    }
-    for(size_t i=0;i<boxes.size();++i){
-        const auto& box=boxes[boxPaintOrder.empty()?i:boxPaintOrder[i]];
-        auto& style=*box.style;
-        auto marker=doc.read(style.marker);
-        float top=box.y+style.border+box.padding[0];
-        float bottom=top+style.size*1.5f;
-        if(marker.empty()||marker.size()>24||bottom<first||top>last)continue;
-        bool rtl=style.flags&Rtl;
-        float edge=rtl?box.x+box.width+7.f:box.x-7.f;
-        const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
-        PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
-        if(auto ink=brush(style.color)){
-            auto format=graphics.documentFormat.Get();
-            format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
-            target->DrawText(marker.data(),UINT32(marker.size()),format,rect,ink);
-            format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-        }
-    }
-    if(doc.hasSelection){
-        auto begin=doc.selectionAnchor,end=doc.selectionFocus;
-        if(begin.item>end.item||(begin.item==end.item&&begin.offset>end.offset))std::swap(begin,end);
-        auto highlight=brush(0xffb7d2ff);
-        auto selectedLine=lines.begin();
-        if(orderedLines)selectedLine=std::lower_bound(selectedLine,lines.end(),first,
-            [](const Line& line,float y){return line.y+line.height<y;});
-        if(highlight)for(;selectedLine!=lines.end();++selectedLine){
-            auto& line=*selectedLine;
-            if(orderedLines&&line.y>last)break;
-            if(line.y+line.height<first)continue;
+        auto ink=brush(0xff202124);
+        if(!ink)return;
+        auto paintLine=[&](const Line& line){
+            if(line.y>last||line.y+line.height<first)return;
             PaintClip ancestorClip(target,lineClip(line));
+            target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
             for(const auto& run:line.runs){
-                auto index=unsigned(run.item-doc.items.data());
-                if(index<begin.item||index>end.item)continue;
-                auto from=index==begin.item?begin.offset:0u;
-                auto to=index==end.item?end.offset:run.range.length;
-                from=std::min(from,run.range.length);
-                to=std::min(to,run.range.length);
-                if(to<=from||run.range.startPosition+to>line.text.size())continue;
-                DWRITE_TEXT_RANGE range{run.range.startPosition+from,to-from};
+                if(!run.item->overline||run.object()||!run.range.length)continue;
                 UINT32 count=0;
-                line.layout->HitTestTextRange(range.startPosition,range.length,line.x,line.y,nullptr,0,&count);
+                line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                    line.x,line.y,nullptr,0,&count);
                 if(!count)continue;
                 std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
-                if(FAILED(line.layout->HitTestTextRange(range.startPosition,range.length,line.x,line.y,
-                    metrics.data(),count,&count)))continue;
+                if(FAILED(line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                    line.x,line.y,metrics.data(),count,&count)))continue;
+                auto decoration=brush(run.item->color);
+                if(!decoration)continue;
+                const float thickness=std::max(1.f,float(run.item->size)/16.f);
                 for(UINT32 i=0;i<count;++i){
                     const auto& hit=metrics[i];
-                    target->FillRectangle(D2D1::RectF(hit.left,hit.top,hit.left+hit.width,hit.top+hit.height),highlight);
+                    const float top=hit.top+1.f+std::max(0.f,(hit.height-float(run.item->size))*.5f);
+                    target->DrawLine(D2D1::Point2F(hit.left,top),D2D1::Point2F(hit.left+hit.width,top),
+                        decoration,thickness);
                 }
             }
+        };
+        for(size_t i=firstLine;i<lineCount;++i){
+            const auto& line=lines[lineIndex(i)];
+            if(sorted&&line.y>last)break;
+            paintLine(line);
         }
-    }
-    auto ink=brush(0xff202124);
-    if(!ink)return;
-    auto paintLine=[&](const Line& line){
-        if(line.y>last||line.y+line.height<first)return;
-        PaintClip ancestorClip(target,lineClip(line));
-        target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
-        for(const auto& run:line.runs){
-            if(!run.item->overline||run.object()||!run.range.length)continue;
-            UINT32 count=0;
-            line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
-                line.x,line.y,nullptr,0,&count);
-            if(!count)continue;
-            std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
-            if(FAILED(line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
-                line.x,line.y,metrics.data(),count,&count)))continue;
-            auto decoration=brush(run.item->color);
-            if(!decoration)continue;
-            const float thickness=std::max(1.f,float(run.item->size)/16.f);
-            for(UINT32 i=0;i<count;++i){
-                const auto& hit=metrics[i];
-                const float top=hit.top+1.f+std::max(0.f,(hit.height-float(run.item->size))*.5f);
-                target->DrawLine(D2D1::Point2F(hit.left,top),D2D1::Point2F(hit.left+hit.width,top),
-                    decoration,thickness);
+        for(size_t i=firstLine;i<lineCount;++i){
+            const auto& line=lines[lineIndex(i)];
+            if(sorted&&line.y>last)break;
+            if(line.y>last||line.y+line.height<first)continue;
+            PaintClip ancestorClip(target,lineClip(line));
+            for(const auto& run:line.runs){
+                if(run.item->kind!=Kind::Image)continue;
+                const auto bounds=line.objectBounds(run);
+                if(!bounds)continue;
+                const auto& outer=*bounds;
+                auto borderBox=D2D1::RectF(outer.left+run.margin[3],outer.top+run.margin[0],
+                    outer.right-run.margin[1],outer.bottom-run.margin[2]);
+                PaintClip itemClip(target,clipBounds(doc,run.item->domNodeId,true));
+                ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
+                ComPtr<ID2D1Layer> roundedLayer;
+                const bool rounded=pushRoundedClip(*run.item,borderBox,roundedGeometry,roundedLayer);
+                if(run.item->backgroundKind!=BackgroundKind::Solid||run.item->background)fillBackground(*run.item,borderBox);
+                paintBackgroundImage(doc,*run.item,borderBox);
+                auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
+                    outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
+                auto url=std::wstring(doc.read(run.item->image));
+                if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())
+                    drawFittedImage(target,image->second.Get(),imageRect,*run.item);
+                else{
+                    if(auto fill=brush(run.item->background?run.item->background:0xffe8e5eb))target->FillRectangle(imageRect,fill);
+                    auto alt=doc.read(run.item->imageAlt);
+                    if(!alt.empty()&&graphics.documentFormat)
+                        target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),imageRect,
+                                         brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                if(run.item->border)if(auto edge=brush(run.item->borderColor)){
+                    auto rounded=roundedRect(*run.item,borderBox);
+                    if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,edge,float(run.item->border));
+                    else target->DrawRectangle(borderBox,edge,float(run.item->border));
+                }
+                if(rounded)target->PopLayer();
+            }
+        }
+        if(doc.focusedLink)if(auto outline=brush(0xff9b6bff)){
+            for(size_t i=firstLine;i<lineCount;++i){
+                const auto& focused=lines[lineIndex(i)];
+                if(sorted&&focused.y>last)break;
+                if(focused.y+focused.height<first||focused.y>last)continue;
+                PaintClip ancestorClip(target,lineClip(focused));
+                float left=std::numeric_limits<float>::max(),top=left;
+                float right=std::numeric_limits<float>::lowest(),bottom=right;
+                for(const auto& run:focused.runs){
+                    if(run.item->linkId!=doc.focusedLink||!run.range.length)continue;
+                    UINT32 count=0;
+                    if(FAILED(focused.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                        focused.x,focused.y,nullptr,0,&count))||!count)continue;
+                    std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+                    if(FAILED(focused.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                        focused.x,focused.y,metrics.data(),count,&count)))continue;
+                    for(UINT32 i=0;i<count;++i){
+                        const auto& hit=metrics[i];
+                        left=std::min(left,hit.left);right=std::max(right,hit.left+hit.width);
+                        top=std::min(top,hit.top);bottom=std::max(bottom,hit.top+hit.height);
+                    }
+                }
+                if(left<=right&&top<=bottom)
+                    target->DrawRectangle(D2D1::RectF(left-2,top-1,right+2,bottom+1),outline,1.5f);
             }
         }
     };
-    if(!linePaintOrder.empty()){
-        for(auto index:linePaintOrder)paintLine(lines[index]);
-    }else{
-        auto visible=lines.begin();
-        if(orderedLines)visible=std::lower_bound(visible,lines.end(),first,
-            [](const Line& line,float y){return line.y+line.height<y;});
-        for(;visible!=lines.end();++visible){
-            if(orderedLines&&visible->y>last)break;
-            paintLine(*visible);
-        }
-    }
-    for(size_t i=0;i<lines.size();++i){
-        const auto& line=lines[linePaintOrder.empty()?i:linePaintOrder[i]];
-        if(line.y>last||line.y+line.height<first)continue;
-        PaintClip ancestorClip(target,lineClip(line));
-        for(const auto& run:line.runs){
-            if(run.item->kind!=Kind::Image)continue;
-            const auto bounds=line.objectBounds(run);
-            if(!bounds)continue;
-            const auto& outer=*bounds;
-            auto borderBox=D2D1::RectF(outer.left+run.margin[3],outer.top+run.margin[0],
-                outer.right-run.margin[1],outer.bottom-run.margin[2]);
-            PaintClip itemClip(target,clipBounds(doc,run.item->domNodeId,true));
-            ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
-            ComPtr<ID2D1Layer> roundedLayer;
-            const bool rounded=pushRoundedClip(*run.item,borderBox,roundedGeometry,roundedLayer);
-            if(run.item->backgroundKind!=BackgroundKind::Solid||run.item->background)fillBackground(*run.item,borderBox);
-            paintBackgroundImage(doc,*run.item,borderBox);
-            auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
-                outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
-            auto url=std::wstring(doc.read(run.item->image));
-            if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())
-                drawFittedImage(target,image->second.Get(),imageRect,*run.item);
-            else{
-                if(auto fill=brush(run.item->background?run.item->background:0xffe8e5eb))target->FillRectangle(imageRect,fill);
-                auto alt=doc.read(run.item->imageAlt);
-                if(!alt.empty()&&graphics.documentFormat)
-                    target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),imageRect,
-                                     brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            }
-            if(run.item->border)if(auto edge=brush(run.item->borderColor)){
-                auto rounded=roundedRect(*run.item,borderBox);
-                if(rounded.radiusX>0&&rounded.radiusY>0)target->DrawRoundedRectangle(rounded,edge,float(run.item->border));
-                else target->DrawRectangle(borderBox,edge,float(run.item->border));
-            }
-            if(rounded)target->PopLayer();
-        }
-    }
-    if(doc.focusedLink)if(auto outline=brush(0xff9b6bff)){
-        auto focused=lines.begin();
-        if(orderedLines)focused=std::lower_bound(focused,lines.end(),first,
-            [](const Line& line,float y){return line.y+line.height<y;});
-        for(;focused!=lines.end();++focused){
-            if(orderedLines&&focused->y>last)break;
-            if(focused->y+focused->height<first)continue;
-            PaintClip ancestorClip(target,lineClip(*focused));
-            float left=std::numeric_limits<float>::max(),top=left;
-            float right=std::numeric_limits<float>::lowest(),bottom=right;
-            for(const auto& run:focused->runs){
-                if(run.item->linkId!=doc.focusedLink||!run.range.length)continue;
-                UINT32 count=0;
-                if(FAILED(focused->layout->HitTestTextRange(run.range.startPosition,run.range.length,
-                    focused->x,focused->y,nullptr,0,&count))||!count)continue;
-                std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
-                if(FAILED(focused->layout->HitTestTextRange(run.range.startPosition,run.range.length,
-                    focused->x,focused->y,metrics.data(),count,&count)))continue;
-                for(UINT32 i=0;i<count;++i){
-                    const auto& hit=metrics[i];
-                    left=std::min(left,hit.left);right=std::max(right,hit.left+hit.width);
-                    top=std::min(top,hit.top);bottom=std::max(bottom,hit.top+hit.height);
-                }
-            }
-            if(left<=right&&top<=bottom)
-                target->DrawRectangle(D2D1::RectF(left-2,top-1,right+2,bottom+1),outline,1.5f);
-        }
-    }
+    if(paintPasses.empty())drawPass(nullptr);
+    else for(const auto& pass:paintPasses)drawPass(&pass);
     if(last>=height-42&&truncated){
         auto area=D2D1::RectF(0,height-42,width,height);
         if(auto fill=brush(0xff302449))target->FillRectangle(area,fill);

@@ -100,6 +100,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     // On wake, preserve the saved position while a short prefix is visible.
     int offset=std::min(view.limit,view.offset);
     if(doc.meta.complete)view.offset=offset;
+    layout->syncPosition(offset/scale);
     forms::syncEditor(window,tab,*layout);
     layout->prepareImages(doc);
     dirty.top=std::max<LONG>(dirty.top,top);

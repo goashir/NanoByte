@@ -4,6 +4,7 @@
 #include "../engine/cachelog.h"
 #include "controls.h"
 #include "surface.h"
+#include "document_layout.h"
 #include "../navigation.h"
 #include "../drag.h"
 
@@ -275,10 +276,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
                 int shift=view.offset-next;
                 view.offset=next;
                 RECT content;GetClientRect(w,&content);
-                content.top=header?px(bookmarksBar?128:96):0;
+                content.top=full?0:header?px(bookmarksBar?128:96):0;
+                auto response=tabs[active].response;
+                auto document=response?response->document:nullptr;
+                const bool movesWithViewport=document&&document->layout&&document->layout->hasScrollPositioning();
                 // Reuse the visible text pixels only when the previous frame
                 // is complete. Leave the toolbar and temporary overlays alone.
-                if(tabs[active].response&&!tabs[active].load&&!noticeStart&&
+                if(response&&!movesWithViewport&&!tabs[active].load&&!noticeStart&&
                    abs(shift)<content.bottom-content.top&&!GetUpdateRect(w,nullptr,FALSE)&&
                    ScrollWindowEx(w,0,shift,&content,&content,nullptr,nullptr,SW_INVALIDATE)!=ERROR)return 0;
                 InvalidateRect(w,&content,FALSE);

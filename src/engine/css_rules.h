@@ -11,5 +11,7 @@ struct Rule {
 };
 bool applyFlexProperty(Item& item,const Item& parent,Name key,Name value);
 bool isFlexProperty(Name key);
+bool isPositionProperty(Name key);
+bool applyPositionProperty(Item& item,const Item& parent,Name key,Name value);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
 } // namespace web::markup

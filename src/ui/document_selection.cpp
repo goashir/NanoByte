@@ -17,7 +17,10 @@ bool textPointAt(int x,int y,web::Document& doc,web::TextPoint& point){
     int start=full?0:(header?px(bookmarksBar?128:96):0);
     if(y<start)return false;
     auto& view=*doc.layout;
-    float position=(y-start+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
+    const float offset=std::min(tab.viewport.offset,tab.viewport.limit)/view.scale;
+    view.syncPosition(offset);
+    const float position=(y-start)/view.scale+offset;
+    const auto hitItem=view.topHit(doc,x/view.scale,position);
     for(auto& line:view.lines){
         if(view.orderedLines&&line.y>position)break;
         if(line.y>position||line.y+line.height<=position)continue;
@@ -27,7 +30,8 @@ bool textPointAt(int x,int y,web::Document& doc,web::TextPoint& point){
         for(const auto& run:line.runs){
             if(run.item->control!=web::Control::None||hit.textPosition<run.range.startPosition||
                hit.textPosition-run.range.startPosition>=run.range.length||
-               !view.pointVisible(doc,run.item->domNodeId,x/view.scale,position,true))continue;
+               !view.pointVisible(doc,run.item->domNodeId,x/view.scale,position,true)||
+               !view.acceptsHit(doc,hitItem,*run.item))continue;
             auto offset=hit.textPosition-run.range.startPosition;
             if(trailing)offset=std::min(run.range.length,offset+hit.length);
             auto index=size_t(run.item-doc.items.data());
@@ -236,12 +240,35 @@ bool findDocumentText(HWND window,std::wstring query,bool backwards,bool restart
 std::wstring documentLink(int x,int y,bool* newContext){
     if(newContext)*newContext=false;
     auto& tab=tabs[active];
-    int top=header?px(bookmarksBar?128:96):0;
+    int top=full?0:header?px(bookmarksBar?128:96):0;
     if(!tab.response||y<top||dropdown)return {};
     auto doc=tab.response->document;
     if(!doc||!doc->layout)return {};
     auto& view=*doc->layout;
-    float position=(y-(full?0:top)+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
+    const float offset=std::min(tab.viewport.offset,tab.viewport.limit)/view.scale;
+    view.syncPosition(offset);
+    const float position=(y-top)/view.scale+offset;
+    auto resolveLink=[&](const web::Item& item)->std::wstring{
+        const web::Item* linkItem=&item;
+        auto link=doc->read(linkItem->link);
+        if(link.empty())for(auto node:doc->domEventPath(item.domNodeId?item.domNodeId:item.parentDomNodeId)){
+            auto found=doc->linkItemsByNode.find(node);
+            if(found==doc->linkItemsByNode.end()||found->second>=doc->items.size())continue;
+            auto candidate=doc->read(doc->items[found->second].link);
+            if(!candidate.empty()){linkItem=&doc->items[found->second];link=candidate;break;}
+        }
+        if(link.empty()||link.size()>4096)return {};
+        std::wstring url(link);
+        if((url.starts_with(L"https://")||url.starts_with(L"http://"))&&net::valid(url)){
+            if(newContext)*newContext=bool(linkItem->flags&web::LinkNewContext);
+            return url;
+        }
+        return {};
+    };
+    if(!view.paintPasses.empty()){
+        const auto target=view.topHit(*doc,x/view.scale,position);
+        return target?resolveLink(*target):std::wstring{};
+    }
     for(auto& line:view.lines){
         if(view.orderedLines&&line.y>position)break;
         if(line.y>position||line.y+line.height<=position)continue;
@@ -258,21 +285,7 @@ std::wstring documentLink(int x,int y,bool* newContext){
                    horizontal>bounds->right-run.margin[1]||position<bounds->top+run.margin[0]||
                    position>bounds->bottom-run.margin[2])continue;
             }
-            const web::Item* linkItem=run.item;
-            auto link=doc->read(linkItem->link);
-            if(link.empty())for(auto node:doc->domEventPath(run.item->domNodeId)){
-                auto found=doc->linkItemsByNode.find(node);
-                if(found==doc->linkItemsByNode.end()||found->second>=doc->items.size())continue;
-                auto candidate=doc->read(doc->items[found->second].link);
-                if(!candidate.empty()){linkItem=&doc->items[found->second];link=candidate;break;}
-            }
-            if(link.empty()||link.size()>4096)return {};
-            std::wstring url(link);
-            if((url.starts_with(L"https://")||url.starts_with(L"http://"))&&net::valid(url)){
-                if(newContext)*newContext=bool(linkItem->flags&web::LinkNewContext);
-                return url;
-            }
-            return {};
+            return resolveLink(*run.item);
         }
     }
     return {};

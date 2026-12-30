@@ -71,6 +71,15 @@ struct BoxLength {
     constexpr BoxLength(float amount,SizeUnit type):value(amount),unit(type){}
     bool operator==(const BoxLength&) const=default;
 };
+enum class PositionMode : unsigned char { Static, Relative, Absolute, Fixed, Sticky };
+struct PositionStyle {
+    PositionMode mode=PositionMode::Static;
+    std::array<BoxLength,4> inset{};
+    int z=0;
+    bool zAuto=true,inlineBox=false;
+    bool outOfFlow() const {return mode==PositionMode::Absolute||mode==PositionMode::Fixed;}
+    bool operator==(const PositionStyle&) const=default;
+};
 enum class FlexDirection : unsigned char { Row, RowReverse, Column, ColumnReverse };
 enum class FlexWrap : unsigned char { NoWrap, Wrap, WrapReverse };
 enum class FlexAlign : unsigned char { Auto, Start, End, Center, Stretch, Between, Around, Evenly, Baseline };
@@ -122,13 +131,14 @@ struct Item {
     std::uint64_t fontFeatureOn=0,fontFeatureOff=0;
     float borderRadius=0;
     bool borderRadiusPercent=false;
-    bool overflowClip=false;
+    bool overflowClip=false,overflowScrollContainer=false;
     bool strikeThrough=false,overline=false;
     float letterSpacing=0,wordSpacing=0;
     LineHeightKind lineHeightKind=LineHeightKind::Normal;
     float lineHeight=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     FlexStyle flex;
+    PositionStyle position;
     InlineAlign inlineAlign=InlineAlign::Baseline;
     BoxLength inlineOffset;
     BoxLength margin[4]{0,0,0,0},padding[4]{0,0,0,0};
@@ -144,14 +154,14 @@ struct Item {
     bool detailsElement=false,detailsOpen=false,summaryElement=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
-        return flex==other.flex&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
+        return position==other.position&&flex==other.flex&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
                         objectPositionX,objectPositionY,objectOffsetX,objectOffsetY,objectFromRight,objectFromBottom,
                         backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
                         gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,overflowScrollContainer,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,inlineAlign,inlineOffset,font,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
@@ -166,7 +176,7 @@ struct Item {
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
-                        other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
+                        other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.overflowScrollContainer,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,

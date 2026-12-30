@@ -235,6 +235,34 @@ if(options.starts_with(L"--markup=")){
     if(!flex||!checkFlexLayout(*flex))return 177;
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!preview(dc,L"build/native-flex.png",px(680)))return 178;
+    navigate(w,base+L"/position");
+    auto positioned=wait();
+    extern bool checkPositionLayout(const web::Document&);
+    if(!positioned||!checkPositionLayout(*positioned))return 179;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!preview(dc,L"build/native-position.png",px(680)))return 180;
+    auto positionLayout=positioned->layout;
+    auto findPositionBox=[&](std::wstring_view id)->const web::Box*{
+        for(const auto& box:positionLayout->boxes)if(positioned->read(box.style->elementId)==id)return &box;
+        return nullptr;
+    };
+    auto cover=findPositionBox(L"cover");
+    auto area=findPositionBox(L"sticky-area");
+    auto sticky=findPositionBox(L"sticky");
+    auto fixed=findPositionBox(L"fixed");
+    if(!cover||!area||!sticky||!fixed)return 181;
+    const int coverX=int(std::lround((cover->x+cover->width-4)*positionLayout->scale));
+    const int coverY=px(96)+int(std::lround((cover->y+cover->height-4)*positionLayout->scale));
+    if(documentLink(coverX,coverY)!=base+L"/front")return 182;
+    auto& positionView=tabs[active].viewport;
+    const int scroll=int(std::lround((area->y+60)*positionLayout->scale));
+    const float fixedY=fixed->y;
+    positionView.offset=scroll;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(positioned->layout!=positionLayout||positionView.offset!=scroll||
+       std::abs(fixed->y-fixedY-scroll/positionLayout->scale)>.05f||
+       std::abs(sticky->y-12-scroll/positionLayout->scale)>.05f)return 183;
+    if(!preview(dc,L"build/native-position-scrolled.png",px(680)))return 184;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;

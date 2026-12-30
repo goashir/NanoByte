@@ -335,6 +335,14 @@ struct Tree {
         item.summaryElement=summary;
         if(item.detailsElement||item.summaryElement||parent.flex.container)style.block=true;
         if(parent.flex.container)item.flex.inlineContainer=false;
+        const bool priorStart=atStart,priorSpace=space;
+        if(item.position.outOfFlow()){
+            style.block=true;
+            item.flex.inlineContainer=false;
+        }else if(!style.block&&item.position.mode!=PositionMode::Static&&name!="br"){
+            item.position.inlineBox=true;
+            style.block=true;
+        }
         if(name=="label"){
             auto target=attr(e,"for");
             bool explicitTarget=lxb_dom_element_has_attribute(e,bytes("for"),3);
@@ -517,7 +525,7 @@ struct Tree {
         }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
-            if(item.flex.inlineContainer&&space&&!atStart){
+            if((item.flex.inlineContainer||item.position.inlineBox)&&space&&!atStart){
                 Item gap=parent;
                 gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);
                 gap.text=writer.put(L" ");
@@ -525,7 +533,7 @@ struct Tree {
             }
             item.kind=Kind::Open;
             if(!writer.emit(item))return;
-            atStart=true;space=false;
+            if(!item.position.outOfFlow()){atStart=true;space=false;}
         }
         if(name=="input"){
             auto value=inputValue.empty()?inputPlaceholder:inputValue;
@@ -633,7 +641,12 @@ struct Tree {
             }
             if(!hasText){Item text=item;text.kind=Kind::Text;writer.emit(text);}
         }
-        if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=!item.flex.inlineContainer;space=false;}
+        if(style.block){
+            item.kind=Kind::Close;
+            writer.emit(item);
+            atStart=item.position.outOfFlow()?priorStart:!(item.flex.inlineContainer||item.position.inlineBox);
+            space=item.position.outOfFlow()&&priorSpace;
+        }
     }
 };
 }

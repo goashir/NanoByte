@@ -11,8 +11,11 @@ int formControlAt(int x,int y){
     auto doc=tab.response->document;
     if(!doc||!doc->layout)return -1;
     auto& view=*doc->layout;
-    float position=(y-top+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
-    float horizontal=x/view.scale;
+    const float offset=std::min(tab.viewport.offset,tab.viewport.limit)/view.scale;
+    view.syncPosition(offset);
+    const float position=(y-top)/view.scale+offset;
+    const float horizontal=x/view.scale;
+    const auto hitItem=view.topHit(*doc,horizontal,position);
     int summary=-1;
     for(const auto& box:view.boxes){
         auto control=box.style->control;
@@ -23,7 +26,8 @@ int formControlAt(int x,int y){
             box.style->summaryElement||
             (control==web::Control::Button&&(box.style->flags&(web::Submit|web::Reset))))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height&&
-           view.pointVisible(*doc,box.style->domNodeId,horizontal,position,false)){
+           view.pointVisible(*doc,box.style->domNodeId,horizontal,position,false)&&
+           view.acceptsHit(*doc,hitItem,*box.style)){
             int index=int(box.style-doc->items.data());
             if(!box.style->summaryElement)return index;
             summary=index;
@@ -37,7 +41,8 @@ int formControlAt(int x,int y){
         if(FAILED(line.layout->HitTestPoint(horizontal-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(const auto& run:line.runs){
             if(hit.textPosition<run.range.startPosition||hit.textPosition-run.range.startPosition>=run.range.length||
-               !view.pointVisible(*doc,run.item->domNodeId,horizontal,position,true))continue;
+               !view.pointVisible(*doc,run.item->domNodeId,horizontal,position,true)||
+               !view.acceptsHit(*doc,hitItem,*run.item))continue;
             auto target=doc->read(run.item->labelFor);
             auto implicitLabel=run.item->implicitLabel;
             if(target.empty()&&!implicitLabel)return summary;
@@ -67,15 +72,19 @@ int tabIndexElementAt(int x,int y){
     auto doc=tab.response->document;
     if(!doc||!doc->layout)return -1;
     auto& view=*doc->layout;
-    float position=(y-top+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
-    float horizontal=x/view.scale;
+    const float offset=std::min(tab.viewport.offset,tab.viewport.limit)/view.scale;
+    view.syncPosition(offset);
+    const float position=(y-top)/view.scale+offset;
+    const float horizontal=x/view.scale;
+    const auto hitItem=view.topHit(*doc,horizontal,position);
     int target=-1;
     float targetArea=std::numeric_limits<float>::max();
     for(const auto& box:view.boxes){
         const auto& item=*box.style;
         if(item.kind!=web::Kind::Open||item.control!=web::Control::None||item.summaryElement||item.linkId||!item.hasTabIndex||
            !item.domNodeId||horizontal<box.x||horizontal>box.x+box.width||position<box.y||position>box.y+box.height||
-           !view.pointVisible(*doc,item.domNodeId,horizontal,position,false))continue;
+           !view.pointVisible(*doc,item.domNodeId,horizontal,position,false)||
+           !view.acceptsHit(*doc,hitItem,item))continue;
         const float area=std::max(0.f,box.width)*std::max(0.f,box.height);
         if(area<=targetArea){target=int(&item-doc->items.data());targetArea=area;}
     }
@@ -92,6 +101,7 @@ bool setRangeFromPoint(int index,int x){
     const auto& item=doc.items[index];
     if(item.control!=web::Control::Range)return false;
     auto& view=*doc.layout;
+    view.syncPosition(std::min(tab.viewport.offset,tab.viewport.limit)/view.scale);
     for(const auto& box:view.boxes)if(box.style==&item){
         float left=box.x+8.f,right=std::max(left+1.f,box.x+box.width-8.f);
         double progress=std::clamp(double((x/view.scale-left)/(right-left)),0.0,1.0);

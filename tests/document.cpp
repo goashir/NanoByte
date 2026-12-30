@@ -446,3 +446,50 @@ bool checkFlexLayout(const web::Document& doc){
     auto anon=find(L"anonymous"),fixed=find(L"fixed");
     return inlineObject&&anon&&fixed&&fixed->x>anon->x&&closeEnough(fixed->width,40);
 }
+
+bool checkPositionLayout(const web::Document& doc){
+    auto closeEnough=[](float a,float b){return std::abs(a-b)<.05f;};
+    web::Layout view;
+    view.build(doc,640,500,1,nullptr);
+    auto find=[&](std::wstring_view id)->const web::Box*{
+        for(const auto& box:view.boxes)if(doc.read(box.style->elementId)==id)return &box;
+        return nullptr;
+    };
+    auto stage=find(L"stage"),relative=find(L"relative"),absolute=find(L"absolute"),after=find(L"after");
+    if(!stage||!relative||!absolute||!after||
+       !closeEnough(relative->x-stage->x,30)||!closeEnough(relative->y-stage->y,17)||
+       !closeEnough(absolute->x-stage->x,14)||!closeEnough(absolute->y-stage->y,10)||
+       !closeEnough(absolute->width,252)||!closeEnough(after->y-stage->y,42))return false;
+    auto cover=find(L"cover"),negative=find(L"negative");
+    if(!cover||!negative)return false;
+    const auto hit=view.topHit(doc,cover->x+cover->width-2,cover->y+cover->height-2);
+    if(hit!=cover->style)return false;
+    size_t parentPass=view.paintPasses.size(),negativePass=parentPass;
+    for(size_t i=0;i<view.paintPasses.size();++i){
+        for(auto index:view.paintPasses[i].boxes){
+            if(&view.boxes[index]==stage)parentPass=i;
+            if(&view.boxes[index]==negative)negativePass=i;
+        }
+    }
+    if(parentPass>=negativePass||negativePass==view.paintPasses.size())return false;
+
+    auto sticky=find(L"sticky"),area=find(L"sticky-area"),fixed=find(L"fixed"),escaped=find(L"fixed-in-clip");
+    if(!sticky||!area||!fixed||!escaped||!view.hasScrollPositioning()||
+       !closeEnough(sticky->y-area->y,40)||!closeEnough(fixed->x,588)||!closeEnough(fixed->y,452)||
+       !view.pointVisible(doc,escaped->style->domNodeId,escaped->x+1,escaped->y+1,false))return false;
+    const float originalHeight=view.height;
+    const float offset=area->y+60;
+    view.syncPosition(offset);
+    if(!closeEnough(sticky->y,offset+12)||!closeEnough(fixed->y,offset+452)||view.height!=originalHeight)return false;
+    view.syncPosition(area->y+300);
+    if(!closeEnough(sticky->y+sticky->height,area->y+area->height))return false;
+    view.syncPosition(0);
+    if(!closeEnough(sticky->y-area->y,40)||!closeEnough(fixed->y,452))return false;
+    const auto inlineBox=find(L"inline-relative");
+    if(!inlineBox||inlineBox->width<=0||inlineBox->width>110)return false;
+    for(const auto& line:view.lines)for(const auto& run:line.runs)if(run.inlineEndBox&&run.item==inlineBox->style){
+        const auto origin=line.objectBounds(run);
+        return origin&&closeEnough(inlineBox->x-origin->left,5)&&closeEnough(inlineBox->y-origin->top,-4);
+    }
+    return false;
+}

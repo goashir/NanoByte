@@ -11,11 +11,12 @@
 
 namespace web {
 namespace {
-struct InlineFlexFlow {
+struct SuspendedFlow {
     std::wstring text;
     std::vector<Run> runs;
     float y=0;
     std::array<float,4> margin{};
+    bool detached=false;
 };
 struct Frame {
     float x,width;
@@ -30,7 +31,7 @@ struct Frame {
     size_t firstCharacter=0;
     float previousMargin=0,bottomMargin=0;
     std::unique_ptr<FlexLayout> flex{};
-    std::unique_ptr<InlineFlexFlow> inlineFlow{};
+    std::unique_ptr<SuspendedFlow> inlineFlow{};
 };
 std::vector<unsigned> tableColumns(const Document& doc){
     struct Scope {size_t table;unsigned slots;bool row;};
@@ -128,7 +129,7 @@ float collapseMargins(float first,float second){
 }
 
 bool canCollapseSibling(const Item& item){
-    return !(item.flags&(Table|TableRow|TableCell))&&item.control==Control::None&&
+    return !item.position.outOfFlow()&&!(item.flags&(Table|TableRow|TableCell))&&item.control==Control::None&&
         !item.image.length&&!item.imageAlt.length;
 }
 
@@ -295,6 +296,7 @@ std::optional<D2D1_RECT_F> Layout::clipBounds(const Document& doc,DomNodeId id,b
     std::optional<D2D1_RECT_F> result;
     auto node=doc.domNode(id);
     if(!node)return result;
+    if(!includeSelf&&fixedNodes.contains(id))return result;
     auto current=includeSelf?id:node->parent;
     for(unsigned depth=0;current&&depth<=domDepthLimit;++depth){
         if(auto clip=overflowClips.find(current);clip!=overflowClips.end()){
@@ -306,6 +308,7 @@ std::optional<D2D1_RECT_F> Layout::clipBounds(const Document& doc,DomNodeId id,b
                 result->bottom=std::max(result->top,std::min(result->bottom,clip->second.bottom));
             }
         }
+        if(fixedNodes.contains(current))break;
         auto parent=doc.domNode(current);
         if(!parent)break;
         current=parent->parent;
@@ -336,7 +339,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     stack.push_back({0,width,0,nullptr});
     std::vector<size_t> blockEnds;
     size_t intrinsicBudget=itemLimit*8;
-    size_t flexDepth=0;
+    size_t flexDepth=0,positionDepth=0;
     bool hasFlex=false;
     float y=0,extent=0;
     struct IntrinsicRun {float width=0,minWidth=0,height=0;bool visible=false;};
@@ -369,7 +372,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         cached=result;
         return result;
     };
-    auto makeFlex=[&](Frame& frame,size_t open,bool intrinsicCross=false){
+    auto indexBlocks=[&]{
         if(blockEnds.empty()){
             blockEnds.resize(doc.items.size(),doc.items.size());
             intrinsicRuns.resize(doc.items.size());
@@ -382,6 +385,36 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 }
             }
         }
+    };
+    auto shrinkWidth=[&](size_t open,float available){
+        indexBlocks();
+        float maximum=0,minimum=0,segment=0;
+        const size_t end=blockEnds[open];
+        for(size_t i=open+1;i<end&&intrinsicBudget;++i,--intrinsicBudget){
+            const auto& part=doc.items[i];
+            if(part.kind==Kind::Open&&part.position.outOfFlow()){
+                i=std::min(end,blockEnds[i]);
+                continue;
+            }
+            if(part.kind==Kind::Text&&!(part.flags&SelectOption)){
+                const auto text=measureText(i);
+                segment+=text.width;minimum=std::max(minimum,text.minWidth);
+            }else if(part.kind==Kind::Image){
+                Frame area{0,available,0,nullptr};
+                const auto image=measureBox(doc,part,area,width,viewportHeight,true);
+                segment+=image.width+image.horizontalEdges+image.margin[1]+image.margin[3];
+                minimum=std::max(minimum,segment);
+            }else if(part.kind==Kind::Open){
+                float specified=resolve(part.width,available,width,viewportHeight,-1);
+                maximum=std::max({maximum,segment,specified});segment=0;
+            }else if(part.kind==Kind::Break||part.kind==Kind::Close){
+                maximum=std::max(maximum,segment);segment=0;
+            }
+        }
+        return std::max(minimum,std::min(std::max(0.f,available),std::max(maximum,segment)));
+    };
+    auto makeFlex=[&](Frame& frame,size_t open,bool intrinsicCross=false){
+        indexBlocks();
         auto plan=std::make_unique<FlexLayout>();
         const auto& container=*frame.style;
         const auto& flex=container.flex;
@@ -404,6 +437,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         const auto end=blockEnds[open];
         for(size_t begin=open+1;begin<end;){
             const auto& item=doc.items[begin];
+            if(item.kind==Kind::Open&&item.position.outOfFlow()){
+                begin=std::min(end,blockEnds[begin]+1);
+                continue;
+            }
             if(container.detailsElement&&!container.detailsOpen&&!(item.summaryElement&&
                item.parentDomNodeId==container.domNodeId)){
                 begin=item.kind==Kind::Open?std::min(end,blockEnds[begin]+1):begin+1;
@@ -566,6 +603,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd|Justify;
         auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
         Line line{frame.x,y,0,lineWidth,flags,{},{},{},{}};
+        line.owner=frame.style?frame.box:LayoutBlock::root;
         // Reuse any unchanged shaped line, even after earlier DOM nodes move it.
         bool hasImage=std::any_of(spans.begin(),spans.end(),[](const Run& run){return run.object();});
         if(!previousLines.empty()&&!hasImage){
@@ -833,6 +871,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(stack.size()==1)return;
         auto frame=std::move(stack.back());stack.pop_back();
         auto& s=*frame.style;
+        if(s.position.mode!=PositionMode::Static)--positionDepth;
         auto& box=boxes[frame.box];
         float content=frame.contentHeight;
         if(frame.flex){
@@ -877,17 +916,20 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             slot->baseline=block.firstLine<block.endLine&&!lines[block.firstLine].lineBoxes.empty()?
                 lines[block.firstLine].y-box.y+lines[block.firstLine].lineBoxes.front().baseline:box.height;
         }
-        parent.previousMargin=canCollapseSibling(s)?frame.bottomMargin:0.f;
+        if(!s.position.outOfFlow()){
+            parent.previousMargin=canCollapseSibling(s)?frame.bottomMargin:0.f;
+            parent.bottom=std::max(parent.bottom,block.bottom);
+            if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow))
+                parent.rowBottom=std::max(parent.rowBottom,y);
+        }
         block.outgoingMargin=parent.previousMargin;
-        parent.bottom=std::max(parent.bottom,block.bottom);
         if(parent.style&&!block.reusable)blocks[parent.box].reusable=false;
-        if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow))
-            parent.rowBottom=std::max(parent.rowBottom,y);
         if(frame.inlineFlow){
             auto& flow=*frame.inlineFlow;
             text=std::move(flow.text);
             spans=std::move(flow.runs);
             y=flow.y;
+            if(flow.detached)return;
             parent.previousMargin=0;
             Run run{{UINT32(text.size()),1},&s};
             run.margin=flow.margin;
@@ -919,7 +961,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     // Bound failed comparisons on deeply nested or substantially changed pages.
     size_t comparisons=doc.items.size()*8;
     auto reuse=[&](size_t index)->size_t{
-        if(oldBlocks.empty()||flexDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
+        if(oldBlocks.empty()||flexDepth||positionDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
         auto& parent=stack.back();
         if(parent.columns||(parent.style&&(parent.style->flags&TableRow)))return 0;
         const auto [first,last]=oldBlocks.equal_range(doc.items[index].domNodeId);
@@ -1002,8 +1044,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             text+=piece;
             continue;
         }
-        const bool inlineFlex=s.kind==Kind::Open&&s.flex.container&&s.flex.inlineContainer&&!stack.back().flex;
-        if(!inlineFlex)flush();
+        const bool detached=s.kind==Kind::Open&&s.position.outOfFlow();
+        const bool inlineBox=s.kind==Kind::Open&&(s.flex.inlineContainer||s.position.inlineBox)&&!stack.back().flex;
+        if(!inlineBox&&(!detached||stack.back().flex))flush();
         if(s.kind==Kind::Close){close(index+1);continue;}
         if(s.kind!=Kind::Open||stack.size()>web::domDepthLimit+2)break;
         if(auto count=reuse(index)){index+=count-1;continue;}
@@ -1012,11 +1055,44 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(flexSlot)y=parent.flex->contentTop;
         blocks.push_back({parent.style?parent.box:LayoutBlock::root,index,0,0,lines.size(),0,0,
                           parent.x,parent.width,parent.contentHeight,y,0,0,
-                          independentItem(s)&&!flexDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
+                          independentItem(s)&&!flexDepth&&!positionDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
                           !(parent.style&&(parent.style->flags&TableRow))});
-        if(stack.size()<=2&&s.backgroundKind==BackgroundKind::Solid&&s.background)paper=s.background;
+        if(!detached&&!inlineBox&&stack.size()<=2&&paperBox==LayoutBlock::root&&
+           s.backgroundKind==BackgroundKind::Solid&&s.background){
+            paper=s.background;
+            paperBox=boxes.size();
+        }
         blocks.back().incomingMargin=parent.previousMargin;
-        auto dimensions=measureBox(doc,s,parent,width,viewportHeight,imageElement);
+        Frame containing{0,width,0,nullptr};
+        containing.contentHeight=viewportHeight;
+        if(detached&&s.position.mode==PositionMode::Absolute){
+            for(auto ancestor=stack.rbegin();ancestor!=stack.rend();++ancestor){
+                if(!ancestor->style||ancestor->style->position.mode==PositionMode::Static)continue;
+                const auto& cb=boxes[ancestor->box];
+                containing.width=std::max(0.f,cb.width-2*cb.style->border);
+                containing.contentHeight=ancestor->contentHeight<0?-1.f:
+                    ancestor->contentHeight+cb.padding[0]+cb.padding[2];
+                break;
+            }
+        }
+        auto dimensions=measureBox(doc,s,detached?containing:parent,width,viewportHeight,imageElement);
+        if(detached){
+            const auto& in=s.position.inset;
+            const auto top=positionInset(in[0],containing.contentHeight,width,viewportHeight);
+            const auto right=positionInset(in[1],containing.width,width,viewportHeight);
+            const auto bottom=positionInset(in[2],containing.contentHeight,width,viewportHeight);
+            const auto left=positionInset(in[3],containing.width,width,viewportHeight);
+            const float available=containing.width-left.value_or(0)-right.value_or(0)-
+                dimensions.margin[1]-dimensions.margin[3]-dimensions.horizontalEdges;
+            if(!imageElement&&resolve(s.width,containing.width,width,viewportHeight,-1)<0)
+                dimensions.width=std::clamp(left&&right?std::max(0.f,available):
+                    shrinkWidth(index,available),dimensions.minWidth,dimensions.maxWidth);
+            if(!imageElement&&top&&bottom&&dimensions.height<0)
+                dimensions.height=std::clamp(containing.contentHeight-*top-*bottom-dimensions.margin[0]-
+                    dimensions.margin[2]-dimensions.verticalEdges,dimensions.minHeight,dimensions.maxHeight);
+        }
+        if(inlineBox&&!s.flex.container&&!imageElement&&s.width.unit==SizeUnit::Auto)
+            dimensions.width=std::clamp(shrinkWidth(index,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
         if(flexSlot){
             if(parent.flex->column){
                 dimensions.width=std::max(0.f,flexSlot->cross-dimensions.horizontalEdges);
@@ -1046,7 +1122,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         float topMargin=margin[0];
         if(!flexSlot&&canCollapseSibling(s))
             topMargin=collapseMargins(parent.previousMargin,topMargin)-parent.previousMargin;
-        if((s.flags&TableCell)&&parent.columns&&parent.style&&(parent.style->flags&TableRow)){
+        if(!detached&&(s.flags&TableCell)&&parent.columns&&parent.style&&(parent.style->flags&TableRow)){
             const float track=parent.width/parent.columns;
             const auto first=parent.nextColumn;
             parent.nextColumn+=s.columnSpan;
@@ -1056,18 +1132,19 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             y=parent.rowTop;
             parent.cells.push_back(boxes.size());
         }
-        std::unique_ptr<InlineFlexFlow> inlineFlow;
-        if(flexSlot||inlineFlex){x=parent.x;topMargin=0;}
-        if(inlineFlex){
-            inlineFlow=std::make_unique<InlineFlexFlow>();
+        std::unique_ptr<SuspendedFlow> inlineFlow;
+        if(flexSlot||inlineBox){x=parent.x;topMargin=0;}
+        if(inlineBox||detached){
+            inlineFlow=std::make_unique<SuspendedFlow>();
             inlineFlow->text=std::move(text);
             inlineFlow->runs=std::move(spans);
             inlineFlow->y=y;
             inlineFlow->margin=margin;
+            inlineFlow->detached=detached;
             text.clear();spans.clear();
         }
         y+=topMargin;
-        boxes.push_back({x,y,boxWidth,0,&s,s.summaryElement&&parent.style&&parent.style->detailsOpen,padding});
+        boxes.push_back({x,y,boxWidth,0,&s,s.summaryElement&&parent.style&&parent.style->detailsOpen,padding,margin});
         if((s.flags&Table)&&columnsByItem.empty())columnsByItem=tableColumns(doc);
         const unsigned tracks=s.flags&Table?columnsByItem[index]:parent.columns;
         const bool rtl=s.flags&Table?bool(s.flags&Rtl):parent.tableRtl;
@@ -1081,10 +1158,11 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         stack.back().firstCharacter=used;
         stack.back().bottomMargin=margin[2];
         auto& frame=stack.back();
+        if(s.position.mode!=PositionMode::Static)++positionDepth;
         frame.inlineFlow=std::move(inlineFlow);
         if(s.flex.container){
             ++flexDepth;
-            const bool shrinkToFit=frame.inlineFlow&&s.width.unit==SizeUnit::Auto;
+            const bool shrinkToFit=frame.inlineFlow&&!frame.inlineFlow->detached&&s.width.unit==SizeUnit::Auto;
             makeFlex(frame,index,shrinkToFit);
             if(shrinkToFit){
                 float preferred=0,minimum=0;
@@ -1122,7 +1200,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             extent=std::max(extent,bottom);
         }
     }
-    height=std::max(y,extent)+(doc.meta.limited?42.f:0.f);
+    height=std::max(y,extent);
+    finishPositioning(y);
+    if(doc.meta.limited)height+=42.f;
     indexOverflowClips();
 }
 

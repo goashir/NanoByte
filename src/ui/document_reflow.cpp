@@ -30,7 +30,7 @@ bool paintsBox(const Box& box,const Document& doc){
 } // namespace
 
 bool Layout::independentItem(const Item& item){
-    return !item.flex.container&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
+    return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
         !item.detailsElement&&!item.summaryElement&&item.kind!=Kind::Image&&
         !item.image.length&&!item.imageAlt.length&&!item.backgroundImage.length;
 }
@@ -71,18 +71,20 @@ void Layout::appendSubtree(const Document& previous,const Document& doc,const La
         blocks.push_back(child);
     }
     for(size_t i=block.firstLine;i<block.endLine;++i){
-        auto line=oldLayout.lines[i];
+        const auto previousLine=lines.size();
+        lines.push_back(oldLayout.lines[i]);
+        auto& line=lines.back();
         line.y+=delta;
+        if(line.owner!=LayoutBlock::root)line.owner=firstBox+(line.owner-oldIndex);
         for(auto& run:line.runs)run.item=remapItem(run.item);
-        if(!lines.empty()&&lines.back().y+lines.back().height>line.y)orderedLines=false;
-        lines.push_back(std::move(line));
+        if(previousLine&&lines[previousLine-1].y+lines[previousLine-1].height>line.y)orderedLines=false;
     }
     reusedBlocks+=block.endBox-oldIndex;
 }
 
 float Layout::damageStart(const Document& previous,const Document& current) const{
     const auto& old=*previous.layout;
-    if(boxPaintOrder!=old.boxPaintOrder||linePaintOrder!=old.linePaintOrder||paper!=old.paper||previous.hasSelection||current.hasSelection||
+    if(!paintPasses.empty()||!old.paintPasses.empty()||boxPaintOrder!=old.boxPaintOrder||linePaintOrder!=old.linePaintOrder||paper!=old.paper||previous.hasSelection||current.hasSelection||
        !previous.findQuery.empty()||!current.findQuery.empty()||
        previous.focusedControl!=current.focusedControl||previous.focusedLink!=current.focusedLink||
        previous.focusedNode!=current.focusedNode||previous.images!=current.images||

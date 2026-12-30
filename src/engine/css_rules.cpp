@@ -22,7 +22,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
     if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&rule.name)||
        lxb_css_property_serialize(declaration->u.user,declaration->type,append,&rule.value))return LXB_STATUS_OK;
     if(rule.name.starts_with("--"))return LXB_STATUS_OK;
-    if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&!trim(rule.value).starts_with("var(")&&!isFlexProperty(rule.name))return LXB_STATUS_OK;
+    if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&!trim(rule.value).starts_with("var(")&&!isFlexProperty(rule.name)&&!isPositionProperty(rule.name))return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
     return LXB_STATUS_OK;
 }
@@ -177,11 +177,12 @@ bool supportsCondition(Name condition,unsigned depth=0){
         }
         return underline||strike||overline;
     }
-    if(property=="overflow")return value=="visible"||value=="hidden"||value=="clip"||value=="inherit"||
+    if(property=="overflow")return value=="visible"||value=="hidden"||value=="clip"||value=="auto"||value=="scroll"||value=="inherit"||
         value=="initial"||value=="unset"||value=="revert";
     if(property=="display")
         return value=="block"||value=="inline"||value=="inline-block"||value=="list-item"||
                value=="none"||value=="contents"||value=="flex"||value=="inline-flex";
+    if(isPositionProperty(property)){Item item;return applyPositionProperty(item,Item{},property,value);}
     if(isFlexProperty(property)){Item item;return applyFlexProperty(item,Item{},property,value);}
     static constexpr Name lengths[]={"width","height","min-width","max-width","min-height","max-height",
                                      "inline-size","block-size","min-inline-size","max-inline-size",
