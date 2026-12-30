@@ -19,6 +19,7 @@
 namespace {
 bool parseFiniteNumber(std::wstring_view,double&);
 bool stepNumberInput(HWND,web::Document&,unsigned,int);
+bool submitFormOnEnter(HWND,web::Document&,int);
 }
 
 namespace web {
@@ -2542,6 +2543,8 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
     const auto& item=doc.items[doc.focusedControl];
     if(!keyboardFocusable(item))return false;
+    if(item.control==web::Control::Text&&key==VK_RETURN)
+        return submitFormOnEnter(window,doc,int(doc.focusedControl));
     if(item.control==web::Control::Text&&item.textType==web::TextType::Number&&
        (key==VK_UP||key==VK_DOWN))
         return stepNumberInput(window,doc,doc.focusedControl,key==VK_UP?1:-1);
@@ -2898,8 +2901,10 @@ int invalidFormField(const web::Document& doc,unsigned formId){
 bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url,std::wstring& method,std::string& body){
     if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
     const auto& submitter=doc.items[submitIndex];
-    if(submitter.kind!=web::Kind::Open||submitter.control!=web::Control::Button||
-       !(submitter.flags&web::Submit)||(submitter.flags&web::Disabled)||!submitter.formId||!submitter.formValid)return false;
+    bool submitButton=submitter.control==web::Control::Button&&(submitter.flags&web::Submit);
+    bool implicitInput=submitter.control==web::Control::Text;
+    if(submitter.kind!=web::Kind::Open||(!submitButton&&!implicitInput)||
+       (submitter.flags&web::Disabled)||!submitter.formId||!submitter.formValid)return false;
     method=submitter.formPost?L"POST":L"GET";
     url=std::wstring(doc.read(submitter.formAction));
     if(url.empty()&&!tabs.empty())url=tabs[active].location;
@@ -2967,7 +2972,9 @@ bool submitForm(HWND window,int submitIndex){
     auto& doc=*tab.response->document;
     if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
     const auto& submitter=doc.items[submitIndex];
-    if(submitter.kind!=web::Kind::Open||submitter.control!=web::Control::Button||!(submitter.flags&web::Submit))return false;
+    bool submitButton=submitter.control==web::Control::Button&&(submitter.flags&web::Submit);
+    bool implicitInput=submitter.control==web::Control::Text;
+    if(submitter.kind!=web::Kind::Open||(!submitButton&&!implicitInput))return false;
     if(!submitter.formId||(submitter.flags&web::Disabled))return true;
     if(!(submitter.flags&web::NoValidate)){
         if(int invalid=invalidFormField(doc,submitter.formId);invalid>=0){
@@ -2999,6 +3006,32 @@ bool submitForm(HWND window,int submitIndex){
     if(newContext)newTab(window,false,privateMode);
     navigate(window,std::move(url),true,std::move(method),std::move(body));
     return true;
+}
+namespace {
+bool submitFormOnEnter(HWND window,web::Document& doc,int controlIndex){
+    if(controlIndex<0||size_t(controlIndex)>=doc.items.size())return true;
+    const auto& control=doc.items[size_t(controlIndex)];
+    if(control.control!=web::Control::Text||!control.formId)return true;
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& candidate=doc.items[i];
+        if(candidate.kind==web::Kind::Open&&candidate.formId==control.formId&&
+           candidate.control==web::Control::Button&&(candidate.flags&web::Submit)){
+            submitForm(window,int(i));
+            return true;
+        }
+    }
+    int blockingInputs=0,onlyInput=-1;
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& candidate=doc.items[i];
+        if(candidate.kind==web::Kind::Open&&candidate.formId==control.formId&&
+           candidate.control==web::Control::Text){
+            ++blockingInputs;
+            onlyInput=int(i);
+        }
+    }
+    if(blockingInputs==1&&onlyInput==controlIndex)submitForm(window,controlIndex);
+    return true;
+}
 }
 bool resetForm(HWND window,int resetIndex){
     auto& tab=tabs[active];

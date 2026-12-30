@@ -511,7 +511,8 @@ struct Tree {
         item.formAction={};
         item.formPost=lower(attr(element,"method"))=="post";
         item.formValid=true;
-        item.flags&=~FormNewContext;
+        item.flags&=~(FormNewContext|NoValidate);
+        if(lxb_dom_element_has_attribute(element,bytes("novalidate"),10))item.flags|=NoValidate;
         if(blankTarget(attr(element,"target")))item.flags|=FormNewContext;
         auto action=attr(element,"action");
         if(!action.empty()){
