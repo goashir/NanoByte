@@ -506,7 +506,7 @@ struct Layout {
     bool sameInput(const Document& a,const Document& b) const{
         if(a.text!=b.text||a.items!=b.items||a.formValues!=b.formValues||a.formSelections!=b.formSelections||
            a.meta.limited!=b.meta.limited||a.focusedControl!=b.focusedControl||a.focusedLink!=b.focusedLink||
-           a.hasSelection!=b.hasSelection||a.selectionAnchor.item!=b.selectionAnchor.item||
+           a.focusedNode!=b.focusedNode||a.hasSelection!=b.hasSelection||a.selectionAnchor.item!=b.selectionAnchor.item||
            a.selectionAnchor.offset!=b.selectionAnchor.offset||a.selectionFocus.item!=b.selectionFocus.item||
            a.selectionFocus.offset!=b.selectionFocus.offset||a.findQuery!=b.findQuery||a.findActive!=b.findActive||
            a.images.size()!=b.images.size())return false;
@@ -1707,11 +1707,12 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
         else{
             const web::Item* item=nullptr;
             for(const auto& candidate:doc.items){
-                if((candidate.elementId.length&&doc.read(candidate.elementId)==target)||
-                   (candidate.namedAnchor&&candidate.name.length&&doc.read(candidate.name)==target)){
+                if(candidate.elementId.length&&doc.read(candidate.elementId)==target){
                     item=&candidate;
                     break;
                 }
+                if(!item&&candidate.namedAnchor&&candidate.name.length&&doc.read(candidate.name)==target)
+                    item=&candidate;
             }
             if(item){
                 float targetTop=std::numeric_limits<float>::infinity();
@@ -1751,7 +1752,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(result==HRESULT(D2DERR_RECREATE_TARGET))gfx.target.Reset();
     return SUCCEEDED(result);
 }
-void invalidateDocumentUpdate(HWND window,const web::Document& doc){
+void invalidateDocumentUpdate(HWND window,web::Document& doc){
     auto previous=doc.previousLayout;
     if(!previous||!previous->layout){
         InvalidateRect(window,nullptr,FALSE);
@@ -1766,11 +1767,18 @@ void invalidateDocumentUpdate(HWND window,const web::Document& doc){
     const float available=width/factor;
     const float viewportHeight=std::max(0L,client.bottom-contentTop)/factor;
     if(layout.width!=available||layout.viewportHeight!=viewportHeight||layout.scale!=factor||
-       layout.generation!=web::graphics.generation){
+       layout.generation!=web::graphics.generation||(tab.pendingFragmentNavigation&&doc.meta.complete)){
         InvalidateRect(window,nullptr,FALSE);
         return;
     }
     if(layout.sameInput(*previous,doc)){
+        // Hit testing needs a live layout even if no paint is scheduled.
+        doc.layout=layout.rebindItems(*previous,doc);
+        if(!doc.layout){
+            InvalidateRect(window,nullptr,FALSE);
+            return;
+        }
+        doc.previousLayout.reset();
         if(contentTop>0&&client.right>0&&(previous->title!=doc.title||previous->icon!=doc.icon)){
             RECT chrome{0,0,client.right,contentTop};
             InvalidateRect(window,&chrome,FALSE);

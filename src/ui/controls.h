@@ -17,7 +17,7 @@ void drawChrome(HDC,HWND);
 void paintHeader(HWND,HDC);
 void paintContent(HWND,HDC,RECT);
 bool paintDocument(HWND,HDC,RECT,web::Document&);
-void invalidateDocumentUpdate(HWND,const web::Document&);
+void invalidateDocumentUpdate(HWND,web::Document&);
 std::wstring documentLink(int,int,bool* newContext=nullptr);
 std::wstring focusedDocumentLink(POINT* clientPoint=nullptr);
 std::wstring documentStatusLink(int,int);

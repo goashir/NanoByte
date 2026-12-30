@@ -74,7 +74,6 @@ void adoptDocument(net::Page& page,web::Document update){
             appendSubtreeMutation(update,*old,web::DomMutationKind::Removed,node.id,node.parent,0);
         }
         update.previousLayout=old->layout?old:old->previousLayout;
-        update.focusedLink=old->focusedLink;
         update.findQuery=old->findQuery;
         update.findActive=old->findActive;
         std::unordered_map<std::uint32_t,unsigned> controlItems,textItems;
@@ -100,6 +99,7 @@ void adoptDocument(net::Page& page,web::Document update){
                 else selectNodes.insert_or_assign(item.domNodeId,true);
             }
             if(item.kind==web::Kind::Text)textItems.try_emplace(item.domNodeId,i);
+            if(item.linkId==old->focusedLink&&item.link.length)update.focusedLink=item.linkId;
         }
         for(auto& item:update.items){
             if(!item.domNodeId)continue;
@@ -206,7 +206,7 @@ void trim(HWND w,bool reserve){
 void startLoading(HWND w){
     auto& t=tabs[active];
     release(t);
-    if(auto fragment=t.location.find(L'#');fragment!=t.location.npos){
+    if(auto fragment=t.location.find(L'#');fragment!=t.location.npos&&t.viewport.offset==0){
         t.pendingFragmentNavigation=true;
         t.pendingFragment=t.location.substr(fragment+1);
     }else{
@@ -482,7 +482,10 @@ void navigate(HWND w,std::wstring url,bool record,std::wstring method,std::strin
     const auto newFragment=url.find(L'#');
     const bool sameDocument=method==L"GET"&&body.empty()&&t.response&&t.response->document&&
         (oldFragment!=t.location.npos||newFragment!=url.npos)&&
-        !withoutFragment(t.location).empty()&&withoutFragment(t.location)==withoutFragment(url);
+        !withoutFragment(t.location).empty()&&
+        (withoutFragment(t.location)==withoutFragment(url)||
+         (t.response->done.load()&&!t.response->url.empty()&&
+          withoutFragment(t.response->url)==withoutFragment(url)));
     if(sameDocument){
         if(record&&url!=t.location){
             t.back.push_back(t.location);

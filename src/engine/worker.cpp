@@ -169,7 +169,7 @@ struct Process final : Worker {
             if(item.parentDomNodeId>domNodeLimit)item.parentDomNodeId=0;
             item.size=std::clamp(item.size,6,128);
             item.columnSpan=std::clamp(item.columnSpan,1u,64u);
-            if(item.linkId>50000)item.linkId=0;
+            if(item.linkId>domNodeLimit)item.linkId=0;
             if(item.link.start>meta.used||item.link.length>meta.used-item.link.start)item.link={};
             if(item.elementId.start>meta.used||item.elementId.length>meta.used-item.elementId.start)item.elementId={};
             if(item.labelFor.start>meta.used||item.labelFor.length>meta.used-item.labelFor.start)item.labelFor={};

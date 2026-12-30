@@ -252,7 +252,7 @@ struct Tree {
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
-    unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0;
+    unsigned nodes=0,forms=0,implicitLabels=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
@@ -780,7 +780,7 @@ struct Tree {
         }
         if(name=="a"){
             item.link=writer.putUrl(urls.target(attr(e,"href")));
-            item.linkId=item.link.length?++linkIds:0;
+            item.linkId=item.link.length?item.domNodeId:0;
             auto anchorName=attr(e,"name");
             if(!anchorName.empty()){
                 item.name=writer.put(wide(anchorName));
