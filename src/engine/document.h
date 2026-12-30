@@ -61,6 +61,8 @@ struct Document {
     std::unordered_map<unsigned,unsigned> formSelections;
     TextPoint selectionAnchor{},selectionFocus{};
     bool hasSelection=false;
+    std::wstring findQuery;
+    bool findActive=false;
     std::shared_ptr<Layout> layout;
     std::shared_ptr<const Document> previousLayout;
     std::wstring_view read(Span span) const {

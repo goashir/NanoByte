@@ -12,7 +12,9 @@ INT_PTR CALLBACK promptProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowLongPtr(w,GWLP_USERDATA,lp);
         SetWindowText(w,p->title);
         SetDlgItemText(w,101,p->value.c_str());
-        SendDlgItemMessage(w,101,EM_LIMITTEXT,wcsstr(p->title,L"HTTPS")?2047:42,0);
+        auto limit=wcsstr(p->title,L"HTTPS")?2047:wcsstr(p->title,L"Find in page")?256:42;
+        SendDlgItemMessage(w,101,EM_LIMITTEXT,limit,0);
+        if(wcsstr(p->title,L"Find in page"))SendDlgItemMessage(w,101,EM_SETSEL,0,-1);
         return TRUE;
     }
     if(msg==WM_COMMAND&&LOWORD(wp)==IDOK){

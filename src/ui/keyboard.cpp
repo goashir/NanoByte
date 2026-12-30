@@ -31,6 +31,15 @@ void runLoop(HWND w){
                     settingsTyping=false;settingsQuery.clear();InvalidateRect(w,nullptr,FALSE);continue;
                 }
             }
+            if((m.hwnd==w||m.hwnd==edit)&&!library::visible()&&m.wParam==VK_F3){
+                findDocumentText(w,{},shift,false);
+                continue;
+            }
+            if(ctrl&&!shift&&(m.hwnd==w||m.hwnd==edit)&&!library::visible()&&m.wParam=='F'){
+                Prompt query{L"Find in page",documentFindQuery()};
+                if(prompt(w,query))findDocumentText(w,std::move(query.value),false,true);
+                continue;
+            }
             if(m.wParam==VK_F5||(ctrl&&m.wParam=='R')){
                 if(!(m.lParam&(1L<<30))) reloadPage(w);
                 continue;

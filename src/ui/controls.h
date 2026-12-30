@@ -26,6 +26,8 @@ void endDocumentSelection();
 void clearDocumentSelection(HWND);
 bool selectAllDocumentText(HWND);
 bool copyDocumentSelection(HWND);
+std::wstring documentFindQuery();
+bool findDocumentText(HWND,std::wstring,bool backwards=false,bool restart=false);
 int formControlAt(int,int);
 bool activateFormControl(int);
 bool openSelectMenu(HWND,int,int,int);

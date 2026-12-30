@@ -857,6 +857,7 @@ bool beginDocumentSelection(int x,int y){
     web::selectingText=true;
     doc.selectionAnchor=doc.selectionFocus=point;
     doc.hasSelection=false;
+    doc.findActive=false;
     return true;
 }
 bool updateDocumentSelection(HWND window,int x,int y){
@@ -878,6 +879,7 @@ void clearDocumentSelection(HWND window){
     endDocumentSelection();
     if(tabs[active].response&&tabs[active].response->document){
         auto& doc=*tabs[active].response->document;
+        doc.findActive=false;
         if(doc.hasSelection){doc.hasSelection=false;InvalidateRect(window,nullptr,FALSE);}
     }
 }
@@ -900,6 +902,7 @@ bool selectAllDocumentText(HWND window){
     endDocumentSelection();
     doc.selectionAnchor=first;doc.selectionFocus=last;
     doc.hasSelection=!same(first,last);
+    doc.findActive=false;
     if(doc.hasSelection)InvalidateRect(window,nullptr,FALSE);
     return doc.hasSelection;
 }
@@ -930,6 +933,83 @@ bool copyDocumentSelection(HWND window){
     }
     if(copied.empty())return false;
     copyText(window,std::move(copied));
+    return true;
+}
+std::wstring documentFindQuery(){
+    if(!tabs[active].response||!tabs[active].response->document)return {};
+    return tabs[active].response->document->findQuery;
+}
+bool findDocumentText(HWND window,std::wstring query,bool backwards,bool restart){
+    if(!tabs[active].response||!tabs[active].response->document)return false;
+    auto& doc=*tabs[active].response->document;
+    if(query.empty())query=doc.findQuery;
+    if(query.empty()||query.size()>256||!doc.layout)return false;
+    const bool sameQuery=query==doc.findQuery;
+    const bool resume=sameQuery&&doc.findActive&&!restart;
+    if(!sameQuery)doc.findQuery=query;
+    if(restart)doc.findActive=false;
+    auto currentStart=doc.selectionAnchor,currentEnd=doc.selectionFocus;
+    if(before(currentEnd,currentStart))std::swap(currentStart,currentEnd);
+    struct Match {web::TextPoint start,end;float y;};
+    Match first{},last{},next{},previous{};
+    bool haveFirst=false,haveNext=false,havePrevious=false;
+    for(const auto& line:doc.layout->lines){
+        if(line.text.size()<query.size())continue;
+        for(size_t at=0;at+query.size()<=line.text.size();++at){
+            if(CompareStringOrdinal(line.text.data()+at,int(query.size()),query.data(),int(query.size()),TRUE)!=CSTR_EQUAL)continue;
+            const auto finish=at+query.size();
+            bool selectable=false;
+            auto firstRun=std::lower_bound(line.runs.begin(),line.runs.end(),at,
+                [](const auto& run,size_t position){return size_t(run.range.startPosition)+run.range.length<=position;});
+            for(auto run=firstRun;run!=line.runs.end()&&run->range.startPosition<finish;++run){
+                if(run->item->control!=web::Control::None){selectable=false;break;}
+                selectable=true;
+            }
+            if(!selectable)continue;
+            auto mapPosition=[&](size_t position,bool isEnd,web::TextPoint& result){
+                auto run=isEnd?std::lower_bound(line.runs.begin(),line.runs.end(),position,
+                    [](const auto& value,size_t at){return size_t(value.range.startPosition)+value.range.length<at;}):
+                    std::upper_bound(line.runs.begin(),line.runs.end(),position,
+                    [](size_t at,const auto& value){return at<value.range.startPosition;});
+                if(run==line.runs.end())return false;
+                if(!isEnd){if(run==line.runs.begin())return false;--run;}
+                auto begin=size_t(run->range.startPosition),end=begin+run->range.length;
+                if(position<begin||position>end||(!isEnd&&position==end)||run->item->control!=web::Control::None)return false;
+                auto index=size_t(run->item-doc.items.data());
+                if(index>=doc.items.size())return false;
+                result={unsigned(index),unsigned(position-begin)};
+                return true;
+            };
+            Match match{};
+            match.y=line.y;
+            if(!mapPosition(at,false,match.start)||!mapPosition(finish,true,match.end))continue;
+            if(!haveFirst){first=match;haveFirst=true;}
+            last=match;
+            if(resume){
+                if(!backwards&&!haveNext&&before(currentEnd,match.start)){next=match;haveNext=true;}
+                if(backwards&&before(match.end,currentStart)){previous=match;havePrevious=true;}
+            }
+        }
+    }
+    if(!haveFirst){
+        doc.findActive=false;doc.hasSelection=false;
+        doc.findQuery=std::move(query);
+        InvalidateRect(window,nullptr,FALSE);
+        MessageBeep(MB_ICONWARNING);
+        return false;
+    }
+    auto match=resume?(backwards?(havePrevious?previous:last):(haveNext?next:first)):(backwards?last:first);
+    doc.selectionAnchor=match.start;doc.selectionFocus=match.end;
+    doc.hasSelection=!same(match.start,match.end);
+    doc.findQuery=std::move(query);doc.findActive=true;
+    auto& tab=tabs[active];
+    int start=full?0:(header?px(bookmarksBar?128:96):0);
+    RECT client{};GetClientRect(window,&client);
+    int visible=std::max(0,int(client.bottom)-start);
+    int top=int(std::lround(match.y*doc.layout->scale));
+    if(top<tab.viewport.offset||top>tab.viewport.offset+visible-px(32))
+        tab.viewport.offset=std::clamp(top-visible/3,0,tab.viewport.limit);
+    InvalidateRect(window,nullptr,FALSE);
     return true;
 }
 std::wstring documentLink(int x,int y,bool* newContext){
