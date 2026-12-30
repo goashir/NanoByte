@@ -21,9 +21,19 @@ namespace {
 struct Graphics {
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTextFormat> documentFormat;
+    ComPtr<IDWriteTypography> smallCapsTypography;
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1DCRenderTarget> target;
     unsigned generation=0;
+    bool smallCaps(){
+        if(smallCapsTypography)return true;
+        ComPtr<IDWriteTypography> typography;
+        if(!write||FAILED(write->CreateTypography(typography.GetAddressOf())))return false;
+        DWRITE_FONT_FEATURE feature{DWRITE_FONT_FEATURE_TAG_SMALL_CAPITALS,1};
+        if(FAILED(typography->AddFontFeature(feature)))return false;
+        smallCapsTypography=std::move(typography);
+        return true;
+    }
     bool init(){
         if(target)return true;
         if(!write&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
@@ -585,6 +595,7 @@ struct Layout {
                 mix(std::hash<float>{}(item.wordSpacing));
                 mix(item.fontWeight);
                 mix(item.fontStretch);
+                mix(item.smallCaps);
                 mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
                 mix(std::hash<std::wstring>{}(displayText(owner,item)));
                 mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
@@ -635,6 +646,7 @@ struct Layout {
                             a.wordSpacing==b.wordSpacing&&
                             a.fontWeight==b.fontWeight&&
                             a.fontStretch==b.fontStretch&&
+                            a.smallCaps==b.smallCaps&&
                             a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
                             displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                     }
@@ -689,6 +701,7 @@ struct Layout {
                     if(weight!=DWRITE_FONT_WEIGHT_NORMAL)
                         layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(weight),range);
                     layout->SetFontStretch(static_cast<DWRITE_FONT_STRETCH>(std::clamp(style.fontStretch,1u,9u)),range);
+                    if(style.smallCaps&&graphics.smallCaps())layout->SetTypography(graphics.smallCapsTypography.Get(),range);
                     if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
                     if(style.strikeThrough)layout->SetStrikethrough(TRUE,range);
