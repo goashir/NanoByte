@@ -21,6 +21,7 @@ enum class TextType : unsigned { Plain,Email,Url,Number };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };
 enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
 enum class BackgroundKind : unsigned { Solid,LinearGradient };
+enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,TopLeft };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
@@ -41,6 +42,7 @@ struct Item {
     std::array<float,gradientStopLimit> gradientPositions{0.f,1.f};
     unsigned gradientStopCount=2;
     float gradientAngle=180.f;
+    GradientDirection gradientDirection=GradientDirection::Angle;
     Span backgroundImage{};
     bool backgroundRepeat=true;
     BackgroundSize backgroundSize=BackgroundSize::Auto;

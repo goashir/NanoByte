@@ -102,12 +102,17 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
     parts.push_back(trim(body.substr(start)));
     size_t first=0;
     float angle=180.f;
+    GradientDirection direction=GradientDirection::Angle;
     if(parts.empty())return false;
     if(parts[0].starts_with("to ")){
         if(parts[0]=="to top")angle=0.f;
         else if(parts[0]=="to right")angle=90.f;
         else if(parts[0]=="to bottom")angle=180.f;
         else if(parts[0]=="to left")angle=270.f;
+        else if(parts[0]=="to top right"||parts[0]=="to right top")direction=GradientDirection::TopRight;
+        else if(parts[0]=="to bottom right"||parts[0]=="to right bottom")direction=GradientDirection::BottomRight;
+        else if(parts[0]=="to bottom left"||parts[0]=="to left bottom")direction=GradientDirection::BottomLeft;
+        else if(parts[0]=="to top left"||parts[0]=="to left top")direction=GradientDirection::TopLeft;
         else return false;
         first=1;
     }else if(parts[0].ends_with("deg")){
@@ -176,6 +181,7 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
     item.gradientPositions=positions;
     item.gradientStopCount=unsigned(count);
     item.gradientAngle=angle;
+    item.gradientDirection=direction;
     item.backgroundImage={};
     return true;
 }

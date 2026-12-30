@@ -398,7 +398,18 @@ struct Layout {
             }
             if(!stops)return;
             constexpr float radians=3.14159265358979323846f/180.f;
-            float angle=style.gradientAngle*radians;
+            float angle=style.gradientAngle;
+            if(style.gradientDirection!=GradientDirection::Angle){
+                const float corner=std::atan2(width,height)/radians;
+                switch(style.gradientDirection){
+                case GradientDirection::TopRight:angle=corner;break;
+                case GradientDirection::BottomRight:angle=180.f-corner;break;
+                case GradientDirection::BottomLeft:angle=180.f+corner;break;
+                case GradientDirection::TopLeft:angle=360.f-corner;break;
+                case GradientDirection::Angle:break;
+                }
+            }
+            angle*=radians;
             float dx=std::sin(angle),dy=-std::cos(angle);
             float radius=(std::abs(dx)*width+std::abs(dy)*height)*.5f;
             auto center=D2D1::Point2F((rect.left+rect.right)*.5f,(rect.top+rect.bottom)*.5f);
