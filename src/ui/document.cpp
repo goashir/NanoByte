@@ -1715,6 +1715,9 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
                 for(const auto& line:layout->lines)for(const auto& run:line.runs)
                     if(run.item==item)targetTop=std::min(targetTop,line.y);
                 if(std::isfinite(targetTop))view.offset=std::clamp(int(std::lround(targetTop*scale)),0,view.limit);
+            }else if(target.size()==3&&(target[0]==L't'||target[0]==L'T')&&
+                     (target[1]==L'o'||target[1]==L'O')&&(target[2]==L'p'||target[2]==L'P')){
+                view.offset=0;
             }
         }
         tab.pendingFragmentNavigation=false;
