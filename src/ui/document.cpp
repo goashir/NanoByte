@@ -340,8 +340,24 @@ struct Layout {
         float scaleX=1.f,scaleY=1.f;
         if(style.backgroundSize!=BackgroundSize::Auto){
             float width=(rect.right-rect.left)/source.width,height=(rect.bottom-rect.top)/source.height;
-            float scale=style.backgroundSize==BackgroundSize::Cover?std::max(width,height):std::min(width,height);
-            scaleX=scaleY=std::max(0.f,scale);
+            if(style.backgroundSize==BackgroundSize::Cover||style.backgroundSize==BackgroundSize::Contain){
+                float scale=style.backgroundSize==BackgroundSize::Cover?std::max(width,height):std::min(width,height);
+                scaleX=scaleY=std::max(0.f,scale);
+            }else{
+                auto resolve=[](BoxLength length,float basis,float natural){
+                    if(length.unit==SizeUnit::Auto)return natural;
+                    if(length.unit==SizeUnit::Percent)return basis*length.value/100.f;
+                    return length.value;
+                };
+                float desiredWidth=resolve(style.backgroundWidth,rect.right-rect.left,source.width);
+                float desiredHeight=resolve(style.backgroundHeight,rect.bottom-rect.top,source.height);
+                bool autoWidth=style.backgroundWidth.unit==SizeUnit::Auto;
+                bool autoHeight=style.backgroundHeight.unit==SizeUnit::Auto;
+                if(autoWidth&&!autoHeight)desiredWidth=desiredHeight*source.width/source.height;
+                if(autoHeight&&!autoWidth)desiredHeight=desiredWidth*source.height/source.width;
+                scaleX=std::max(0.f,desiredWidth/source.width);
+                scaleY=std::max(0.f,desiredHeight/source.height);
+            }
         }
         float width=source.width*scaleX,height=source.height*scaleY;
         float x=rect.left+(rect.right-rect.left-width)*style.backgroundPositionX;
