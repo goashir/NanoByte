@@ -114,10 +114,10 @@ bool supportsImageMime(std::wstring_view mime){
             while(start<values.size()){
                 auto end=values.find_first_of(L";,",start);
                 auto value=std::wstring_view(values).substr(start,end==values.npos?values.size()-start:end-start);
-                while(!value.empty()&&iswspace(value.front()))value.remove_prefix(1);
-                while(!value.empty()&&iswspace(value.back()))value.remove_suffix(1);
+                while(!value.empty()&&std::iswspace(value.front()))value.remove_prefix(1);
+                while(!value.empty()&&std::iswspace(value.back()))value.remove_suffix(1);
                 std::wstring key(value);
-                for(auto& c:key)c=towlower(c);
+                for(auto& c:key)c=std::towlower(c);
                 if(!key.empty())supported.insert(std::move(key));
                 if(end==values.npos)break;
                 start=end+1;
@@ -125,7 +125,7 @@ bool supportsImageMime(std::wstring_view mime){
         }
     });
     std::wstring key(mime);
-    for(auto& c:key)c=towlower(c);
+    for(auto& c:key)c=std::towlower(c);
     return supported.contains(key);
 }
 namespace {

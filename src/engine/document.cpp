@@ -206,6 +206,8 @@ struct Tree {
     bool mediaMatches(Name raw) const{
         raw=trimSize(raw);
         if(raw.empty())return true;
+        auto normalizedRaw=lower(raw);
+        raw=normalizedRaw;
         auto conditionMatches=[&](Name condition){
             auto normalized=lower(trimSize(condition));
             Name value=normalized;
@@ -263,6 +265,45 @@ struct Tree {
         if(mime!="image/png"&&mime!="image/jpeg"&&mime!="image/gif"&&mime!="image/webp"&&mime!="image/avif")return false;
         return supportsImageMime(wide(mime));
     }
+    std::pair<Name,Name> splitSizeEntry(Name entry) const{
+        entry=trimSize(entry);
+        if(entry.empty())return {{},{}};
+        auto skip=[&](size_t pos){
+            while(pos<entry.size()&&(entry[pos]==' '||entry[pos]=='\t'||entry[pos]=='\r'||entry[pos]=='\n'||entry[pos]=='\f'))++pos;
+            return pos;
+        };
+        auto hasAnd=[&](size_t pos){
+            return entry.substr(pos,3)=="and"&&(pos+3==entry.size()||entry[pos+3]==' '||entry[pos+3]=='\t'||entry[pos+3]=='\r'||entry[pos+3]=='\n'||entry[pos+3]=='\f');
+        };
+        auto mediaType=[&](Name value){
+            if(entry.size()<value.size()||lower(entry.substr(0,value.size()))!=value)return false;
+            return entry.size()==value.size()||entry[value.size()]==' '||entry[value.size()]=='\t'||entry[value.size()]=='\r'||entry[value.size()]=='\n'||entry[value.size()]=='\f';
+        };
+        size_t pos=0,mediaEnd=0;
+        if(entry.front()=='('){}
+        else if(mediaType("screen")){
+            pos=6;mediaEnd=pos;
+        }else if(mediaType("all")){
+            pos=3;mediaEnd=pos;
+        }else return {{},entry};
+        pos=skip(pos);
+        if(mediaEnd&&pos<entry.size()){
+            if(!hasAnd(pos))return {entry.substr(0,mediaEnd),entry.substr(pos)};
+            pos=skip(pos+3);
+        }
+        for(;;){
+            if(pos>=entry.size()||entry[pos]!='(')return {entry.substr(0,mediaEnd),{}};
+            auto close=entry.find(')',pos+1);
+            if(close==entry.npos)return {entry.substr(0,mediaEnd),{}};
+            mediaEnd=close+1;
+            pos=skip(mediaEnd);
+            if(hasAnd(pos)){
+                pos=skip(pos+3);
+                continue;
+            }
+            return {entry.substr(0,mediaEnd),entry.substr(pos)};
+        }
+    }
     std::pair<Name,Name> pictureSource(lxb_dom_node_t* image) const{
         auto picture=image?image->parent:nullptr;
         if(!picture||picture->type!=LXB_DOM_NODE_TYPE_ELEMENT||picture->ns!=LXB_NS_HTML||picture->local_name!=LXB_TAG_PICTURE)return {};
@@ -285,28 +326,10 @@ struct Tree {
             auto end=sizes.find(',',start);
             auto entry=trimSize(sizes.substr(start,end==sizes.npos?sizes.size()-start:end-start));
             if(end==sizes.npos)start=sizes.size();else start=end+1;
-            Name length=entry;
-            bool matches=true;
-            if(!entry.empty()&&entry.front()=='('){
-                auto close=entry.find(')');
-                if(close==entry.npos){continue;}
-                auto normalized=lower(trimSize(entry.substr(1,close-1)));
-                constexpr std::string_view maxWidth="max-width:",minWidth="min-width:";
-                bool maximum=normalized.starts_with(maxWidth),minimum=normalized.starts_with(minWidth);
-                if(!maximum&&!minimum)continue;
-                auto condition=trimSize(Name(normalized).substr(maximum?maxWidth.size():minWidth.size()));
-                if(!condition.ends_with("px"))continue;
-                condition.remove_suffix(2);
-                double threshold=0;
-                auto parsed=std::from_chars(condition.data(),condition.data()+condition.size(),threshold);
-                if(parsed.ec!=std::errc{}||parsed.ptr!=condition.data()+condition.size()||!std::isfinite(threshold)||threshold<0)continue;
-                matches=maximum?viewportWidth<=threshold:viewportWidth>=threshold;
-                length=trimSize(entry.substr(close+1));
-            }
-            if(matches){
-                auto value=sizeLength(length);
-                if(value>0)return value;
-            }
+            auto [media,length]=splitSizeEntry(entry);
+            if(!media.empty()&&!mediaMatches(media))continue;
+            auto value=sizeLength(length);
+            if(value>0)return value;
         }
         return viewportWidth;
     }
