@@ -266,14 +266,23 @@ struct Tree {
         hashNumber(hash,node->type);
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             hashNumber(hash,node->ns);hashNumber(hash,node->local_name);
+            std::uint64_t attributeXor=0,attributeSum=0;
+            std::uint32_t attributeCount=0;
             for(auto attribute=lxb_dom_element_first_attribute(lxb_dom_interface_element(const_cast<lxb_dom_node_t*>(node)));
                 attribute;attribute=lxb_dom_element_next_attribute(attribute)){
                 size_t nameLength=0,valueLength=0;
                 auto name=lxb_dom_attr_qualified_name(attribute,&nameLength);
                 auto value=lxb_dom_attr_value(attribute,&valueLength);
-                hashBytes(hash,name,nameLength);
-                hashBytes(hash,value,valueLength);
+                std::uint64_t item=14695981039346656037ull;
+                hashNumber(item,nameLength);hashBytes(item,name,nameLength);
+                hashNumber(item,valueLength);hashBytes(item,value,valueLength);
+                item^=item>>30;item*=0xbf58476d1ce4e5b9ull;
+                item^=item>>27;item*=0x94d049bb133111ebull;item^=item>>31;
+                attributeXor^=item;
+                attributeSum+=item;
+                ++attributeCount;
             }
+            hashNumber(hash,attributeCount);hashNumber(hash,attributeXor);hashNumber(hash,attributeSum);
         }else if(node->type==LXB_DOM_NODE_TYPE_TEXT){
             const auto& data=lxb_dom_interface_character_data(const_cast<lxb_dom_node_t*>(node))->data;
             hashBytes(hash,data.data,data.length);
