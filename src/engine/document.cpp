@@ -288,6 +288,7 @@ struct Tree {
         }else if(name=="select"){
             item.control=Control::Select;
             item.name=writer.put(wide(attr(e,"name")));
+            if(lxb_dom_element_has_attribute(e,bytes("multiple"),8))item.flags|=Multiple;
         }else if(name=="button"){
             item.control=Control::Button;
             item.name=writer.put(wide(attr(e,"name")));
@@ -394,13 +395,15 @@ struct Tree {
                     if(option->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(option))=="option")
                         options.push_back(option);
             }
+            bool multiple=item.flags&Multiple;
             size_t chosen=0;
             bool selected=false;
-            for(size_t i=0;i<options.size();++i){
+            if(!multiple)for(size_t i=0;i<options.size();++i){
                 auto option=lxb_dom_interface_element(options[i]);
                 if(lxb_dom_element_has_attribute(option,bytes("selected"),8)){chosen=i;selected=true;break;}
             }
-            Span selectedLabel{};
+            std::wstring selectedLabel;
+            bool hasSelection=false;
             for(size_t i=0;i<options.size()&&!m.limited;++i){
                 auto option=lxb_dom_interface_element(options[i]);
                 auto label=optionLabel(options[i]);
@@ -410,16 +413,20 @@ struct Tree {
                 entry.flags|=SelectOption;
                 entry.text=writer.put(wide(label));
                 entry.optionValue=writer.put(wide(value));
-                if(i==chosen){entry.flags|=Checked|InitialChecked;selectedLabel=entry.text;}
+                bool optionSelected=multiple?lxb_dom_element_has_attribute(option,bytes("selected"),8):
+                    selected?i==chosen:i==0;
+                if(optionSelected){
+                    entry.flags|=Checked|InitialChecked;
+                    if(hasSelection)selectedLabel+=L", ";
+                    selectedLabel+=wide(label);
+                    hasSelection=true;
+                }
                 writer.emit(entry);
             }
-            if(!options.empty()&&!selected)chosen=0;
-            if(!selectedLabel.length&&!options.empty()&&chosen<options.size())
-                selectedLabel=writer.put(wide(optionLabel(options[chosen])));
-            if(selectedLabel.length){
+            if(hasSelection){
                 Item visible=item;
                 visible.kind=Kind::Text;
-                visible.text=selectedLabel;
+                visible.text=writer.put(selectedLabel);
                 writer.emit(visible);
                 atStart=false;space=false;
             }

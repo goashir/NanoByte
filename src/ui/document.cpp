@@ -103,6 +103,19 @@ D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
 std::wstring displayText(const Document& doc,const Item& item){
     auto value=doc.read(item.text);
     if(item.control==Control::Select&&!(item.flags&SelectOption)){
+        if(item.flags&Multiple){
+            std::wstring selected;
+            bool first=true;
+            for(const auto& option:doc.items){
+                if(option.control!=Control::Select||!(option.flags&SelectOption)||
+                   option.controlId!=item.controlId||!(option.flags&Checked))continue;
+                if(!first)selected+=L", ";
+                selected+=doc.read(option.text);
+                first=false;
+                if(selected.size()>512){selected.resize(509);selected+=L"...";break;}
+            }
+            return selected;
+        }
         auto current=doc.formSelections.find(item.controlId);
         if(current!=doc.formSelections.end()&&current->second<doc.items.size()){
             const auto& option=doc.items[current->second];
@@ -887,7 +900,13 @@ int invalidFormField(const web::Document& doc,unsigned formId){
             if((field.flags&web::Required)&&value.empty())return int(i);
             if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId))return int(i);
         }else if(field.control==web::Control::Select&&(field.flags&web::Required)){
-            if(formFieldValue(doc,field,i).empty())return int(i);
+            bool selected=false;
+            for(const auto& option:doc.items)
+                if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
+                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!doc.read(option.optionValue).empty()){
+                    selected=true;break;
+                }
+            if(!selected)return int(i);
         }
     }
     return -1;
@@ -904,6 +923,14 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
     if(!net::valid(url))return false;
     body.clear();
     bool first=true;
+    auto appendPair=[&](std::wstring_view name,std::wstring_view value){
+        if(!first)body+='&';
+        first=false;
+        body+=formEncode(name);
+        body+='=';
+        body+=formEncode(value);
+        return body.size()<=65536;
+    };
     for(size_t i=0;i<doc.items.size();++i){
         const auto& field=doc.items[i];
         if(field.formId!=submitter.formId||doc.read(field.name).empty())continue;
@@ -917,14 +944,17 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
            field.control!=web::Control::Checkbox&&field.control!=web::Control::Radio&&
            field.control!=web::Control::Select&&field.control!=web::Control::Button&&
            field.control!=web::Control::Hidden)continue;
+        if(field.control==web::Control::Select&&(field.flags&web::Multiple)){
+            for(const auto& option:doc.items){
+                if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
+                   option.controlId==field.controlId&&(option.flags&web::Checked)&&
+                   !appendPair(doc.read(field.name),doc.read(option.optionValue)))return false;
+            }
+            continue;
+        }
         auto value=formFieldValue(doc,field,i);
         if(field.control==web::Control::TextArea)value=normalizeFormText(value);
-        if(!first)body+='&';
-        first=false;
-        body+=formEncode(doc.read(field.name));
-        body+='=';
-        body+=formEncode(value);
-        if(body.size()>65536)return false;
+        if(!appendPair(doc.read(field.name),value))return false;
     }
     if(method==L"GET"&&!body.empty()){
         auto fragment=url.find(L'#');
@@ -1001,9 +1031,14 @@ bool selectFormOption(int selectIndex,int optionIndex){
     if(!doc||selectIndex<0||optionIndex<0||size_t(selectIndex)>=doc->items.size()||
        size_t(optionIndex)>=doc->items.size())return false;
     const auto& select=doc->items[selectIndex];
-    const auto& option=doc->items[optionIndex];
+    auto& option=doc->items[optionIndex];
     if(select.kind!=web::Kind::Open||select.control!=web::Control::Select||
        option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=select.controlId)return false;
+    if(select.flags&web::Multiple){
+        option.flags^=web::Checked;
+        doc->layout.reset();
+        return true;
+    }
     auto current=doc->formSelections.find(select.controlId);
     if(current!=doc->formSelections.end()&&current->second==unsigned(optionIndex))return true;
     for(size_t i=0;i<doc->items.size();++i){
@@ -1024,14 +1059,15 @@ bool openSelectMenu(HWND window,int selectIndex,int x,int y){
     if(!doc||selectIndex<0||size_t(selectIndex)>=doc->items.size())return false;
     const auto& select=doc->items[selectIndex];
     if(select.kind!=web::Kind::Open||select.control!=web::Control::Select)return false;
+    bool multiple=select.flags&web::Multiple;
     std::vector<unsigned> options;
     unsigned selected=std::numeric_limits<unsigned>::max();
-    if(auto current=doc->formSelections.find(select.controlId);current!=doc->formSelections.end())selected=current->second;
+    if(!multiple)if(auto current=doc->formSelections.find(select.controlId);current!=doc->formSelections.end())selected=current->second;
     for(unsigned i=0;i<doc->items.size();++i){
         const auto& item=doc->items[i];
         if(item.control!=web::Control::Select||!(item.flags&web::SelectOption)||item.controlId!=select.controlId)continue;
         options.push_back(i);
-        if(selected==std::numeric_limits<unsigned>::max()&&(item.flags&web::Checked))selected=i;
+        if(!multiple&&selected==std::numeric_limits<unsigned>::max()&&(item.flags&web::Checked))selected=i;
     }
     if(options.empty())return false;
     std::vector<MenuRow> rows;
@@ -1042,7 +1078,8 @@ bool openSelectMenu(HWND window,int selectIndex,int x,int y){
         auto index=options[i];
         auto label=std::wstring(doc->read(doc->items[index].text));
         if(label.size()>130)label=label.substr(0,127)+L"...";
-        rows.push_back({int(index+1),index==selected?L"\u2713  "+label:L"    "+label,L""});
+        bool checked=multiple?(doc->items[index].flags&web::Checked):index==selected;
+        rows.push_back({int(index+1),checked?L"\u2713  "+label:L"    "+label,L""});
     }
     if(options.size()>count)rows.push_back({-1,L"More options are outside this preview",L""});
     POINT anchor{x,y};
