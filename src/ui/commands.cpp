@@ -2,6 +2,8 @@
 #include "controls.h"
 #include "../navigation.h"
 #include "../drag.h"
+#include "../engine/network.h"
+#include "../engine/document.h"
 
 void recentMenu(HWND w,POINT p){
     std::vector<MenuRow> rows={{70,L"Restore Closed Window",L"Ctrl+Shift+N"}};
@@ -204,13 +206,136 @@ void saveScreenshot(HWND w){
     if(!ok||image.Save(file,&png,nullptr)!=Gdiplus::Ok)
         MessageBox(w,L"Could not save screenshot.",L"Screenshot",MB_ICONWARNING);
 }
+namespace {
+LRESULT CALLBACK sourceWindow(HWND w,UINT message,WPARAM wp,LPARAM lp){
+    switch(message){
+    case WM_CREATE:{
+        auto create=reinterpret_cast<CREATESTRUCT*>(lp);
+        auto text=static_cast<const wchar_t*>(create->lpCreateParams);
+        HWND viewer=CreateWindowEx(0,L"EDIT",text,WS_CHILD|WS_VISIBLE|WS_VSCROLL|WS_HSCROLL|
+            ES_MULTILINE|ES_READONLY|ES_AUTOHSCROLL,0,0,0,0,w,nullptr,create->hInstance,nullptr);
+        if(!viewer)return -1;
+        SendMessage(viewer,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(ANSI_FIXED_FONT)),TRUE);
+        return 0;
+    }
+    case WM_SIZE:
+        MoveWindow(GetWindow(w,GW_CHILD),0,0,LOWORD(lp),HIWORD(lp),TRUE);
+        return 0;
+    case WM_SETFOCUS:
+        SetFocus(GetWindow(w,GW_CHILD));
+        return 0;
+    }
+    return DefWindowProc(w,message,wp,lp);
+}
+}
+
+void viewPageSource(HWND w){
+    const auto response=tabs[active].response;
+    if(!response||response->source.empty()){
+        MessageBox(w,L"HTML source is available after the page finishes loading.",L"Page Source",MB_OK);
+        return;
+    }
+    const auto& bytes=response->source;
+    int length=MultiByteToWideChar(CP_UTF8,0,bytes.data(),int(bytes.size()),nullptr,0);
+    std::wstring text(length,L' ');
+    MultiByteToWideChar(CP_UTF8,0,bytes.data(),int(bytes.size()),text.data(),length);
+    std::wstring lines;
+    lines.reserve(text.size());
+    for(size_t i=0;i<text.size();++i){
+        if(text[i]==L'\n'&&(!i||text[i-1]!=L'\r')) lines+=L'\r';
+        lines+=text[i]?text[i]:L'\ufffd';
+    }
+    if(response->sourceLimited)lines+=L"\r\n\r\n[Source preview truncated]";
+    WNDCLASS cls{};
+    cls.lpfnWndProc=sourceWindow;
+    cls.hInstance=GetModuleHandle(nullptr);
+    cls.lpszClassName=L"NanoBytePageSource";
+    RegisterClass(&cls);
+    auto title=L"Page Source | "+response->url;
+    HWND viewer=CreateWindowEx(0,cls.lpszClassName,title.c_str(),WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,CW_USEDEFAULT,px(900),px(640),w,nullptr,cls.hInstance,lines.data());
+    if(viewer)ShowWindow(viewer,SW_SHOW);
+}
+
+void printPage(HWND w){
+    if(!pagePrintingEnabled)return;
+    const auto response=tabs[active].response;
+    if(!response||!response->done)return;
+    std::wstring text=response->body;
+    if(response->document){
+        for(const auto& item:response->document->items){
+            auto part=response->document->read(item.text);
+            if(part.empty())continue;
+            text.append(part);
+            text+=L'\n';
+        }
+    }
+    if(text.empty())return;
+    PRINTDLG dialog{};
+    dialog.lStructSize=sizeof(dialog);
+    dialog.hwndOwner=w;
+    dialog.Flags=PD_RETURNDC|PD_NOSELECTION|PD_NOPAGENUMS;
+    bool selected=PrintDlg(&dialog);
+    if(dialog.hDevMode)GlobalFree(dialog.hDevMode);
+    if(dialog.hDevNames)GlobalFree(dialog.hDevNames);
+    if(!selected)return;
+    HDC dc=dialog.hDC;
+    int marginX=GetDeviceCaps(dc,LOGPIXELSX)/2;
+    int marginY=GetDeviceCaps(dc,LOGPIXELSY)/2;
+    int lineWidth=GetDeviceCaps(dc,HORZRES)-2*marginX;
+    int bottom=GetDeviceCaps(dc,VERTRES)-marginY;
+    HFONT font=CreateFont(-MulDiv(11,GetDeviceCaps(dc,LOGPIXELSY),72),0,0,0,FW_NORMAL,
+        FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,DEFAULT_PITCH,L"Segoe UI");
+    auto previous=SelectObject(dc,font);
+    TEXTMETRIC metrics{};
+    GetTextMetrics(dc,&metrics);
+    int lineHeight=metrics.tmHeight+metrics.tmExternalLeading;
+    DOCINFO info{};
+    info.cbSize=sizeof(info);
+    info.lpszDocName=response->url.c_str();
+    bool ok=lineWidth>0&&lineHeight>0&&marginY+lineHeight<=bottom&&StartDoc(dc,&info)>0;
+    if(ok){
+        int y=bottom;
+        bool pageStarted=false;
+        for(size_t start=0;ok&&start<text.size();){
+            if(y+lineHeight>bottom){
+                if(pageStarted)ok=EndPage(dc)>0;
+                if(!ok||StartPage(dc)<=0){ok=false;break;}
+                pageStarted=true;
+                y=marginY;
+            }
+            auto end=text.find_first_of(L"\r\n",start);
+            if(end==std::wstring::npos)end=text.size();
+            int fit=0;
+            SIZE extent{};
+            GetTextExtentExPoint(dc,text.data()+start,int(end-start),lineWidth,&fit,nullptr,&extent);
+            if(end>start){
+                fit=std::max(1,fit);
+                if(start+fit<end&&IS_LOW_SURROGATE(text[start+fit]))fit=fit>1?fit-1:2;
+                ok=TextOut(dc,marginX,y,text.data()+start,fit);
+            }
+            start+=fit;
+            if(start==end&&start<text.size()){
+                if(text[start++]==L'\r'&&start<text.size()&&text[start]==L'\n')++start;
+            }
+            y+=lineHeight;
+        }
+        if(ok&&EndPage(dc)>0)ok=EndDoc(dc)>0;
+        else {AbortDoc(dc);ok=false;}
+    }
+    SelectObject(dc,previous);
+    DeleteObject(font);
+    DeleteDC(dc);
+    if(!ok)MessageBox(w,L"Could not print the page.",L"Print",MB_ICONWARNING);
+}
+
 void pageMenu(HWND w,POINT p){
     int cmd=trackPopup(w,p,{
         {40,L"",L""},{0,L"",L""},
         {-1,L"Save Page As...",L"Ctrl+S"},{-1,L"Select All",L"Ctrl+A"},
         {0,L"",L""},{41,L"Take Screenshot",L""},
         {-1,L"Move Section to Mini Window",L"Beta"},{0,L"",L""},
-        {-1,L"View Page Source",L"Ctrl+U"},{-1,L"Inspect",L"F12"},
+        {46,L"View Page Source",L"Ctrl+U"},{-1,L"Inspect",L"F12"},
         {0,L"",L""},{-1,L"Translate This Page",L""},
         {44,L"Site information and permissions",L""},
         {45,L"Simulate permission requests",L""},
@@ -222,6 +347,7 @@ void pageMenu(HWND w,POINT p){
     if(cmd==43) manageTools(w,p);
     if(cmd==44) appearance::site(w);
     if(cmd==45) permissions::simulate(w);
+    if(cmd==46) viewPageSource(w);
 }
 void linkMenu(HWND w,POINT p,std::wstring url){
     auto label=marks().contains(url)?L"Remove Bookmark":L"Bookmark Link";

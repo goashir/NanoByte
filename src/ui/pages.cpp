@@ -209,6 +209,7 @@ void drawPage(HWND w,HDC h){
             int end=right-px(id==21?134:65);
             text({x+px(52),line,end,r.bottom-(detail.empty()?0:px(20))},label,ink);
             if(!detail.empty()) text({x+px(52),cy,end,r.bottom-px(5)},detail,sub);
+            if(id==47) toggle(cy,pagePrintingEnabled);
             if(id==22||id==23||id==40) toggle(cy,id==40?net::offline():id==22?bookmarksBar:liveTitles);
             else if(id>=0){
                 if(id==21) text({end, line,right-px(40),r.bottom},appearance::provider(),accent);
@@ -237,6 +238,7 @@ void drawPage(HWND w,HDC h){
             if(group(1,L"General")){
                 link(21,L"Search engines",L"",L"Choose, add, edit or remove a provider");
                 link(23,L"Live tab titles",L"",L"Update the tab title as you type");
+                link(47,L"Enable page printing",L"",L"Allow Ctrl+P to print page text");
             }
             if(group(2,L"Appearance")){
                 link(30,L"Theme",L"",appearance::theme==0?L"Dark  /  Default":appearance::theme==1?L"Light":L"Auto  /  Follow Windows");
@@ -396,6 +398,7 @@ void pageClick(HWND w,int id,std::wstring value){
             appearance::apply(w);appearance::save();
         }
     }else if(id==32) library::simulate(w);
+    else if(id==47){pagePrintingEnabled=!pagePrintingEnabled;preferences(w);}
     else if(id==40) net::configure(!net::offline(),net::proxy());
     else if(id==41){
         POINT pt;GetCursorPos(&pt);

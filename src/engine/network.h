@@ -67,7 +67,8 @@ struct Page {
     std::atomic<Stage> stage=Stage::Queued;
     std::shared_ptr<TabCache> cache;
     std::wstring title,body,url,mime;
-    std::string bytes;
+    std::string bytes, source;
+    bool sourceLimited=false;
     bool truncated=false,failed=false;
     DWORD httpStatus=0;
     std::weak_ptr<web::Worker> worker;

@@ -50,6 +50,7 @@ struct Typography {
 };
 extern Typography typeface;
 std::filesystem::path profileRoot();
+inline bool pagePrintingEnabled=false;
 extern bool privateWindow,overflow,bookmarksBar,full,header,liveTitles;
 inline constexpr bool animations=true;
 extern WINDOWPLACEMENT previousPlacement;

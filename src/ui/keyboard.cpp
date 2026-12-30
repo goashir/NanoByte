@@ -33,6 +33,14 @@ bool scrollDocumentKey(HWND window,WPARAM key,bool backwards){
 void runLoop(HWND w){
     MSG m;
     while(GetMessage(&m,nullptr,0,0)>0){
+        wchar_t rootClass[32]{};
+        if(m.hwnd&&GetAncestor(m.hwnd,GA_ROOT)!=w&&
+           GetClassName(GetAncestor(m.hwnd,GA_ROOT),rootClass,32)&&
+           wcscmp(rootClass,L"NanoBytePageSource")==0){
+            TranslateMessage(&m);
+            DispatchMessage(&m);
+            continue;
+        }
         if(permissions::relay(w,m)) continue;
         tooltip::relay(w,m);
         if(drag::state.index>=0&&(m.message==WM_KEYDOWN||m.message==WM_SYSKEYDOWN)){
@@ -156,6 +164,8 @@ void runLoop(HWND w){
             case VK_OEM_PLUS: case VK_ADD: changeZoom(w,10); continue;
             case VK_OEM_MINUS: case VK_SUBTRACT: changeZoom(w,-10); continue;
             case '0': case VK_NUMPAD0: changeZoom(w,0); continue;
+            case 'U': if(!shift)viewPageSource(w); continue;
+            case 'P': if(!shift)printPage(w); continue;
             case 'D': bookmarkEditor(w); continue;
             case 'T': newTab(w,shift); continue;
             case 'W': case VK_F4: closeTab(w,active); session::save(w); continue;

@@ -374,6 +374,9 @@ void tickLoads(HWND w,web::Time now){
                 if(p.document&&p.document->meta.complete){
                     auto& doc=*p.document;
                     if(doc.meta.html){
+                        constexpr size_t sourceLimit=256*1024;
+                        p.sourceLimited=p.truncated||p.bytes.size()>sourceLimit;
+                        p.source.assign(p.bytes,0,sourceLimit);
                         doc.meta.limited|=p.truncated;
                         if(!doc.icon.empty())p.waitingIcon=net::requestIcon(t.response,doc.icon,t.privateMode);
                         requestEagerImages(t);

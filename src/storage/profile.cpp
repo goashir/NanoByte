@@ -127,6 +127,7 @@ void preferences(HWND w){
         std::ofstream out(markFile().parent_path()/L"preferences.txt");
         out<<engine<<' '<<bookmarksBar<<' '<<liveTitles;
         for(int i:order) out<<' '<<i;
+        out<<' '<<int(pagePrintingEnabled);
     }
 }
 void readPreferences(){
@@ -134,6 +135,9 @@ void readPreferences(){
     int n;
     if(in>>n>>bookmarksBar>>liveTitles) engine=std::clamp(n,0,2);
     std::vector<int> values;
-    while(in>>n&&n>=0&&n<8&&std::find(values.begin(),values.end(),n)==values.end()) values.push_back(n);
-    if(values.size()==8) order=values;
+    while(values.size()<8&&in>>n&&n>=0&&n<8&&std::find(values.begin(),values.end(),n)==values.end()) values.push_back(n);
+    if(values.size()==8){
+        order=values;
+        pagePrintingEnabled=bool(in>>n)&&n==1;
+    }
 }
