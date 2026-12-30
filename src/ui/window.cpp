@@ -140,6 +140,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         frozenCount=0; progress=1; KillTimer(w,2);
         follow=true; if(edit && wp!=SIZE_MINIMIZED){ layout(w); library::arrange(); } return 0;
     case WM_COMMAND:
+        if(handleFormEditorCommand(w,wp,lp))return 0;
         if(HIWORD(wp)==EN_SETFOCUS) permissions::dismiss();
         if(HIWORD(wp)==EN_SETFOCUS&&library::visible()){
             KillTimer(library::pane,82);
@@ -162,6 +163,11 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(HIWORD(wp)==EN_SETFOCUS||HIWORD(wp)==EN_KILLFOCUS){InvalidateRect(edit,nullptr,FALSE);refresh(w);}
         return 0;
     case WM_CTLCOLOREDIT:
+        if(isFormEditor((HWND)lp)){
+            SetTextColor((HDC)wp,RGB(32,29,38));
+            SetBkColor((HDC)wp,RGB(250,249,252));
+            return (LRESULT)GetStockObject(WHITE_BRUSH);
+        }
         SetTextColor((HDC)wp,appearance::color(RGB(240,235,255)));
         SetBkColor((HDC)wp,field);
         return (LRESULT)fieldBrush;
@@ -452,9 +458,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         ReleaseCapture();
         if(msg==WM_LBUTTONUP){
             int control=formControlAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
-            if(control>=0&&activateFormControl(control)){
-                InvalidateRect(w,nullptr,FALSE);
-                return 0;
+            if(control>=0){
+                if(activateFormControl(control)){
+                    InvalidateRect(w,nullptr,FALSE);
+                    return 0;
+                }
+                if(openFormEditor(w,control))return 0;
             }
         }
         if(id<0||id!=hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))) return 0;

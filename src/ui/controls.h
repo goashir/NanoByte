@@ -20,6 +20,10 @@ bool paintDocument(HWND,HDC,RECT,web::Document&);
 std::wstring documentLink(int,int);
 int formControlAt(int,int);
 bool activateFormControl(int);
+bool openFormEditor(HWND,int);
+bool handleFormEditorCommand(HWND,WPARAM,LPARAM);
+bool isFormEditor(HWND);
+void hideFormEditor(HWND);
 void drawNotice(HDC,int,int);
 
 struct MenuRow { int command; std::wstring name, shortcut; };

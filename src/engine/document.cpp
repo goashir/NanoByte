@@ -186,6 +186,7 @@ struct Tree {
         auto style=compute(writer,e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
+        Name inputValue{},inputPlaceholder{};
         if(name=="input"){
             const auto type=lower(attr(e,"type"));
             if(type=="hidden")return;
@@ -193,11 +194,16 @@ struct Tree {
             else if(type=="radio")item.control=Control::Radio;
             else if(type=="button"||type=="submit"||type=="reset")item.control=Control::Button;
             else item.control=Control::Text;
+            if(type=="password")item.flags|=Password;
+            inputValue=attr(e,"value");
+            inputPlaceholder=attr(e,"placeholder");
+            if(inputValue.empty()&&!inputPlaceholder.empty())item.placeholder=writer.put(wide(inputPlaceholder));
             if(item.control==Control::Radio)item.name=writer.put(wide(attr(e,"name")));
             if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked;
         }else if(name=="textarea")item.control=Control::TextArea;
         else if(name=="select")item.control=Control::Select;
         else if(name=="button")item.control=Control::Button;
+        if(item.control!=Control::None)item.controlId=writer.out.meta.count;
         if(item.flags&TableCell)
             item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"colspan"),1),1LL,64LL));
         ListCounter local{};
@@ -230,12 +236,13 @@ struct Tree {
             atStart=true;space=false;
         }
         if(name=="input"){
-            auto value=attr(e,"value");
-            if(value.empty())value=attr(e,"placeholder");
+            auto value=inputValue.empty()?inputPlaceholder:inputValue;
+            bool placeholder=inputValue.empty()&&!inputPlaceholder.empty();
             if(item.control==Control::Text&&value.size()<=4096){
                 auto rendered=wide(value);
                 if(lower(attr(e,"type"))=="password")std::fill(rendered.begin(),rendered.end(),L'\u2022');
                 Item text=item;text.kind=Kind::Text;text.text=writer.put(rendered);
+                if(placeholder){text.flags|=Placeholder;text.color=0xff85828a;}
                 if(text.text.length)writer.emit(text);
             }
         }

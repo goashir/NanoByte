@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace web {
@@ -17,7 +18,8 @@ enum class Kind : unsigned { Open,Close,Text,Break };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
-    AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,Checked=65536
+    AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
+    Checked=65536,Placeholder=131072,Password=262144
 };
 // No pointers, handles, native font objects or process-local IDs cross IPC.
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
@@ -29,10 +31,11 @@ struct Item {
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
-    Span font{},link{},text{},marker{},name{};
+    Span font{},link{},text{},marker{},name{},placeholder{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1;
     Control control=Control::None;
+    unsigned controlId=0;
 };
 struct Meta {
     unsigned html=0,complete=0,limited=0,count=0,used=0;
@@ -50,6 +53,7 @@ struct Document {
     Meta meta;
     std::wstring text,title,icon;
     std::vector<Item> items;
+    std::unordered_map<unsigned,std::wstring> formValues;
     std::shared_ptr<Layout> layout;
     std::shared_ptr<const Document> previousLayout;
     std::wstring_view read(Span span) const {

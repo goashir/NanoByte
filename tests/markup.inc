@@ -142,9 +142,11 @@ if(options.starts_with(L"--markup=")){
     auto forms=wait();
     extern bool checkFormControls(const web::Document&);
     extern bool checkFormControlInteraction(HWND,web::Document&);
+    extern bool checkFormTextEditing(HWND,web::Document&);
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!forms||!checkFormControls(*forms))return 150;
     if(!checkFormControlInteraction(w,*forms))return 152;
+    if(!checkFormTextEditing(w,*forms))return 153;
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!preview(dc,L"build/native-forms.png",px(680)))return 151;
     navigate(w,base+L"/lists");

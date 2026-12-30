@@ -130,6 +130,7 @@ struct Process final : Worker {
             item.size=std::clamp(item.size,6,128);
             item.columnSpan=std::clamp(item.columnSpan,1u,64u);
             if(item.control>Control::Button)item.control=Control::None;
+            if(item.controlId>=itemLimit)item.controlId=0;
             for(auto* size:{&item.width,&item.height,&item.minWidth,&item.maxWidth,&item.minHeight,&item.maxHeight}){
                 if(!std::isfinite(size->value)||size->unit>SizeUnit::ViewHeight)*size={};
                 else size->value=std::clamp(size->value,0.f,8192.f);
@@ -208,7 +209,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=8;
+    p->data->version=9;
     p->data->network=network;
     p->data->tab=tab;
     if(!network)std::copy(url.begin(),url.end(),p->data->url);
@@ -257,7 +258,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=8||!c->tab||c->url[32767]) return 3;
+    if(c->version!=9||!c->tab||c->url[32767]) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;
         size_t consumed=0;

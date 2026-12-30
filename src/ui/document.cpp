@@ -28,6 +28,10 @@ struct Graphics {
     }
 };
 Graphics graphics;
+HWND formEditor=nullptr;
+int formEditorItem=-1;
+Identity formEditorTab=0;
+bool syncingFormEditor=false,dirtyFormEditor=false;
 struct Run {DWRITE_TEXT_RANGE range;const Item* item;};
 struct Line {
     float x,y,height,width;
@@ -94,6 +98,42 @@ bool firstStrongRtl(std::wstring_view text,bool inherited){
     return inherited;
 }
 D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
+std::wstring displayText(const Document& doc,const Item& item){
+    auto value=doc.read(item.text);
+    if(item.control!=Control::Text)return std::wstring(value);
+    auto current=doc.formValues.find(item.controlId);
+    if(current==doc.formValues.end())return std::wstring(value);
+    if(item.flags&Password)return std::wstring(current->second.size(),L'\u2022');
+    if(current->second.empty()&&(item.flags&Placeholder)&&item.controlId<doc.items.size())
+        return std::wstring(doc.read(doc.items[item.controlId].placeholder));
+    return current->second;
+}
+Document* editingDocument(){
+    auto tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& candidate){return candidate.uid==formEditorTab;});
+    return tab==tabs.end()||!tab->response?nullptr:tab->response->document.get();
+}
+void finishFormEditor(HWND window){
+    auto doc=editingDocument();
+    if(doc&&dirtyFormEditor){
+        doc->layout.reset();
+        if(formEditorTab==tabs[active].uid)InvalidateRect(window,nullptr,FALSE);
+    }
+    dirtyFormEditor=false;
+    formEditorItem=-1;
+    formEditorTab=0;
+    if(formEditor&&IsWindow(formEditor))ShowWindow(formEditor,SW_HIDE);
+}
+LRESULT CALLBACK formEditProc(HWND child,UINT message,WPARAM wParam,LPARAM lParam,UINT_PTR,DWORD_PTR){
+    if(message==WM_MOUSEWHEEL||message==WM_MOUSEHWHEEL)
+        return SendMessage(GetParent(child),message,wParam,lParam);
+    if(message==WM_KEYDOWN&&(wParam==VK_RETURN||wParam==VK_ESCAPE)){
+        SetFocus(GetParent(child));
+        return 0;
+    }
+    if(message==WM_MOUSEMOVE&&full)cancelHide(GetParent(child));
+    return DefSubclassProc(child,message,wParam,lParam);
+}
+void positionFormEditor(const Tab& tab,const Layout& layout);
 }
 
 struct Layout {
@@ -140,7 +180,7 @@ struct Layout {
                     const auto& b=*spans[i].item;
                     same=a.kind==b.kind&&a.size==b.size&&a.color==b.color&&
                         (a.flags&appearance)==(b.flags&appearance)&&
-                        previous->read(a.text)==doc.read(b.text)&&previous->read(a.font)==doc.read(b.font);
+                        displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                 }
                 if(same){
                     line.layout=old.layout;
@@ -164,7 +204,11 @@ struct Layout {
                     if(style.flags&Bold)layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,range);
                     if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
-                    if(auto b=brush(style.color))layout->SetDrawingEffect(b,range);
+                    unsigned color=style.color;
+                    if((style.flags&Placeholder)&&style.controlId<doc.items.size())
+                        if(auto value=doc.formValues.find(style.controlId);value!=doc.formValues.end()&&!value->second.empty())
+                            color=doc.items[style.controlId].color;
+                    if(auto b=brush(color))layout->SetDrawingEffect(b,range);
                 }
                 DWRITE_TEXT_METRICS metrics{};
                 layout->GetMetrics(&metrics);
@@ -206,7 +250,8 @@ struct Layout {
             const auto& s=doc.items[index];
             if(s.kind==Kind::Text||s.kind==Kind::Break){
                 // Bound expansion even if a compromised child repeats a span.
-                auto piece=s.kind==Kind::Break?std::wstring_view(L"\n"):doc.read(s.text);
+                auto rendered=s.kind==Kind::Break?std::wstring(L"\n"):displayText(doc,s);
+                std::wstring_view piece=rendered;
                 if(piece.empty())continue;
                 used+=piece.size();
                 if(used>charLimit)break;
@@ -347,6 +392,22 @@ struct Layout {
         }
     }
 };
+namespace {
+void positionFormEditor(const Tab& tab,const Layout& layout){
+    if(!formEditor||!IsWindowVisible(formEditor)||formEditorTab!=tab.uid||formEditorItem<0)return;
+    auto& doc=*tab.response->document;
+    if(size_t(formEditorItem)>=doc.items.size())return;
+    const Box* target=nullptr;
+    for(const auto& box:layout.boxes)if(box.style==&doc.items[formEditorItem]){target=&box;break;}
+    if(!target)return;
+    int start=full?0:(header?px(bookmarksBar?128:96):0);
+    int x=int(std::lround(target->x*layout.scale));
+    int y=start+int(std::lround(target->y*layout.scale))-tab.viewport.offset;
+    int w=std::max(1,int(std::lround(target->width*layout.scale)));
+    int h=std::max(1,int(std::lround(target->height*layout.scale)));
+    SetWindowPos(formEditor,HWND_TOP,x,y,w,h,SWP_NOACTIVATE);
+}
+}
 }
 
 void releaseDocumentGraphics(){web::graphics={};}
@@ -429,6 +490,30 @@ bool checkFormControlInteraction(HWND window,web::Document& doc){
     InvalidateRect(window,nullptr,FALSE);
     return true;
 }
+bool checkFormTextEditing(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)
+        if(box.style->control==web::Control::Text&&!(box.style->flags&web::Password)){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
+                top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    auto index=int(field->style-doc.items.data());
+    auto controlId=doc.items[index].controlId;
+    if(formControlAt(point.x,point.y)!=index)return false;
+    auto coordinates=MAKELPARAM(point.x,point.y);
+    SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+    SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    if(!web::formEditor||GetFocus()!=web::formEditor)return false;
+    SetWindowText(web::formEditor,L"typed value");
+    auto changed=doc.formValues.find(controlId);
+    if(changed==doc.formValues.end()||changed->second!=L"typed value")return false;
+    SetWindowText(web::formEditor,L"nanobyte");
+    SetFocus(window);
+    auto restored=doc.formValues.find(controlId);
+    return restored!=doc.formValues.end()&&restored->second==L"nanobyte"&&doc.layout==nullptr;
+}
 bool checkViewportSizing(const web::Document& doc){
     if(!web::graphics.init())return false;
     auto measure=[&](float width,float height){
@@ -490,6 +575,8 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     // On wake, preserve the saved position while a short prefix is visible.
     int offset=std::min(view.limit,view.offset);
     if(doc.meta.complete)view.offset=offset;
+    if(web::formEditor&&web::formEditorTab!=tab.uid)hideFormEditor(window);
+    web::positionFormEditor(tab,*layout);
     dirty.top=std::max<LONG>(dirty.top,top);
     if(IsRectEmpty(&dirty))return true;
     POINT origin{};
@@ -544,7 +631,7 @@ int formControlAt(int x,int y){
     float horizontal=x/view.scale;
     for(const auto& box:view.boxes){
         auto control=box.style->control;
-        if((control==web::Control::Checkbox||control==web::Control::Radio)&&
+        if((control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Text)&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
             return int(box.style-doc->items.data());
     }
@@ -568,4 +655,76 @@ bool activateFormControl(int index){
             item.flags&=~web::Checked;
     control.flags|=web::Checked;
     return true;
+}
+bool openFormEditor(HWND window,int index){
+    auto& tab=tabs[active];
+    if(!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||!doc->layout||index<0||size_t(index)>=doc->items.size())return false;
+    auto& item=doc->items[index];
+    if(item.kind!=web::Kind::Open||item.control!=web::Control::Text)return false;
+    if(web::formEditor&&web::formEditorTab==tab.uid&&web::formEditorItem==index){SetFocus(web::formEditor);return true;}
+    if(web::formEditor&&GetFocus()==web::formEditor)SetFocus(window);
+    if(!web::formEditor){
+        web::formEditor=CreateWindowEx(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL|WS_TABSTOP,
+                                  0,0,1,1,window,nullptr,GetModuleHandle(nullptr),nullptr);
+        if(!web::formEditor)return false;
+        SetWindowSubclass(web::formEditor,web::formEditProc,2,0);
+        SendMessage(web::formEditor,WM_SETFONT,(WPARAM)ui,TRUE);
+    }
+    web::formEditorItem=index;
+    web::formEditorTab=tab.uid;
+    web::dirtyFormEditor=false;
+    std::wstring value;
+    if(auto existing=doc->formValues.find(item.controlId);existing!=doc->formValues.end())value=existing->second;
+    else if(!(item.flags&(web::Password|web::Placeholder)))
+        for(size_t i=size_t(index)+1;i<doc->items.size();++i){
+            const auto& text=doc->items[i];
+            if(text.kind==web::Kind::Close)break;
+            if(text.kind==web::Kind::Text&&text.controlId==item.controlId){value=doc->read(text.text);break;}
+        }
+    LONG_PTR style=GetWindowLongPtr(web::formEditor,GWL_STYLE);
+    if(item.flags&web::Password){
+        SetWindowLongPtr(web::formEditor,GWL_STYLE,style|ES_PASSWORD);
+        SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0x25cf,0);
+    }else{
+        SetWindowLongPtr(web::formEditor,GWL_STYLE,style&~ES_PASSWORD);
+        SendMessage(web::formEditor,EM_SETPASSWORDCHAR,0,0);
+    }
+    SendMessage(web::formEditor,EM_SETLIMITTEXT,4096,0);
+    web::syncingFormEditor=true;
+    SetWindowText(web::formEditor,value.c_str());
+    web::syncingFormEditor=false;
+    web::positionFormEditor(tab,*doc->layout);
+    ShowWindow(web::formEditor,SW_SHOW);
+    SetFocus(web::formEditor);
+    SendMessage(web::formEditor,EM_SETSEL,value.size(),value.size());
+    return true;
+}
+bool handleFormEditorCommand(HWND window,WPARAM wParam,LPARAM lParam){
+    if(!web::formEditor||reinterpret_cast<HWND>(lParam)!=web::formEditor)return false;
+    auto notification=HIWORD(wParam);
+    if(notification==EN_CHANGE&&!web::syncingFormEditor){
+        auto doc=web::editingDocument();
+        if(doc&&web::formEditorItem>=0&&size_t(web::formEditorItem)<doc->items.size()){
+            auto controlId=doc->items[web::formEditorItem].controlId;
+            auto length=std::clamp(GetWindowTextLength(web::formEditor),0,4096);
+            std::wstring value(size_t(length)+1,L'\0');
+            GetWindowText(web::formEditor,value.data(),length+1);
+            value.resize(length);
+            if(doc->formValues[controlId]!=value){
+                doc->formValues[controlId]=std::move(value);
+                web::dirtyFormEditor=true;
+            }
+        }
+        return true;
+    }
+    if(notification==EN_KILLFOCUS){web::finishFormEditor(window);return true;}
+    return false;
+}
+bool isFormEditor(HWND window){return web::formEditor&&window==web::formEditor;}
+void hideFormEditor(HWND window){
+    if(!web::formEditor||!IsWindowVisible(web::formEditor))return;
+    if(GetFocus()==web::formEditor)SetFocus(window);
+    else web::finishFormEditor(window);
 }
