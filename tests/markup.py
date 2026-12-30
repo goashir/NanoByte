@@ -90,7 +90,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<input type=checkbox checked><input type=radio name=choice checked>'
                     '<input type=radio name=choice>'
                     '<textarea>first line\nsecond line</textarea>'
-                    '<select><option>Red<option selected>Blue</select>'
+                    '<select><option value=red>Red<option value=blue selected>Blue</select>'
                     '<button>Send</button><textarea></textarea></form></html>').encode()
         elif self.path == '/logical':
             body = ('<style>'

@@ -20,6 +20,8 @@ bool paintDocument(HWND,HDC,RECT,web::Document&);
 std::wstring documentLink(int,int);
 int formControlAt(int,int);
 bool activateFormControl(int);
+bool openSelectMenu(HWND,int,int,int);
+bool selectFormOption(int,int);
 bool openFormEditor(HWND,int);
 bool handleFormEditorCommand(HWND,WPARAM,LPARAM);
 bool isFormEditor(HWND);

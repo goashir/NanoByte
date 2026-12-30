@@ -142,6 +142,7 @@ if(options.starts_with(L"--markup=")){
     auto forms=wait();
     extern bool checkFormControls(const web::Document&);
     extern bool checkFormControlInteraction(HWND,web::Document&);
+    extern bool checkFormSelectInteraction(HWND,web::Document&);
     extern bool checkFormTextEditing(HWND,web::Document&);
     extern bool checkFormTextareaEditing(HWND,web::Document&);
     extern bool checkEmptyFormTextareaEditing(HWND,web::Document&);
@@ -149,6 +150,8 @@ if(options.starts_with(L"--markup=")){
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!forms||!checkFormControls(*forms))return 150;
     if(!checkFormControlInteraction(w,*forms))return 152;
+    if(!checkFormSelectInteraction(w,*forms))return 157;
+    paintContent(w,dc,{0,px(96),width,px(680)});
     if(!checkFormTextEditing(w,*forms))return 153;
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!checkFormTextareaEditing(w,*forms))return 154;

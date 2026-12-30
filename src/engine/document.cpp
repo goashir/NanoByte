@@ -80,6 +80,30 @@ Name tag(Element* element){
     auto value=lxb_dom_element_local_name(element,&n);
     return str(value,n);
 }
+void appendOptionText(lxb_dom_node_t* node,std::string& value){
+    if(!node)return;
+    if(node->type==LXB_DOM_NODE_TYPE_TEXT){
+        auto& data=lxb_dom_interface_character_data(node)->data;
+        value.append(str(data.data,data.length));
+        return;
+    }
+    for(auto child=node->first_child;child;child=child->next)appendOptionText(child,value);
+}
+std::string optionLabel(lxb_dom_node_t* option){
+    std::string raw,result;
+    appendOptionText(option,raw);
+    bool pendingSpace=false;
+    for(unsigned char c:raw){
+        if(c==' '||c=='\t'||c=='\r'||c=='\n'||c=='\f'){
+            pendingSpace=!result.empty();
+            continue;
+        }
+        if(pendingSpace)result+=' ';
+        pendingSpace=false;
+        result+=char(c);
+    }
+    return result;
+}
 bool relContains(Element* e,Name name){
     auto rel=lower(attr(e,"rel"));
     Name remaining=rel;
@@ -253,17 +277,44 @@ struct Tree {
             }
         }
         if(name=="select"){
-            lxb_dom_node_t* first=nullptr;
-            lxb_dom_node_t* chosen=nullptr;
+            std::vector<lxb_dom_node_t*> options;
             for(auto child=node->first_child;child;child=child->next){
-                if(child->type!=LXB_DOM_NODE_TYPE_ELEMENT||child->local_name!=LXB_TAG_OPTION)continue;
-                if(!first)first=child;
-                auto option=lxb_dom_interface_element(child);
-                if(lxb_dom_element_has_attribute(option,bytes("selected"),8)){chosen=child;break;}
+                if(child->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
+                auto childTag=tag(lxb_dom_interface_element(child));
+                if(childTag=="option")options.push_back(child);
+                else if(childTag=="optgroup")for(auto option=child->first_child;option;option=option->next)
+                    if(option->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(option))=="option")
+                        options.push_back(option);
             }
-            if(!chosen)chosen=first;
-            if(chosen)for(auto child=chosen->first_child;child&&!m.limited;child=child->next)
-                walk(child,item,depth+1,list);
+            size_t chosen=0;
+            bool selected=false;
+            for(size_t i=0;i<options.size();++i){
+                auto option=lxb_dom_interface_element(options[i]);
+                if(lxb_dom_element_has_attribute(option,bytes("selected"),8)){chosen=i;selected=true;break;}
+            }
+            Span selectedLabel{};
+            for(size_t i=0;i<options.size()&&!m.limited;++i){
+                auto option=lxb_dom_interface_element(options[i]);
+                auto label=optionLabel(options[i]);
+                auto value=lxb_dom_element_has_attribute(option,bytes("value"),5)?attr(option,"value"):Name(label);
+                Item entry=item;
+                entry.kind=Kind::Text;
+                entry.flags|=SelectOption;
+                entry.text=writer.put(wide(label));
+                entry.optionValue=writer.put(wide(value));
+                if(i==chosen){entry.flags|=Checked;selectedLabel=entry.text;}
+                writer.emit(entry);
+            }
+            if(!options.empty()&&!selected)chosen=0;
+            if(!selectedLabel.length&&!options.empty()&&chosen<options.size())
+                selectedLabel=writer.put(wide(optionLabel(options[chosen])));
+            if(selectedLabel.length){
+                Item visible=item;
+                visible.kind=Kind::Text;
+                visible.text=selectedLabel;
+                writer.emit(visible);
+                atStart=false;space=false;
+            }
         }else for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1,list);
         if(name=="textarea"&&!m.limited){
             bool hasText=false;

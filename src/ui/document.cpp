@@ -102,6 +102,15 @@ bool firstStrongRtl(std::wstring_view text,bool inherited){
 D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
 std::wstring displayText(const Document& doc,const Item& item){
     auto value=doc.read(item.text);
+    if(item.control==Control::Select&&!(item.flags&SelectOption)){
+        auto current=doc.formSelections.find(item.controlId);
+        if(current!=doc.formSelections.end()&&current->second<doc.items.size()){
+            const auto& option=doc.items[current->second];
+            if(option.control==Control::Select&&(option.flags&SelectOption)&&option.controlId==item.controlId)
+                return std::wstring(doc.read(option.text));
+        }
+        return std::wstring(value);
+    }
     if(item.control!=Control::Text)return std::wstring(value);
     auto current=doc.formValues.find(item.controlId);
     if(current==doc.formValues.end())return std::wstring(value);
@@ -253,6 +262,7 @@ struct Layout {
         for(size_t index=0;index<doc.items.size();++index){
             const auto& s=doc.items[index];
             if(s.kind==Kind::Text||s.kind==Kind::Break){
+                if(s.flags&SelectOption)continue;
                 if(s.control==Control::TextArea){
                     auto current=doc.formValues.find(s.controlId);
                     if(current!=doc.formValues.end()){
@@ -451,7 +461,7 @@ bool checkFormControls(const web::Document& doc){
     if(controls.size()!=9)return false;
     auto hasText=[&](std::wstring_view value){
         return std::any_of(doc.items.begin(),doc.items.end(),[&](const auto& item){
-            return item.kind==web::Kind::Text&&doc.read(item.text)==value;
+            return item.kind==web::Kind::Text&&!(item.flags&web::SelectOption)&&doc.read(item.text)==value;
         });
     };
     return controls[0]->style->control==web::Control::Text&&controls[0]->width==220&&hasText(L"nanobyte")&&
@@ -463,6 +473,34 @@ bool checkFormControls(const web::Document& doc){
            controls[6]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
            controls[7]->style->control==web::Control::Button&&hasText(L"Send")&&
            controls[8]->style->control==web::Control::TextArea;
+}
+bool checkFormSelectInteraction(HWND,web::Document& doc){
+    int selectIndex=-1,red=-1,blue=-1;
+    const web::Item* visible=nullptr;
+    for(unsigned i=0;i<doc.items.size();++i){
+        const auto& item=doc.items[i];
+        if(item.kind==web::Kind::Open&&item.control==web::Control::Select)selectIndex=int(i);
+        if(item.kind==web::Kind::Text&&item.control==web::Control::Select){
+            if(item.flags&web::SelectOption){
+                auto label=doc.read(item.text);
+                if(label==L"Red"&&doc.read(item.optionValue)==L"red")red=int(i);
+                if(label==L"Blue"&&doc.read(item.optionValue)==L"blue"&&(item.flags&web::Checked))blue=int(i);
+            }else visible=&item;
+        }
+    }
+    if(selectIndex<0||red<0||blue<0||!visible||web::displayText(doc,*visible)!=L"Blue")return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)if(box.style==&doc.items[selectIndex]){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    int x=int(std::lround((field->x+field->width*.5f)*doc.layout->scale));
+    int y=top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset;
+    if(formControlAt(x,y)!=selectIndex)return false;
+    if(!selectFormOption(selectIndex,red)||doc.layout||web::displayText(doc,*visible)!=L"Red"||
+       !(doc.items[red].flags&web::Checked)||(doc.items[blue].flags&web::Checked))return false;
+    if(!selectFormOption(selectIndex,blue)||doc.layout||web::displayText(doc,*visible)!=L"Blue"||
+       !(doc.items[blue].flags&web::Checked)||(doc.items[red].flags&web::Checked))return false;
+    return true;
 }
 bool checkFormControlInteraction(HWND window,web::Document& doc){
     if(!doc.layout)return false;
@@ -709,12 +747,70 @@ int formControlAt(int x,int y){
     float horizontal=x/view.scale;
     for(const auto& box:view.boxes){
         auto control=box.style->control;
-        if((control==web::Control::Checkbox||control==web::Control::Radio||
+        if((control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea)&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
             return int(box.style-doc->items.data());
     }
     return -1;
+}
+bool selectFormOption(int selectIndex,int optionIndex){
+    auto& tab=tabs[active];
+    if(!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||selectIndex<0||optionIndex<0||size_t(selectIndex)>=doc->items.size()||
+       size_t(optionIndex)>=doc->items.size())return false;
+    const auto& select=doc->items[selectIndex];
+    const auto& option=doc->items[optionIndex];
+    if(select.kind!=web::Kind::Open||select.control!=web::Control::Select||
+       option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=select.controlId)return false;
+    auto current=doc->formSelections.find(select.controlId);
+    if(current!=doc->formSelections.end()&&current->second==unsigned(optionIndex))return true;
+    for(size_t i=0;i<doc->items.size();++i){
+        auto& candidate=doc->items[i];
+        if(candidate.control==web::Control::Select&&(candidate.flags&web::SelectOption)&&candidate.controlId==select.controlId){
+            if(int(i)==optionIndex)candidate.flags|=web::Checked;
+            else candidate.flags&=~web::Checked;
+        }
+    }
+    doc->formSelections[select.controlId]=unsigned(optionIndex);
+    doc->layout.reset();
+    return true;
+}
+bool openSelectMenu(HWND window,int selectIndex,int x,int y){
+    auto& tab=tabs[active];
+    if(!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||selectIndex<0||size_t(selectIndex)>=doc->items.size())return false;
+    const auto& select=doc->items[selectIndex];
+    if(select.kind!=web::Kind::Open||select.control!=web::Control::Select)return false;
+    std::vector<unsigned> options;
+    unsigned selected=std::numeric_limits<unsigned>::max();
+    if(auto current=doc->formSelections.find(select.controlId);current!=doc->formSelections.end())selected=current->second;
+    for(unsigned i=0;i<doc->items.size();++i){
+        const auto& item=doc->items[i];
+        if(item.control!=web::Control::Select||!(item.flags&web::SelectOption)||item.controlId!=select.controlId)continue;
+        options.push_back(i);
+        if(selected==std::numeric_limits<unsigned>::max()&&(item.flags&web::Checked))selected=i;
+    }
+    if(options.empty())return false;
+    std::vector<MenuRow> rows;
+    constexpr size_t visibleLimit=24;
+    auto count=std::min(options.size(),visibleLimit);
+    rows.reserve(count+(options.size()>count));
+    for(size_t i=0;i<count;++i){
+        auto index=options[i];
+        auto label=std::wstring(doc->read(doc->items[index].text));
+        if(label.size()>130)label=label.substr(0,127)+L"...";
+        rows.push_back({int(index+1),index==selected?L"\u2713  "+label:L"    "+label,L""});
+    }
+    if(options.size()>count)rows.push_back({-1,L"More options are outside this preview",L""});
+    POINT anchor{x,y};
+    ClientToScreen(window,&anchor);
+    auto command=trackPopup(window,anchor,std::move(rows),230);
+    if(command>0)selectFormOption(selectIndex,command-1);
+    if(command>0)InvalidateRect(window,nullptr,FALSE);
+    return true;
 }
 bool activateFormControl(int index){
     auto& tab=tabs[active];
