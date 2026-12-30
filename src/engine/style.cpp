@@ -590,9 +590,14 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(colon==condition.npos)return false;
     auto property=lower(trim(condition.substr(0,colon)));
     auto value=lower(trim(condition.substr(colon+1)));
-    if(property!="display")return false;
-    return value=="block"||value=="inline"||value=="inline-block"||value=="list-item"||
-           value=="none"||value=="contents";
+    if(property=="display")
+        return value=="block"||value=="inline"||value=="inline-block"||value=="list-item"||
+               value=="none"||value=="contents";
+    static constexpr Name lengths[]={"width","height","min-width","max-width","min-height","max-height",
+                                     "inline-size","block-size","min-inline-size","max-inline-size",
+                                     "min-block-size","max-block-size"};
+    if(std::find(std::begin(lengths),std::end(lengths),property)==std::end(lengths))return false;
+    return value=="inherit"||boxLength(value,16).has_value();
 }
 void indexRuleList(Writer& writer,lxb_css_rule_list_t* list,size_t& order,
                    const std::wstring* base,unsigned depth=0){
