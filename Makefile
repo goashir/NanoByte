@@ -1,10 +1,10 @@
 CXX := g++.exe
 DEPS := build/deps/install
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DNTDDI_VERSION=0x0A000003
 CXXFLAGS += -isystem build/deps/quic -DCURL_STATICLIB -DLEXBOR_STATIC -isystem $(DEPS)/include
 LDLIBS := -luserenv -ladvapi32 -lcrypt32 -lwinhttp -lpsapi -lshell32 -lole32 -luuid -lcomdlg32 -ldwmapi -lgdiplus -lgdi32 -lcomctl32
 LDLIBS += -lnormaliz -lbcrypt -lsecur32 -lws2_32 -liphlpapi -lshlwapi
-LDLIBS += -ldwrite -ld2d1 -lwindowscodecs
+LDLIBS += -ldwrite -ld2d1 -ld3d11 -ldxgi -lwindowscodecs
 LDFLAGS := -static -s -municode
 ifeq ($(MODE),test)
     CXXFLAGS += -DBROWSER_SMOKE_TEST

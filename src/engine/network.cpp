@@ -248,7 +248,7 @@ bool Response::read(char* buffer,DWORD capacity,DWORD& bytes){
 namespace {
 bool imageMedia(std::wstring_view media){
     return media==L"image/png"||media==L"image/jpeg"||media==L"image/gif"||
-           media==L"image/webp"||media==L"image/avif";
+           media==L"image/webp"||media==L"image/avif"||media==L"image/svg+xml";
 }
 void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation,bool css=false,
              const std::wstring& method=L"GET",std::string_view requestBody={}){
@@ -430,7 +430,10 @@ void receiveImage(Page& page,const Work& work){
        !resource.bytes.empty()&&resource.bytes.size()<=web::imageLimit&&
        imageMedia(media)){
         auto result=std::make_shared<web::ImageData>();
-        if(web::decodeImage(resource.bytes.data(),unsigned(resource.bytes.size()),*result))decoded=std::move(result);
+        bool ok=media==L"image/svg+xml"?
+            web::decodeSvgImage(resource.bytes.data(),unsigned(resource.bytes.size()),*result):
+            web::decodeImage(resource.bytes.data(),unsigned(resource.bytes.size()),*result);
+        if(ok)decoded=std::move(result);
     }
     std::lock_guard lock(page.imageGuard);
     if(work.imageSlot<page.images.size()){
