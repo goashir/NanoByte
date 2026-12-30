@@ -580,6 +580,7 @@ struct Layout {
                 const auto& item=*run.item;
                 mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
                 mix(item.size);mix(effectiveColor(owner,item));mix(item.flags&appearance);
+                mix(item.strikeThrough);
                 mix(std::hash<std::wstring>{}(displayText(owner,item)));
                 mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
             }
@@ -623,6 +624,7 @@ struct Layout {
                             a.kind!=Kind::Image&&b.kind!=Kind::Image&&a.kind==b.kind&&a.size==b.size&&
                             effectiveColor(*previous,a)==effectiveColor(doc,b)&&
                             (a.flags&appearance)==(b.flags&appearance)&&
+                            a.strikeThrough==b.strikeThrough&&
                             displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                     }
                     if(same){
@@ -657,6 +659,7 @@ struct Layout {
                     if(style.flags&Bold)layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,range);
                     if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
+                    if(style.strikeThrough)layout->SetStrikethrough(TRUE,range);
                     unsigned color=style.color;
                     if((style.flags&Placeholder)&&style.controlId<doc.items.size())
                         if(auto value=doc.formValues.find(style.domNodeId);value!=doc.formValues.end()&&!value->second.empty())
