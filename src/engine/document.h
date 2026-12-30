@@ -20,7 +20,7 @@ constexpr unsigned gradientStopLimit=8;
 struct Span { unsigned start=0,length=0;bool operator==(const Span&) const=default; };
 enum class DomNodeKind : std::uint8_t { Element,Text,Document,Other };
 struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0;DomNodeKind kind=DomNodeKind::Other;DomNodeId previousSibling=0; };
-enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Reordered,Updated };
+enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Reordered,TextChanged,AttributesChanged,Updated };
 struct DomMutation {
     DomMutationKind kind=DomMutationKind::Inserted;
     DomNodeId node=0,oldParent=0,newParent=0,oldPreviousSibling=0,newPreviousSibling=0;

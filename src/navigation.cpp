@@ -47,7 +47,12 @@ void adoptDocument(net::Page& page,web::Document update){
                         update.domMutations.push_back({web::DomMutationKind::Reordered,node.id,node.parent,node.parent,previous->previousSibling,node.previousSibling});
                 }
                 if(previous->fingerprint!=node.fingerprint)
-                    update.domMutations.push_back({web::DomMutationKind::Updated,node.id,node.parent,node.parent});
+                    update.domMutations.push_back({
+                        previous->kind==web::DomNodeKind::Text&&node.kind==web::DomNodeKind::Text
+                            ?web::DomMutationKind::TextChanged
+                            :previous->kind==web::DomNodeKind::Element&&node.kind==web::DomNodeKind::Element
+                                ?web::DomMutationKind::AttributesChanged:web::DomMutationKind::Updated,
+                        node.id,node.parent,node.parent});
             }
         }
         for(const auto& node:old->domNodes)if(node.id&&!update.domNode(node.id))

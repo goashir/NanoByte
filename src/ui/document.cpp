@@ -1429,6 +1429,8 @@ void invalidateDocumentUpdate(HWND window,const web::Document& doc){
     case web::DomMutationKind::Removed:consider(mutation.oldParent);break;
     case web::DomMutationKind::Reparented:consider(mutation.oldParent);consider(mutation.newParent);break;
     case web::DomMutationKind::Reordered:consider(mutation.oldParent);break;
+    case web::DomMutationKind::TextChanged:
+    case web::DomMutationKind::AttributesChanged:
     case web::DomMutationKind::Updated:consider(mutation.node);break;
     }
     if(!std::isfinite(first)){
