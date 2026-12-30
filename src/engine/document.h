@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace web {
+using DomNodeId=std::uint32_t;
 constexpr unsigned htmlLimit=1024*1024, textLimit=64*1024, iconLimit=256*1024, imageLimit=4*1024*1024;
 constexpr unsigned sheetLimit=16, sheetBytes=128*1024, domDepthLimit=160, domNodeLimit=50000;
 constexpr unsigned stylesheetBudget=sheetLimit*sheetBytes;
@@ -37,7 +38,7 @@ struct BoxLength { float value=0; SizeUnit unit=SizeUnit::Auto; };
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 struct Item {
     Kind kind=Kind::Text;
-    std::uint32_t domNodeId=0;
+    DomNodeId domNodeId=0;
     unsigned flags=0,color=0xff202124,background=0,borderColor=0xff202124;
     ObjectFit objectFit=ObjectFit::Fill;
     float objectPositionX=.5f,objectPositionY=.5f;
@@ -89,8 +90,9 @@ struct Document {
     Meta meta;
     std::wstring text,title,icon;
     std::vector<Item> items;
-    std::unordered_map<unsigned,std::wstring> formValues;
-    std::unordered_map<unsigned,unsigned> formSelections;
+    std::unordered_map<DomNodeId,std::wstring> formValues;
+    // Both the select key and selected option value use stable DOM node IDs.
+    std::unordered_map<DomNodeId,DomNodeId> formSelections;
     std::unordered_map<std::wstring,std::shared_ptr<const ImageData>> images;
     unsigned focusedControl=~0u;
     unsigned focusedLink=0;

@@ -130,16 +130,15 @@ std::wstring displayText(const Document& doc,const Item& item){
             }
             return selected;
         }
-        auto current=doc.formSelections.find(item.controlId);
-        if(current!=doc.formSelections.end()&&current->second<doc.items.size()){
-            const auto& option=doc.items[current->second];
-            if(option.control==Control::Select&&(option.flags&SelectOption)&&option.controlId==item.controlId)
+        auto current=doc.formSelections.find(item.domNodeId);
+        if(current!=doc.formSelections.end())for(const auto& option:doc.items)
+            if(option.domNodeId==current->second&&option.control==Control::Select&&
+               (option.flags&SelectOption)&&option.controlId==item.controlId)
                 return std::wstring(doc.read(option.text));
-        }
         return std::wstring(value);
     }
     if(item.control!=Control::Text)return std::wstring(value);
-    auto current=doc.formValues.find(item.controlId);
+    auto current=doc.formValues.find(item.domNodeId);
     if(current==doc.formValues.end())return std::wstring(value);
     if(item.flags&Password)return std::wstring(current->second.size(),L'\u2022');
     if(current->second.empty()&&(item.flags&Placeholder)&&item.controlId<doc.items.size())
@@ -167,7 +166,7 @@ RangeState rangeParameters(const Document& doc,const Item& item){
         state.step=increment>0&&std::isfinite(increment)?increment:1;
     }else if(::parseFiniteNumber(stepText,value)&&value>0)state.step=value;
     double current=std::lerp(state.minimum,state.maximum,.5);
-    if(auto stored=doc.formValues.find(item.controlId);stored!=doc.formValues.end()){
+    if(auto stored=doc.formValues.find(item.domNodeId);stored!=doc.formValues.end()){
         if(::parseFiniteNumber(stored->second,value))current=value;
     }else if((item.flags&HasValue)&&::parseFiniteNumber(doc.read(item.value),value))current=value;
     current=std::clamp(current,state.minimum,state.maximum);
@@ -535,7 +534,7 @@ struct Layout {
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
                     unsigned color=style.color;
                     if((style.flags&Placeholder)&&style.controlId<doc.items.size())
-                        if(auto value=doc.formValues.find(style.controlId);value!=doc.formValues.end()&&!value->second.empty())
+                        if(auto value=doc.formValues.find(style.domNodeId);value!=doc.formValues.end()&&!value->second.empty())
                             color=doc.items[style.controlId].color;
                     if(auto b=brush(color))layout->SetDrawingEffect(b,range);
                 }
@@ -624,7 +623,7 @@ struct Layout {
             if(s.kind==Kind::Text||s.kind==Kind::Break){
                 if(s.flags&SelectOption)continue;
                 if(s.control==Control::TextArea){
-                    auto current=doc.formValues.find(s.controlId);
+                    auto current=doc.formValues.find(s.domNodeId);
                     if(current!=doc.formValues.end()){
                         if(!replacedTextareas.insert(s.controlId).second)continue;
                         if(current->second.empty())continue;
@@ -955,9 +954,9 @@ bool setRangeValue(Document& doc,const Item& item,double value){
     }
     value=std::clamp(value,state.minimum,state.maximum);
     auto text=rangeNumberText(value);
-    auto stored=doc.formValues.find(item.controlId);
+    auto stored=doc.formValues.find(item.domNodeId);
     if(stored!=doc.formValues.end()&&stored->second==text)return false;
-    doc.formValues[item.controlId]=std::move(text);
+    doc.formValues[item.domNodeId]=std::move(text);
     return true;
 }
 }
@@ -1111,18 +1110,18 @@ bool checkFormTextEditing(HWND window,web::Document& doc){
     POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
                 top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
     auto index=int(field->style-doc.items.data());
-    auto controlId=doc.items[index].controlId;
+    auto nodeId=doc.items[index].domNodeId;
     if(formControlAt(point.x,point.y)!=index)return false;
     auto coordinates=MAKELPARAM(point.x,point.y);
     SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
     SendMessage(window,WM_LBUTTONUP,0,coordinates);
     if(!web::formEditor||GetFocus()!=web::formEditor)return false;
     SetWindowText(web::formEditor,L"typed value");
-    auto changed=doc.formValues.find(controlId);
+    auto changed=doc.formValues.find(nodeId);
     if(changed==doc.formValues.end()||changed->second!=L"typed value")return false;
     SetWindowText(web::formEditor,L"nanobyte");
     SetFocus(window);
-    auto restored=doc.formValues.find(controlId);
+    auto restored=doc.formValues.find(nodeId);
     return restored!=doc.formValues.end()&&restored->second==L"nanobyte"&&doc.layout==nullptr;
 }
 bool checkFormTextareaEditing(HWND window,web::Document& doc){
@@ -1135,7 +1134,7 @@ bool checkFormTextareaEditing(HWND window,web::Document& doc){
     POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
                 top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
     auto index=int(field->style-doc.items.data());
-    auto controlId=doc.items[index].controlId;
+    auto nodeId=doc.items[index].domNodeId;
     if(formControlAt(point.x,point.y)!=index)return false;
     auto coordinates=MAKELPARAM(point.x,point.y);
     SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
@@ -1147,10 +1146,10 @@ bool checkFormTextareaEditing(HWND window,web::Document& doc){
     if(std::wstring_view(initial).find(L"first line")==std::wstring_view::npos)return false;
     constexpr wchar_t edited[]=L"typed first\r\ntyped second";
     SetWindowText(web::formEditor,edited);
-    auto changed=doc.formValues.find(controlId);
+    auto changed=doc.formValues.find(nodeId);
     if(changed==doc.formValues.end()||changed->second!=edited)return false;
     SetFocus(window);
-    auto restored=doc.formValues.find(controlId);
+    auto restored=doc.formValues.find(nodeId);
     return restored!=doc.formValues.end()&&restored->second==edited&&doc.layout==nullptr;
 }
 bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
@@ -1163,7 +1162,7 @@ bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
     POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
                 top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
     auto index=int(field->style-doc.items.data());
-    auto controlId=doc.items[index].controlId;
+    auto nodeId=doc.items[index].domNodeId;
     if(formControlAt(point.x,point.y)!=index)return false;
     auto coordinates=MAKELPARAM(point.x,point.y);
     SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
@@ -1172,15 +1171,18 @@ bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
     constexpr wchar_t edited[]=L"empty area";
     SetWindowText(web::formEditor,edited);
     SetFocus(window);
-    auto value=doc.formValues.find(controlId);
+    auto value=doc.formValues.find(nodeId);
     return value!=doc.formValues.end()&&value->second==edited&&doc.layout==nullptr;
 }
 bool checkFormTextareaRendered(const web::Document& doc){
     if(!doc.layout)return false;
     unsigned controlId=std::numeric_limits<unsigned>::max();
-    for(const auto& item:doc.items)
-        if(item.kind==web::Kind::Open&&item.control==web::Control::TextArea)controlId=item.controlId;
-    auto value=doc.formValues.find(controlId);
+    web::DomNodeId nodeId=0;
+    for(const auto& item:doc.items)if(item.kind==web::Kind::Open&&item.control==web::Control::TextArea){
+        controlId=item.controlId;
+        nodeId=item.domNodeId;
+    }
+    auto value=doc.formValues.find(nodeId);
     if(value==doc.formValues.end())return false;
     for(const auto& line:doc.layout->lines)for(const auto& run:line.runs)
         if(run.item->controlId==controlId&&run.range.length==value->second.size())return true;
@@ -1803,17 +1805,15 @@ bool moveSelectSelection(web::Document& doc,int index,WPARAM key){
         if(!(option.flags&web::Disabled))enabled.push_back(i);
     }
     if(enabled.empty())return true;
-    unsigned current=~0u;
-    if(auto value=doc.formSelections.find(select.controlId);value!=doc.formSelections.end())current=value->second;
-    if(std::find(options.begin(),options.end(),current)==options.end()){
-        current=~0u;
-        for(auto option:options)if(doc.items[option].flags&web::Checked){current=option;break;}
-    }
+    web::DomNodeId current=0;
+    if(auto value=doc.formSelections.find(select.domNodeId);value!=doc.formSelections.end())current=value->second;
+    auto currentAt=std::find_if(options.begin(),options.end(),[&](unsigned option){return doc.items[option].domNodeId==current;});
+    if(currentAt==options.end())for(auto option=options.begin();option!=options.end();++option)
+        if(doc.items[*option].flags&web::Checked){currentAt=option;break;}
     int target=-1;
     if(home)target=int(enabled.front());
     else if(end)target=int(enabled.back());
     else{
-        auto currentAt=std::find(options.begin(),options.end(),current);
         if(currentAt==options.end())target=int(step<0?enabled.back():enabled.front());
         else{
             int position=int(currentAt-options.begin());
@@ -2081,15 +2081,15 @@ bool numberWithinConstraints(const web::Document& doc,const web::Item& field,dou
 }
 std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
     if(field.control==web::Control::Text){
-        if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
+        if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
         return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
     }
     if(field.control==web::Control::Range){
-        if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
+        if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
         return std::to_wstring(web::rangeState(doc,field).value);
     }
     if(field.control==web::Control::TextArea){
-        if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
+        if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
         std::wstring value;
         for(size_t i=index+1;i<doc.items.size();++i){
             const auto& child=doc.items[i];
@@ -2105,13 +2105,13 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
         return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"on";
     }
     if(field.control==web::Control::Select){
-        unsigned selected=std::numeric_limits<unsigned>::max();
-        if(auto value=doc.formSelections.find(field.controlId);value!=doc.formSelections.end())selected=value->second;
+        web::DomNodeId selected=0;
+        if(auto value=doc.formSelections.find(field.domNodeId);value!=doc.formSelections.end())selected=value->second;
         for(unsigned i=0;i<doc.items.size();++i){
             const auto& option=doc.items[i];
             if(option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=field.controlId)continue;
             if(!(option.flags&web::Disabled)&&
-               (selected==i||(selected==std::numeric_limits<unsigned>::max()&&(option.flags&web::Checked))))
+               (selected==option.domNodeId||(!selected&&(option.flags&web::Checked))))
                 return std::wstring(doc.read(option.optionValue));
         }
         return {};
@@ -2158,7 +2158,7 @@ int invalidFormField(const web::Document& doc,unsigned formId){
                 value=std::move(normalized);
             }
             if((field.flags&web::Required)&&value.empty())return int(i);
-            if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId))return int(i);
+            if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.domNodeId))return int(i);
         }else if(field.control==web::Control::Select&&(field.flags&web::Required)){
             bool selected=false;
             for(const auto& option:doc.items)
@@ -2252,7 +2252,7 @@ bool submitForm(HWND window,int submitIndex){
             const auto& field=doc.items[invalid];
             auto value=formFieldValue(doc,field,invalid);
             bool tooShort=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
-                          !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId);
+                          !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.domNodeId);
             auto message=tooShort?L"This field is shorter than its minimum length.":
                 field.control==web::Control::Text&&field.textType==web::TextType::Email&&!value.empty()
                     ?(field.flags&web::Multiple?L"Enter valid email addresses.":L"Enter a valid email address.")
@@ -2291,9 +2291,9 @@ bool resetForm(HWND window,int resetIndex){
     for(auto& item:doc.items){
         if(item.formId!=formId)continue;
         if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range)
-            doc.formValues.erase(item.controlId);
+            doc.formValues.erase(item.domNodeId);
         if(item.control==web::Control::Select&&item.kind==web::Kind::Open)
-            doc.formSelections.erase(item.controlId);
+            doc.formSelections.erase(item.domNodeId);
         if(item.control==web::Control::Checkbox||item.control==web::Control::Radio||
            (item.control==web::Control::Select&&(item.flags&web::SelectOption))){
             if(item.flags&web::InitialChecked)item.flags|=web::Checked;
@@ -2320,8 +2320,8 @@ bool selectFormOption(int selectIndex,int optionIndex){
         doc->layout.reset();
         return true;
     }
-    auto current=doc->formSelections.find(select.controlId);
-    if(current!=doc->formSelections.end()&&current->second==unsigned(optionIndex))return true;
+    auto current=doc->formSelections.find(select.domNodeId);
+    if(current!=doc->formSelections.end()&&current->second==option.domNodeId)return true;
     for(size_t i=0;i<doc->items.size();++i){
         auto& candidate=doc->items[i];
         if(candidate.control==web::Control::Select&&(candidate.flags&web::SelectOption)&&candidate.controlId==select.controlId){
@@ -2329,7 +2329,7 @@ bool selectFormOption(int selectIndex,int optionIndex){
             else candidate.flags&=~web::Checked;
         }
     }
-    doc->formSelections[select.controlId]=unsigned(optionIndex);
+    doc->formSelections[select.domNodeId]=option.domNodeId;
     doc->layout.reset();
     return true;
 }
@@ -2343,12 +2343,14 @@ bool openSelectMenu(HWND window,int selectIndex,int x,int y){
     bool multiple=select.flags&web::Multiple;
     std::vector<unsigned> options;
     unsigned selected=std::numeric_limits<unsigned>::max();
-    if(!multiple)if(auto current=doc->formSelections.find(select.controlId);current!=doc->formSelections.end())selected=current->second;
+    web::DomNodeId selectedNode=0;
+    if(!multiple)if(auto current=doc->formSelections.find(select.domNodeId);current!=doc->formSelections.end())selectedNode=current->second;
     for(unsigned i=0;i<doc->items.size();++i){
         const auto& item=doc->items[i];
         if(item.control!=web::Control::Select||!(item.flags&web::SelectOption)||item.controlId!=select.controlId)continue;
         options.push_back(i);
-        if(!multiple&&selected==std::numeric_limits<unsigned>::max()&&(item.flags&web::Checked))selected=i;
+        if(!multiple&&selected==std::numeric_limits<unsigned>::max()&&
+           ((selectedNode&&item.domNodeId==selectedNode)||(!selectedNode&&(item.flags&web::Checked))))selected=i;
     }
     if(options.empty())return false;
     std::vector<MenuRow> rows;
@@ -2417,7 +2419,7 @@ bool openFormEditor(HWND window,int index){
     web::formEditorTab=tab.uid;
     web::dirtyFormEditor=false;
     std::wstring value;
-    if(auto existing=doc->formValues.find(item.controlId);existing!=doc->formValues.end())value=existing->second;
+    if(auto existing=doc->formValues.find(item.domNodeId);existing!=doc->formValues.end())value=existing->second;
     else if(item.control==web::Control::TextArea){
         for(size_t i=size_t(index)+1;i<doc->items.size();++i){
             const auto& child=doc->items[i];
@@ -2461,7 +2463,7 @@ bool handleFormEditorCommand(HWND window,WPARAM wParam,LPARAM lParam){
         auto doc=web::editingDocument();
         if(doc&&web::formEditorItem>=0&&size_t(web::formEditorItem)<doc->items.size()){
             const auto& field=doc->items[web::formEditorItem];
-            auto controlId=field.controlId;
+            auto nodeId=field.domNodeId;
             auto actualLength=std::max(0,GetWindowTextLength(web::formEditor));
             auto length=std::min(actualLength,int(std::min(field.maxLength,4096u)));
             std::wstring value(size_t(length)+1,L'\0');
@@ -2473,9 +2475,9 @@ bool handleFormEditorCommand(HWND window,WPARAM wParam,LPARAM lParam){
                 SendMessage(web::formEditor,EM_SETSEL,length,length);
                 web::syncingFormEditor=false;
             }
-            auto existing=doc->formValues.find(controlId);
+            auto existing=doc->formValues.find(nodeId);
             if(existing==doc->formValues.end()||existing->second!=value){
-                doc->formValues[controlId]=std::move(value);
+                doc->formValues[nodeId]=std::move(value);
                 web::dirtyFormEditor=true;
             }
         }

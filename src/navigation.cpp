@@ -22,7 +22,7 @@ void adoptDocument(net::Page& page,web::Document update){
         update.focusedLink=old->focusedLink;
         update.findQuery=old->findQuery;
         update.findActive=old->findActive;
-        std::unordered_map<std::uint32_t,unsigned> controls,controlItems,options,textItems;
+        std::unordered_map<std::uint32_t,unsigned> controlItems,textItems;
         std::unordered_map<std::uint32_t,bool> checked;
         for(const auto& item:old->items){
             if(!item.domNodeId)continue;
@@ -35,11 +35,8 @@ void adoptDocument(net::Page& page,web::Document update){
             const auto& item=update.items[i];
             if(!item.domNodeId)continue;
             if(item.control!=web::Control::None){
-                controls.try_emplace(item.domNodeId,item.controlId);
                 controlItems.try_emplace(item.domNodeId,i);
             }
-            if(item.control==web::Control::Select&&(item.flags&web::SelectOption))
-                options.try_emplace(item.domNodeId,i);
             if(item.kind==web::Kind::Text)textItems.try_emplace(item.domNodeId,i);
         }
         for(auto& item:update.items){
@@ -53,23 +50,8 @@ void adoptDocument(net::Page& page,web::Document update){
                 }
             }
         }
-        auto remapControl=[&](unsigned oldId){
-            if(oldId>=old->items.size())return ~0u;
-            auto node=old->items[oldId].domNodeId;
-            auto found=controls.find(node);
-            return node&&found!=controls.end()?found->second:~0u;
-        };
-        for(const auto& [oldId,value]:old->formValues){
-            auto next=remapControl(oldId);
-            if(next!=~0u)update.formValues.emplace(next,value);
-        }
-        for(const auto& [oldId,selected]:old->formSelections){
-            auto next=remapControl(oldId);
-            if(next==~0u||selected>=old->items.size())continue;
-            auto node=old->items[selected].domNodeId;
-            auto option=options.find(node);
-            if(node&&option!=options.end())update.formSelections.emplace(next,option->second);
-        }
+        update.formValues=old->formValues;
+        update.formSelections=old->formSelections;
         update.focusedControl=~0u;
         if(old->focusedControl<old->items.size()){
             auto node=old->items[old->focusedControl].domNodeId;
