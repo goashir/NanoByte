@@ -21,5 +21,6 @@ $mode = if ($TestBuild) { 'test' } else { 'release' }
 foreach ($folder in 'src/ui','src/storage','src/engine') {
     New-Item -ItemType Directory -Force "build/$mode/$folder" | Out-Null
 }
+if ($TestBuild) { New-Item -ItemType Directory -Force "build/test/tests" | Out-Null }
 & mingw32-make.exe -j4 "MODE=$mode"
 if ($LASTEXITCODE) { throw 'Build failed' }

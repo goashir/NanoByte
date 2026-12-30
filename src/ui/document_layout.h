@@ -1,0 +1,112 @@
+#pragma once
+#include "../engine/document.h"
+#include <d2d1.h>
+#include <dwrite_1.h>
+#include <wrl/client.h>
+#include <optional>
+
+namespace web {
+using Microsoft::WRL::ComPtr;
+
+// A layout borrows its document's items. Rebind those pointers before
+// reusing geometry with an equivalent snapshot.
+struct Run {
+    DWRITE_TEXT_RANGE range;
+    const Item* item;
+    float objectWidth=0,objectHeight=0,baseline=0;
+    float imageLeft=0,imageTop=0,imageWidth=0,imageHeight=0;
+};
+struct Line {
+    float x,y,height,width;
+    unsigned alignmentFlags;
+    ComPtr<IDWriteTextLayout> layout;
+    std::vector<Run> runs;
+    std::wstring text;
+};
+struct Box {
+    float x,y,width,height;
+    const Item* style;
+    bool expanded=false;
+};
+
+// Process the same stream for layout and tab order, including before first paint.
+struct DisclosureVisibility {
+    struct Scope {DomNodeId id;bool parentVisible,open;};
+    std::vector<Scope> stack;
+    bool visible=true;
+    bool visit(const Item& item){
+        if(item.detailsElement&&item.kind==Kind::Open){
+            stack.push_back({item.domNodeId,visible,item.detailsOpen});
+            visible=visible&&item.detailsOpen;
+            return stack.back().parentVisible;
+        }
+        if(stack.empty())return visible;
+        const auto& scope=stack.back();
+        if(item.detailsElement&&item.kind==Kind::Close&&item.domNodeId==scope.id){
+            visible=scope.parentVisible;
+            stack.pop_back();
+        }else if(item.summaryElement&&item.parentDomNodeId==scope.id){
+            if(item.kind==Kind::Open)visible=scope.parentVisible;
+            if(item.kind==Kind::Close){
+                visible=scope.parentVisible&&scope.open;
+                return scope.parentVisible;
+            }
+        }
+        return visible;
+    }
+};
+
+struct Layout {
+private:
+    struct GradientKey {
+        std::array<unsigned,gradientStopLimit> colors{};
+        std::array<float,gradientStopLimit> positions{};
+        unsigned count=0;
+        bool repeating=false;
+        bool operator==(const GradientKey&) const=default;
+    };
+    struct GradientHash {
+        size_t operator()(const GradientKey& key) const noexcept {
+            auto hash=std::hash<unsigned>{}(key.count);
+            hash^=std::hash<bool>{}(key.repeating)+0x9e3779b9+(hash<<6)+(hash>>2);
+            for(unsigned i=0;i<key.count;++i){
+                hash^=std::hash<unsigned>{}(key.colors[i])+0x9e3779b9+(hash<<6)+(hash>>2);
+                hash^=std::hash<float>{}(key.positions[i])+0x9e3779b9+(hash<<6)+(hash>>2);
+            }
+            return hash;
+        }
+    };
+public:
+    float width=0,height=0,viewportHeight=0,scale=1;
+    bool orderedLines=true;
+    unsigned generation=0;
+    std::vector<Box> boxes;
+    std::vector<Line> lines;
+
+    void build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous);
+    bool sameInput(const Document& a,const Document& b) const;
+    std::shared_ptr<Layout> rebindItems(const Document& previous,const Document& current) const;
+    std::optional<D2D1_RECT_F> clipBounds(const Document& doc,DomNodeId id,bool includeSelf=false) const;
+    bool pointVisible(const Document& doc,DomNodeId id,float x,float y,bool includeSelf=false) const;
+    void prepareImages(const Document& doc);
+    void paint(const Document& doc,float first,float last);
+
+private:
+    unsigned paper=0xffffffff;
+    std::unordered_map<DomNodeId,D2D1_RECT_F> overflowClips;
+    ComPtr<IDWriteTextFormat> truncated;
+    std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;
+    std::unordered_map<GradientKey,ComPtr<ID2D1GradientStopCollection>,GradientHash> gradients;
+    std::unordered_map<std::wstring,ComPtr<ID2D1Bitmap>> imageBitmaps;
+    std::unordered_map<std::wstring,std::array<ComPtr<ID2D1BitmapBrush>,3>> backgroundBrushes;
+
+    void indexOverflowClips();
+    ID2D1SolidColorBrush* brush(unsigned value);
+    ComPtr<ID2D1GradientStopCollection> gradientStops(const Item& style);
+    ID2D1BitmapBrush* backgroundBrush(const std::wstring& url,BackgroundRepeat repeat);
+    void paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F rect);
+    void fillBackground(const Item& style,D2D1_RECT_F rect);
+};
+
+std::wstring displayText(const Document& doc,const Item& item);
+} // namespace web

@@ -1,8 +1,8 @@
 #pragma once
-#include <lexbor/style/style.h>
 #include "document.h"
-#include <functional>
 #include "markup_text.h"
+#include <lexbor/style/style.h>
+#include <functional>
 #include <unordered_map>
 
 namespace web::markup {

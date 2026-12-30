@@ -240,8 +240,8 @@ void Writer::indexSheets(lxb_html_document_t* doc,
 }
 
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* e){
-    // Lexbor matches selectors and resolves competing declarations including
-    // inline rules and !important. Resolve inherited and relative values here.
+    // Lexbor supplies matches and specificity, including inline and !important
+    // declarations. The style pass resolves inheritance and relative values.
     std::vector<Rule> found,rules;
     lxb_dom_element_style_walk(e,matched,&found,true);
     for(auto& rule:found){

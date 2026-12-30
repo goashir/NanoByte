@@ -54,6 +54,24 @@ Use `about:performance` to see worker PIDs, private memory, applied CPU limits a
 
 Run `./tests/resources.ps1` for a one-hour resource check or pass `-Seconds 60` for a short run. The report is written to `build/resources.csv`. The test uses an isolated profile.
 
+### Where rendering code lives
+
+The tab worker parses the document and sends a snapshot to the browser. The UI builds a layout from that snapshot. Boxes and text runs borrow item pointers, so layout reuse across snapshots goes through `Layout::sameInput` and `Layout::rebindItems`.
+
+| Responsibility | Source files |
+| --- | --- |
+| Stream decoding, HTML parsing and stylesheet discovery | `src/engine/document.cpp` |
+| DOM traversal, stable IDs and display records | `src/engine/dom_snapshot.cpp` |
+| Media matching, picture and srcset selection | `src/engine/responsive_images.cpp` |
+| Declaration order and computed styles | `src/engine/css_rules.cpp`, `src/engine/style.cpp` |
+| CSS units, typography, colors and backgrounds | `src/engine/css_values.cpp`, `src/engine/css_color.cpp`, `src/engine/css_background.cpp` |
+| Viewport, fragment scrolling and repaint regions | `src/ui/document.cpp` |
+| Box geometry, DirectWrite text layout and Direct2D painting | `src/ui/document_layout.cpp`, `src/ui/document_paint.cpp` |
+| Focus, pointer input, text selection, search and links | `src/ui/document_input.cpp`, `src/ui/document_selection.cpp` |
+| Form controls, validation, submission and the native editor | `src/ui/document_forms.cpp`, `src/ui/form_editor.cpp` |
+
+The test build links `tests/document.cpp` for layout and form checks. The loopback scenarios in `tests/markup.inc` run through `python tests/markup.py`.
+
 ## Network and downloads
 
 Pages and downloads default to libcurl with OpenSSL and roots from the Windows certificate store. WinHTTP uses Windows Schannel. Choose **Settings → System → HTTP transport** to switch to WinHTTP. Switching clears cookies and the in-memory HTTP cache for both modes in that window and reconnects active downloads. The selection is saved when restoring a regular window. Both transports use the same download queue and cache policy.

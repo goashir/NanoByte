@@ -1,0 +1,624 @@
+#include "document_forms.h"
+#include "../navigation.h"
+#include "../engine/network.h"
+#include <charconv>
+#include <limits>
+
+namespace {
+bool parseFiniteNumber(std::wstring_view value,double& number){
+    if(value.empty())return false;
+    size_t i=0;
+    if(value[i]==L'+'||value[i]==L'-')++i;
+    size_t digits=0;
+    while(i<value.size()&&value[i]>=L'0'&&value[i]<=L'9'){++i;++digits;}
+    if(i<value.size()&&value[i]==L'.'){
+        ++i;
+        while(i<value.size()&&value[i]>=L'0'&&value[i]<=L'9'){++i;++digits;}
+    }
+    if(!digits)return false;
+    if(i<value.size()&&(value[i]==L'e'||value[i]==L'E')){
+        ++i;
+        if(i<value.size()&&(value[i]==L'+'||value[i]==L'-'))++i;
+        size_t exponentDigits=0;
+        while(i<value.size()&&value[i]>=L'0'&&value[i]<=L'9'){++i;++exponentDigits;}
+        if(!exponentDigits)return false;
+    }
+    if(i!=value.size())return false;
+    std::string ascii;
+    ascii.reserve(value.size());
+    for(wchar_t c:value){if(c>127)return false;ascii+=char(c);}
+    auto* begin=ascii.data();
+    auto* end=begin+ascii.size();
+    if(*begin=='+')++begin;
+    auto parsed=std::from_chars(begin,end,number,std::chars_format::general);
+    return parsed.ec==std::errc{}&&parsed.ptr==end&&std::isfinite(number);
+}
+} // namespace
+
+namespace web {
+namespace {
+RangeState rangeParameters(const Document& doc,const Item& item){
+    RangeState state;
+    double value=0;
+    if(::parseFiniteNumber(doc.read(item.minValue),value))state.minimum=value;
+    if(::parseFiniteNumber(doc.read(item.maxValue),value))state.maximum=value;
+    if(state.maximum<=state.minimum){
+        state.maximum=std::nextafter(state.minimum,std::numeric_limits<double>::infinity());
+        if(!std::isfinite(state.maximum)){
+            state.maximum=state.minimum;
+            state.minimum=std::nextafter(state.maximum,-std::numeric_limits<double>::infinity());
+        }
+    }
+    auto stepText=doc.read(item.stepValue);
+    state.anyStep=stepText.size()==3&&
+        (stepText[0]==L'a'||stepText[0]==L'A')&&(stepText[1]==L'n'||stepText[1]==L'N')&&
+        (stepText[2]==L'y'||stepText[2]==L'Y');
+    if(state.anyStep){
+        auto increment=std::abs(state.maximum/100-state.minimum/100);
+        state.step=increment>0&&std::isfinite(increment)?increment:1;
+    }else if(::parseFiniteNumber(stepText,value)&&value>0)state.step=value;
+    double current=std::lerp(state.minimum,state.maximum,.5);
+    if(auto stored=doc.formValues.find(item.domNodeId);stored!=doc.formValues.end()){
+        if(::parseFiniteNumber(stored->second,value))current=value;
+    }else if((item.flags&HasValue)&&::parseFiniteNumber(doc.read(item.value),value))current=value;
+    current=std::clamp(current,state.minimum,state.maximum);
+    if(!state.anyStep){
+        long double steps=(static_cast<long double>(current)-state.minimum)/state.step;
+        if(std::isfinite(steps))current=double(static_cast<long double>(state.minimum)+std::round(steps)*state.step);
+    }
+    state.value=std::clamp(current,state.minimum,state.maximum);
+    return state;
+}
+std::wstring rangeNumberText(double value){
+    char buffer[64]{};
+    auto result=std::to_chars(buffer,buffer+sizeof(buffer),value,std::chars_format::general);
+    if(result.ec!=std::errc{})return L"0";
+    std::wstring text;
+    for(auto at=buffer;at!=result.ptr;++at)text+=wchar_t(*at);
+    return text;
+}
+} // namespace
+
+RangeState rangeState(const Document& doc,const Item& item){return rangeParameters(doc,item);}
+bool setRangeValue(Document& doc,const Item& item,double value){
+    auto state=rangeParameters(doc,item);
+    if(!std::isfinite(value))return false;
+    value=std::clamp(value,state.minimum,state.maximum);
+    if(!state.anyStep){
+        long double steps=(static_cast<long double>(value)-state.minimum)/state.step;
+        if(std::isfinite(steps))value=double(static_cast<long double>(state.minimum)+std::round(steps)*state.step);
+    }
+    value=std::clamp(value,state.minimum,state.maximum);
+    auto text=rangeNumberText(value);
+    auto stored=doc.formValues.find(item.domNodeId);
+    if(stored!=doc.formValues.end()&&stored->second==text)return false;
+    doc.formValues[item.domNodeId]=std::move(text);
+    return true;
+}
+} // namespace web
+
+namespace forms {
+std::wstring normalizeFormText(std::wstring_view input){
+    std::wstring output;
+    output.reserve(input.size());
+    for(size_t i=0;i<input.size();++i){
+        if(input[i]==L'\r'){
+            if(i+1<input.size()&&input[i+1]==L'\n')++i;
+            output+=L"\r\n";
+        }else if(input[i]==L'\n')output+=L"\r\n";
+        else output+=input[i];
+    }
+    return output;
+}
+std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
+    if(field.control==web::Control::Text){
+        if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
+        return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
+    }
+    if(field.control==web::Control::Range){
+        if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
+        return std::to_wstring(web::rangeState(doc,field).value);
+    }
+    if(field.control==web::Control::TextArea){
+        if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
+        std::wstring value;
+        for(size_t i=index+1;i<doc.items.size();++i){
+            const auto& child=doc.items[i];
+            if(child.kind==web::Kind::Close&&child.controlId==field.controlId)break;
+            if(child.controlId!=field.controlId)continue;
+            if(child.kind==web::Kind::Text)value+=doc.read(child.text);
+            else if(child.kind==web::Kind::Break)value+=L'\n';
+        }
+        return value;
+    }
+    if(field.control==web::Control::Checkbox||field.control==web::Control::Radio){
+        if(!(field.flags&web::Checked))return {};
+        return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"on";
+    }
+    if(field.control==web::Control::Select){
+        web::DomNodeId selected=0;
+        if(auto value=doc.formSelections.find(field.domNodeId);value!=doc.formSelections.end())selected=value->second;
+        for(unsigned i=0;i<doc.items.size();++i){
+            const auto& option=doc.items[i];
+            if(option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=field.controlId)continue;
+            if(!(option.flags&web::Disabled)&&
+               (selected==option.domNodeId||(!selected&&(option.flags&web::Checked))))
+                return std::wstring(doc.read(option.optionValue));
+        }
+        return {};
+    }
+    if(field.control==web::Control::Hidden)return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
+    if(field.control==web::Control::Button&&(field.flags&web::Submit)){
+        if(field.flags&web::HasValue)return std::wstring(doc.read(field.value));
+        return {};
+    }
+    return {};
+}
+} // namespace forms
+
+namespace {
+std::string formEncode(std::wstring_view input){
+    auto encoded=::encoded(std::wstring(input));
+    std::string output;
+    output.reserve(encoded.size());
+    for(size_t i=0;i<encoded.size();++i){
+        if(encoded[i]==L'%'&&i+2<encoded.size()&&encoded[i+1]==L'2'&&encoded[i+2]==L'0'){
+            output+='+';i+=2;
+        }else output+=char(encoded[i]);
+    }
+    return output;
+}
+std::wstring_view trimInputSpace(std::wstring_view value){
+    auto space=[](wchar_t c){return c==L' '||c==L'\t'||c==L'\r'||c==L'\n'||c==L'\f';};
+    while(!value.empty()&&space(value.front()))value.remove_prefix(1);
+    while(!value.empty()&&space(value.back()))value.remove_suffix(1);
+    return value;
+}
+bool validEmailAddress(std::wstring_view value){
+    auto at=value.find(L'@');
+    if(at==value.npos||at==0||at+1==value.size()||value.find(L'@',at+1)!=value.npos)return false;
+    auto local=value.substr(0,at),domain=value.substr(at+1);
+    if(local.front()==L'.'||local.back()==L'.'||local.find(L"..")!=local.npos||domain.front()==L'.'||domain.back()==L'.')return false;
+    constexpr std::wstring_view localMarks=L".!#$%&'*+/=?^_`{|}~-";
+    for(wchar_t c:local)
+        if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||localMarks.find(c)!=localMarks.npos))return false;
+    size_t start=0;
+    while(start<domain.size()){
+        auto dot=domain.find(L'.',start);
+        auto label=domain.substr(start,dot==domain.npos?domain.size()-start:dot-start);
+        if(label.empty()||label.front()==L'-'||label.back()==L'-')return false;
+        for(wchar_t c:label)
+            if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'-'))return false;
+        if(dot==domain.npos)break;
+        start=dot+1;
+    }
+    return true;
+}
+bool normalizeEmailValue(std::wstring_view value,bool multiple,std::wstring& normalized){
+    normalized.clear();
+    if(value.empty()||(multiple&&trimInputSpace(value).empty()))return true;
+    if(!multiple){
+        auto trimmed=trimInputSpace(value);
+        normalized.assign(trimmed);
+        return normalized.empty()||validEmailAddress(normalized);
+    }
+    size_t start=0;
+    while(start<=value.size()){
+        auto comma=value.find(L',',start);
+        auto address=trimInputSpace(value.substr(start,comma==value.npos?value.size()-start:comma-start));
+        if(!validEmailAddress(address))return false;
+        if(!normalized.empty())normalized+=L',';
+        normalized.append(address);
+        if(comma==value.npos)break;
+        start=comma+1;
+    }
+    return true;
+}
+bool normalizeUrlValue(std::wstring_view value,std::wstring& normalized){
+    normalized.assign(trimInputSpace(value));
+    if(normalized.empty())return true;
+    for(wchar_t c:normalized)if(c<=0x20||c==0x7f)return false;
+    return net::valid(normalized);
+}
+bool normalizeNumberValue(std::wstring_view value,std::wstring& normalized,double& number){
+    normalized.assign(trimInputSpace(value));
+    if(normalized.empty()){number=0;return true;}
+    return parseFiniteNumber(normalized,number);
+}
+struct NumberConstraints {
+    double minimum=0,maximum=0,base=0,step=1;
+    bool hasMinimum=false,hasMaximum=false,anyStep=false;
+};
+NumberConstraints numberConstraints(const web::Document& doc,const web::Item& field){
+    NumberConstraints limits;
+    limits.hasMinimum=parseFiniteNumber(doc.read(field.minValue),limits.minimum);
+    limits.hasMaximum=parseFiniteNumber(doc.read(field.maxValue),limits.maximum);
+    if(limits.hasMinimum)limits.base=limits.minimum;
+    else if(field.flags&web::HasValue){
+        double initial=0;
+        if(parseFiniteNumber(doc.read(field.value),initial))limits.base=initial;
+    }
+    auto stepText=doc.read(field.stepValue);
+    limits.anyStep=stepText.size()==3&&
+        (stepText[0]==L'a'||stepText[0]==L'A')&&(stepText[1]==L'n'||stepText[1]==L'N')&&(stepText[2]==L'y'||stepText[2]==L'Y');
+    double customStep=0;
+    if(parseFiniteNumber(stepText,customStep)&&customStep>0)limits.step=customStep;
+    return limits;
+}
+long double stepTolerance(long double quotient){
+    return std::min(1e-7L,std::max(1e-12L,std::abs(quotient)*8*std::numeric_limits<double>::epsilon()));
+}
+bool numberWithinConstraints(const web::Document& doc,const web::Item& field,double value){
+    const auto limits=numberConstraints(doc,field);
+    if(limits.hasMinimum&&value<limits.minimum)return false;
+    if(limits.hasMaximum&&value>limits.maximum)return false;
+    if(limits.anyStep)return true;
+    long double quotient=(static_cast<long double>(value)-limits.base)/limits.step;
+    if(!std::isfinite(quotient))return false;
+    return std::abs(quotient-std::round(quotient))<=stepTolerance(quotient);
+}
+int invalidFormField(const web::Document& doc,unsigned formId){
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& field=doc.items[i];
+        if(field.kind!=web::Kind::Open||field.formId!=formId||
+           (field.flags&(web::Disabled|web::ReadOnly)))continue;
+        if(field.control==web::Control::Checkbox){
+            if((field.flags&web::Required)&&!(field.flags&web::Checked))return int(i);
+        }else if(field.control==web::Control::Radio&&(field.flags&web::Required)){
+            auto name=doc.read(field.name);
+            bool checked=false;
+            for(const auto& candidate:doc.items){
+                if(candidate.kind==web::Kind::Open&&candidate.formId==formId&&candidate.control==web::Control::Radio&&
+                   (candidate.flags&web::Checked)&&!(candidate.flags&web::Disabled)&&
+                   (name.empty()?&candidate==&field:doc.read(candidate.name)==name)){
+                    checked=true;break;
+                }
+            }
+            if(!checked)return int(i);
+        }else if(field.control==web::Control::Text||field.control==web::Control::TextArea){
+            auto value=forms::formFieldValue(doc,field,i);
+            if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
+                std::wstring normalized;
+                if(!normalizeEmailValue(value,field.flags&web::Multiple,normalized))return int(i);
+                value=std::move(normalized);
+            }else if(field.control==web::Control::Text&&field.textType==web::TextType::Url){
+                std::wstring normalized;
+                if(!normalizeUrlValue(value,normalized))return int(i);
+                value=std::move(normalized);
+            }else if(field.control==web::Control::Text&&field.textType==web::TextType::Number){
+                std::wstring normalized;
+                double number=0;
+                if(!normalizeNumberValue(value,normalized,number)||(!normalized.empty()&&!numberWithinConstraints(doc,field,number)))return int(i);
+                value=std::move(normalized);
+            }
+            if((field.flags&web::Required)&&value.empty())return int(i);
+            if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.domNodeId))return int(i);
+        }else if(field.control==web::Control::Select&&(field.flags&web::Required)){
+            bool selected=false;
+            for(const auto& option:doc.items)
+                if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
+                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!(option.flags&web::Disabled)&&
+                   !doc.read(option.optionValue).empty()){
+                    selected=true;break;
+                }
+            if(!selected)return int(i);
+        }
+    }
+    return -1;
+}
+} // namespace
+
+std::optional<std::wstring> forms::steppedValue(const web::Document& doc,unsigned index,int direction){
+    if(index>=doc.items.size()||!direction)return {};
+    const auto& field=doc.items[index];
+    const auto [minimum,maximum,stepBase,step,hasMinimum,hasMaximum,anyStep]=numberConstraints(doc,field);
+    if(anyStep)return {};
+    if(hasMinimum&&hasMaximum&&minimum>maximum)return {};
+
+    long double base=stepBase,increment=step;
+    if(hasMinimum&&hasMaximum){
+        auto first=std::ceil((static_cast<long double>(minimum)-base)/increment);
+        auto last=std::floor((static_cast<long double>(maximum)-base)/increment);
+        if(first>last)return {};
+    }
+    auto currentText=formFieldValue(doc,field,index);
+    double parsedCurrent=0;
+    if(!currentText.empty()&&!parseFiniteNumber(currentText,parsedCurrent))parsedCurrent=0;
+    long double current=parsedCurrent;
+    auto quotient=(current-base)/increment;
+    if(!std::isfinite(quotient))return {};
+    auto nearest=std::round(quotient);
+    auto tolerance=stepTolerance(quotient);
+    long double stepIndex;
+    if(std::abs(quotient-nearest)>tolerance)
+        stepIndex=direction>0?std::floor(quotient)+1:std::ceil(quotient)-1;
+    else stepIndex=nearest+direction;
+    long double next=base+stepIndex*increment;
+    if(hasMinimum&&next<minimum){
+        auto first=std::ceil((static_cast<long double>(minimum)-base)/increment);
+        next=base+first*increment;
+    }
+    if(hasMaximum&&next>maximum){
+        auto last=std::floor((static_cast<long double>(maximum)-base)/increment);
+        next=base+last*increment;
+    }
+    if(!std::isfinite(next)||(direction>0&&next<current)||(direction<0&&next>current))return {};
+    double value=static_cast<double>(next);
+    if(!std::isfinite(value))return {};
+    char encoded[64]{};
+    auto converted=std::to_chars(encoded,encoded+sizeof(encoded),value,std::chars_format::general);
+    if(converted.ec!=std::errc{})return {};
+    std::wstring text;
+    text.reserve(size_t(converted.ptr-encoded));
+    for(auto at=encoded;at!=converted.ptr;++at)text.push_back(wchar_t(*at));
+    if(text==currentText)return {};
+    return text;
+}
+
+bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url,std::wstring& method,std::string& body){
+    if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
+    const auto& submitter=doc.items[submitIndex];
+    bool submitButton=submitter.control==web::Control::Button&&(submitter.flags&web::Submit);
+    bool implicitInput=submitter.control==web::Control::Text;
+    if(submitter.kind!=web::Kind::Open||(!submitButton&&!implicitInput)||
+       (submitter.flags&web::Disabled)||!submitter.formId||!submitter.formValid)return false;
+    method=submitter.formPost?L"POST":L"GET";
+    url=std::wstring(doc.read(submitter.formAction));
+    if(url.empty()&&!tabs.empty())url=tabs[active].location;
+    if(!net::valid(url))return false;
+    body.clear();
+    bool first=true;
+    auto appendPair=[&](std::wstring_view name,std::wstring_view value){
+        if(!first)body+='&';
+        first=false;
+        body+=formEncode(name);
+        body+='=';
+        body+=formEncode(value);
+        return body.size()<=65536;
+    };
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& field=doc.items[i];
+        if(field.formId!=submitter.formId||doc.read(field.name).empty())continue;
+        if(field.flags&web::Disabled)continue;
+        if((field.control==web::Control::Checkbox||field.control==web::Control::Radio)&&!(field.flags&web::Checked))continue;
+        bool hidden=field.control==web::Control::Hidden&&field.kind==web::Kind::Text;
+        if(!hidden&&field.kind!=web::Kind::Open)continue;
+        if(field.control==web::Control::Button&&int(i)!=submitIndex)continue;
+        if(field.control==web::Control::Button&&!(field.flags&web::Submit))continue;
+        if(field.control!=web::Control::Text&&field.control!=web::Control::TextArea&&
+           field.control!=web::Control::Checkbox&&field.control!=web::Control::Radio&&
+           field.control!=web::Control::Select&&field.control!=web::Control::Button&&field.control!=web::Control::Range&&
+           field.control!=web::Control::Hidden)continue;
+        if(field.control==web::Control::Select&&(field.flags&web::Multiple)){
+            for(const auto& option:doc.items){
+                if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
+                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!(option.flags&web::Disabled)&&
+                   !appendPair(doc.read(field.name),doc.read(option.optionValue)))return false;
+            }
+            continue;
+        }
+        auto value=forms::formFieldValue(doc,field,i);
+        if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
+            std::wstring normalized;
+            if(normalizeEmailValue(value,field.flags&web::Multiple,normalized))value=std::move(normalized);
+        }else if(field.control==web::Control::Text&&field.textType==web::TextType::Url){
+            std::wstring normalized;
+            if(normalizeUrlValue(value,normalized))value=std::move(normalized);
+        }else if(field.control==web::Control::Text&&field.textType==web::TextType::Number){
+            std::wstring normalized;
+            double number=0;
+            if(normalizeNumberValue(value,normalized,number))value=std::move(normalized);
+        }
+        if(field.control==web::Control::TextArea)value=forms::normalizeFormText(value);
+        if(!appendPair(doc.read(field.name),value))return false;
+    }
+    if(method==L"GET"&&!body.empty()){
+        auto fragment=url.find(L'#');
+        auto suffix=fragment==url.npos?std::wstring{}:url.substr(fragment);
+        if(fragment!=url.npos)url.resize(fragment);
+        url+=url.find(L'?')==url.npos?L"?":L"&";
+        url.append(body.begin(),body.end());
+        url+=suffix;
+        body.clear();
+    }
+    return url.size()<=32767;
+}
+bool submitForm(HWND window,int submitIndex){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document)return false;
+    auto& doc=*tab.response->document;
+    if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
+    const auto& submitter=doc.items[submitIndex];
+    bool submitButton=submitter.control==web::Control::Button&&(submitter.flags&web::Submit);
+    bool implicitInput=submitter.control==web::Control::Text;
+    if(submitter.kind!=web::Kind::Open||(!submitButton&&!implicitInput))return false;
+    if(!submitter.formId||(submitter.flags&web::Disabled))return true;
+    if(!(submitter.flags&web::NoValidate)){
+        if(int invalid=invalidFormField(doc,submitter.formId);invalid>=0){
+            const auto& field=doc.items[invalid];
+            auto value=forms::formFieldValue(doc,field,invalid);
+            bool tooShort=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
+                          !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.domNodeId);
+            auto message=tooShort?L"This field is shorter than its minimum length.":
+                field.control==web::Control::Text&&field.textType==web::TextType::Email&&!value.empty()
+                    ?(field.flags&web::Multiple?L"Enter valid email addresses.":L"Enter a valid email address.")
+                    :field.control==web::Control::Text&&field.textType==web::TextType::Url&&!value.empty()
+                        ?L"Enter a valid HTTP or HTTPS URL."
+                        :field.control==web::Control::Text&&field.textType==web::TextType::Number&&!value.empty()
+                            ?L"Enter a valid number within the allowed range."
+                            :L"Please complete the required field before submitting this form.";
+            MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
+            focusFormControl(window,invalid);
+            return true;
+        }
+    }
+    std::wstring url,method;
+    std::string body;
+    if(!buildFormRequest(doc,submitIndex,url,method,body)){
+        MessageBoxW(window,L"This form cannot be submitted by the current preview.",L"NanoByte",MB_OK|MB_ICONWARNING);
+        return true;
+    }
+    bool newContext=bool(submitter.flags&web::FormNewContext);
+    bool privateMode=tab.privateMode;
+    if(newContext)newTab(window,false,privateMode);
+    navigate(window,std::move(url),true,std::move(method),std::move(body));
+    return true;
+}
+
+bool forms::submitFormOnEnter(HWND window,web::Document& doc,int controlIndex){
+    if(controlIndex<0||size_t(controlIndex)>=doc.items.size())return true;
+    const auto& control=doc.items[size_t(controlIndex)];
+    if(control.control!=web::Control::Text||!control.formId)return true;
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& candidate=doc.items[i];
+        if(candidate.kind==web::Kind::Open&&candidate.formId==control.formId&&
+           candidate.control==web::Control::Button&&(candidate.flags&web::Submit)){
+            submitForm(window,int(i));
+            return true;
+        }
+    }
+    int blockingInputs=0,onlyInput=-1;
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& candidate=doc.items[i];
+        if(candidate.kind==web::Kind::Open&&candidate.formId==control.formId&&
+           candidate.control==web::Control::Text){
+            ++blockingInputs;
+            onlyInput=int(i);
+        }
+    }
+    if(blockingInputs==1&&onlyInput==controlIndex)submitForm(window,controlIndex);
+    return true;
+}
+
+bool resetForm(HWND window,int resetIndex){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document)return false;
+    auto& doc=*tab.response->document;
+    if(resetIndex<0||size_t(resetIndex)>=doc.items.size())return false;
+    const auto& resetter=doc.items[resetIndex];
+    if(resetter.kind!=web::Kind::Open||resetter.control!=web::Control::Button||!(resetter.flags&web::Reset))return false;
+    if(!resetter.formId||(resetter.flags&web::Disabled))return true;
+    auto formId=resetter.formId;
+    hideFormEditor(window);
+    for(auto& item:doc.items){
+        if(item.formId!=formId)continue;
+        if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range)
+            doc.formValues.erase(item.domNodeId);
+        if(item.control==web::Control::Select&&item.kind==web::Kind::Open)
+            doc.formSelections.erase(item.domNodeId);
+        if(item.control==web::Control::Checkbox||item.control==web::Control::Radio||
+           (item.control==web::Control::Select&&(item.flags&web::SelectOption))){
+            if(item.flags&web::InitialChecked)item.flags|=web::Checked;
+            else item.flags&=~web::Checked;
+        }
+    }
+    doc.layout.reset();
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+bool selectFormOption(int selectIndex,int optionIndex){
+    auto& tab=tabs[active];
+    if(!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||selectIndex<0||optionIndex<0||size_t(selectIndex)>=doc->items.size()||
+       size_t(optionIndex)>=doc->items.size())return false;
+    const auto& select=doc->items[selectIndex];
+    auto& option=doc->items[optionIndex];
+    if(select.kind!=web::Kind::Open||select.control!=web::Control::Select||
+       option.control!=web::Control::Select||!(option.flags&web::SelectOption)||
+       (option.flags&web::Disabled)||option.controlId!=select.controlId)return false;
+    if(select.flags&web::Multiple){
+        option.flags^=web::Checked;
+        doc->layout.reset();
+        return true;
+    }
+    auto current=doc->formSelections.find(select.domNodeId);
+    if(current!=doc->formSelections.end()&&current->second==option.domNodeId)return true;
+    for(size_t i=0;i<doc->items.size();++i){
+        auto& candidate=doc->items[i];
+        if(candidate.control==web::Control::Select&&(candidate.flags&web::SelectOption)&&candidate.controlId==select.controlId){
+            if(int(i)==optionIndex)candidate.flags|=web::Checked;
+            else candidate.flags&=~web::Checked;
+        }
+    }
+    doc->formSelections[select.domNodeId]=option.domNodeId;
+    doc->layout.reset();
+    return true;
+}
+bool openSelectMenu(HWND window,int selectIndex,int x,int y){
+    auto& tab=tabs[active];
+    if(!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||selectIndex<0||size_t(selectIndex)>=doc->items.size())return false;
+    const auto& select=doc->items[selectIndex];
+    if(select.kind!=web::Kind::Open||select.control!=web::Control::Select)return false;
+    bool multiple=select.flags&web::Multiple;
+    std::vector<unsigned> options;
+    unsigned selected=std::numeric_limits<unsigned>::max();
+    web::DomNodeId selectedNode=0;
+    if(!multiple)if(auto current=doc->formSelections.find(select.domNodeId);current!=doc->formSelections.end())selectedNode=current->second;
+    for(unsigned i=0;i<doc->items.size();++i){
+        const auto& item=doc->items[i];
+        if(item.control!=web::Control::Select||!(item.flags&web::SelectOption)||item.controlId!=select.controlId)continue;
+        options.push_back(i);
+        if(!multiple&&selected==std::numeric_limits<unsigned>::max()&&
+           ((selectedNode&&item.domNodeId==selectedNode)||(!selectedNode&&(item.flags&web::Checked))))selected=i;
+    }
+    if(options.empty())return false;
+    std::vector<MenuRow> rows;
+    constexpr size_t visibleLimit=24;
+    auto count=std::min(options.size(),visibleLimit);
+    rows.reserve(count+(options.size()>count));
+    int initial=-1,firstEnabled=-1;
+    for(size_t i=0;i<count;++i){
+        auto index=options[i];
+        auto label=std::wstring(doc->read(doc->items[index].text));
+        if(label.size()>130)label=label.substr(0,127)+L"...";
+        bool checked=multiple?(doc->items[index].flags&web::Checked):index==selected;
+        bool disabled=doc->items[index].flags&web::Disabled;
+        if(firstEnabled<0&&!disabled)firstEnabled=int(i);
+        if(initial<0&&checked&&!disabled)initial=int(i);
+        rows.push_back({int(index+1),checked?L"\u2713  "+label:L"    "+label,L"",
+                        disabled});
+    }
+    if(initial<0)initial=firstEnabled;
+    if(options.size()>count)rows.push_back({-1,L"More options are outside this preview",L""});
+    POINT anchor{x,y};
+    ClientToScreen(window,&anchor);
+    auto command=trackPopup(window,anchor,std::move(rows),230,false,initial);
+    if(command>0)selectFormOption(selectIndex,command-1);
+    if(command>0)InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+bool activateFormControl(int index){
+    auto& tab=tabs[active];
+    if(!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||index<0||size_t(index)>=doc->items.size())return false;
+    auto& control=doc->items[index];
+    if(control.kind!=web::Kind::Open||(control.flags&web::Disabled))return false;
+    if(control.summaryElement){
+        for(int i=index-1;i>=0;--i){
+            auto& owner=doc->items[i];
+            if(!owner.detailsElement||owner.kind!=web::Kind::Open||owner.domNodeId!=control.parentDomNodeId)continue;
+            owner.detailsOpen=!owner.detailsOpen;
+            doc->hasSelection=doc->findActive=false;
+            doc->layout.reset();
+            doc->previousLayout.reset();
+            return true;
+        }
+        return false;
+    }
+    if(control.control==web::Control::Checkbox){
+        control.flags^=web::Checked;
+        return true;
+    }
+    if(control.control!=web::Control::Radio)return false;
+    auto name=doc->read(control.name);
+    if(!name.empty())for(auto& item:doc->items)
+        if(item.kind==web::Kind::Open&&item.formId==control.formId&&item.control==web::Control::Radio&&
+           doc->read(item.name)==name)
+            item.flags&=~web::Checked;
+    control.flags|=web::Checked;
+    return true;
+}

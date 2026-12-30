@@ -1,0 +1,271 @@
+#include "../src/ui/controls.h"
+#include "../src/ui/document_layout.h"
+#include "../src/ui/document_graphics.h"
+#include "../src/engine/network.h"
+
+bool checkTableLayout(const web::Document& doc){
+    if(!web::documentGraphics().init())return false;
+    web::Layout layout;
+    layout.build(doc,800,600,1,nullptr);
+    std::vector<const web::Box*> cells;
+    for(const auto& box:layout.boxes)
+        if(box.style->flags&web::TableCell)cells.push_back(&box);
+    if(cells.size()!=7)return false;
+    return cells[0]->x>cells[1]->x&&cells[0]->y==cells[1]->y&&cells[0]->width==240&&
+           cells[2]->x>cells[3]->x&&cells[2]->y==cells[3]->y&&cells[2]->height==cells[3]->height&&
+           cells[2]->height>cells[0]->height&&cells[4]->width==480&&
+           cells[4]->y>=cells[2]->y+cells[2]->height&&cells[5]->x<cells[6]->x;
+}
+bool checkFormControls(const web::Document& doc){
+    if(!web::documentGraphics().init())return false;
+    web::Layout layout;
+    layout.build(doc,800,600,1,nullptr);
+    std::vector<const web::Box*> controls;
+    for(const auto& box:layout.boxes)if(box.style->control!=web::Control::None)controls.push_back(&box);
+    if(controls.size()!=9)return false;
+    auto hasText=[&](std::wstring_view value){
+        return std::any_of(doc.items.begin(),doc.items.end(),[&](const auto& item){
+            return item.kind==web::Kind::Text&&!(item.flags&web::SelectOption)&&doc.read(item.text)==value;
+        });
+    };
+    return controls[0]->style->control==web::Control::Text&&controls[0]->width==220&&hasText(L"nanobyte")&&
+           controls[1]->style->control==web::Control::Text&&hasText(L"••••••")&&!hasText(L"secret")&&
+           controls[2]->style->control==web::Control::Checkbox&&(controls[2]->style->flags&web::Checked)&&controls[2]->width==18&&
+           controls[3]->style->control==web::Control::Radio&&(controls[3]->style->flags&web::Checked)&&
+           controls[4]->style->control==web::Control::Radio&&!(controls[4]->style->flags&web::Checked)&&
+           controls[5]->style->control==web::Control::TextArea&&controls[5]->width==320&&hasText(L"first line\nsecond line")&&
+           controls[6]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
+           controls[7]->style->control==web::Control::Button&&hasText(L"Send")&&
+           controls[8]->style->control==web::Control::TextArea;
+}
+bool checkFormSelectInteraction(HWND,web::Document& doc){
+    int selectIndex=-1,red=-1,blue=-1;
+    const web::Item* visible=nullptr;
+    for(unsigned i=0;i<doc.items.size();++i){
+        const auto& item=doc.items[i];
+        if(item.kind==web::Kind::Open&&item.control==web::Control::Select)selectIndex=int(i);
+        if(item.kind==web::Kind::Text&&item.control==web::Control::Select){
+            if(item.flags&web::SelectOption){
+                auto label=doc.read(item.text);
+                if(label==L"Red"&&doc.read(item.optionValue)==L"red")red=int(i);
+                if(label==L"Blue"&&doc.read(item.optionValue)==L"blue"&&(item.flags&web::Checked))blue=int(i);
+            }else visible=&item;
+        }
+    }
+    if(selectIndex<0||red<0||blue<0||!visible||web::displayText(doc,*visible)!=L"Blue")return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)if(box.style==&doc.items[selectIndex]){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    int x=int(std::lround((field->x+field->width*.5f)*doc.layout->scale));
+    int y=top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset;
+    if(formControlAt(x,y)!=selectIndex)return false;
+    if(!selectFormOption(selectIndex,red)||doc.layout||web::displayText(doc,*visible)!=L"Red"||
+       !(doc.items[red].flags&web::Checked)||(doc.items[blue].flags&web::Checked))return false;
+    if(!selectFormOption(selectIndex,blue)||doc.layout||web::displayText(doc,*visible)!=L"Blue"||
+       !(doc.items[blue].flags&web::Checked)||(doc.items[red].flags&web::Checked))return false;
+    return true;
+}
+bool checkFormSubmissionRequest(HWND,web::Document& doc){
+    int submitIndex=-1;
+    for(unsigned i=0;i<doc.items.size();++i)
+        if(doc.items[i].kind==web::Kind::Open&&doc.items[i].control==web::Control::Button&&
+           (doc.items[i].flags&web::Submit)){submitIndex=int(i);break;}
+    if(submitIndex<0||!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)if(box.style==&doc.items[submitIndex]){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    int x=int(std::lround((field->x+field->width*.5f)*doc.layout->scale));
+    int y=top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset;
+    if(formControlAt(x,y)!=submitIndex)return false;
+    std::wstring url,method;
+    std::string body;
+    if(!buildFormRequest(doc,submitIndex,url,method,body)||method!=L"POST"||!url.ends_with(L"/submit"))return false;
+    constexpr std::string_view expected[]={"q=nanobyte","password=secret","agree=yes","choice=one",
+        "note=typed+first%0D%0Atyped+second","color=blue","go=send","empty=empty+area","token=abc",
+        "fa=%D8%B3%D9%84%D8%A7%D9%85"};
+    if(!std::all_of(std::begin(expected),std::end(expected),[&](auto field){return body.find(field)!=body.npos;}))return false;
+    auto post=doc.items[submitIndex].formPost;
+    doc.items[submitIndex].formPost=false;
+    std::wstring getUrl,getMethod;
+    std::string getBody;
+    bool getOk=buildFormRequest(doc,submitIndex,getUrl,getMethod,getBody)&&getMethod==L"GET"&&getBody.empty()&&
+               getUrl.find(L"q=nanobyte")!=std::wstring::npos&&
+               getUrl.find(L"color=blue")!=std::wstring::npos;
+    doc.items[submitIndex].formPost=post;
+    return getOk;
+}
+bool checkFormControlInteraction(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* checkbox=nullptr;
+    const web::Box* firstRadio=nullptr;
+    const web::Box* secondRadio=nullptr;
+    for(const auto& box:doc.layout->boxes){
+        if(box.style->control==web::Control::Checkbox)checkbox=&box;
+        if(box.style->control==web::Control::Radio){
+            if(!firstRadio)firstRadio=&box;
+            else secondRadio=&box;
+        }
+    }
+    if(!checkbox||!firstRadio||!secondRadio)return false;
+    auto point=[&](const web::Box& box){
+        int top=full?0:(header?px(bookmarksBar?128:96):0);
+        return POINT{int(std::lround((box.x+box.width*.5f)*doc.layout->scale)),
+                     top+int(std::lround((box.y+box.height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    };
+    auto check=point(*checkbox),first=point(*firstRadio),second=point(*secondRadio);
+    auto checkboxIndex=int(checkbox->style-doc.items.data());
+    auto firstIndex=int(firstRadio->style-doc.items.data());
+    auto secondIndex=int(secondRadio->style-doc.items.data());
+    auto& firstItem=doc.items[firstIndex];
+    auto& secondItem=doc.items[secondIndex];
+    if(formControlAt(check.x,check.y)!=checkboxIndex||formControlAt(first.x,first.y)!=firstIndex||
+       formControlAt(second.x,second.y)!=secondIndex||!(firstItem.flags&web::Checked)||(secondItem.flags&web::Checked))return false;
+    auto click=[&](POINT point){
+        auto coordinates=MAKELPARAM(point.x,point.y);
+        SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+        SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    };
+    bool wasChecked=doc.items[checkboxIndex].flags&web::Checked;
+    click(check);
+    if(bool(doc.items[checkboxIndex].flags&web::Checked)==wasChecked)return false;
+    click(check);
+    if(bool(doc.items[checkboxIndex].flags&web::Checked)!=wasChecked)return false;
+    click(second);
+    if(!(secondItem.flags&web::Checked)||(firstItem.flags&web::Checked))return false;
+    click(first);
+    if(!(firstItem.flags&web::Checked)||(secondItem.flags&web::Checked))return false;
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+bool checkFormTextEditing(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)
+        if(box.style->control==web::Control::Text&&!(box.style->flags&web::Password)){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
+                top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    auto index=int(field->style-doc.items.data());
+    auto nodeId=doc.items[index].domNodeId;
+    if(formControlAt(point.x,point.y)!=index)return false;
+    auto coordinates=MAKELPARAM(point.x,point.y);
+    SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+    SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    auto editor=GetFocus();
+    if(!isFormEditor(editor))return false;
+    SetWindowText(editor,L"typed value");
+    auto changed=doc.formValues.find(nodeId);
+    if(changed==doc.formValues.end()||changed->second!=L"typed value")return false;
+    SetWindowText(editor,L"nanobyte");
+    SetFocus(window);
+    auto restored=doc.formValues.find(nodeId);
+    return restored!=doc.formValues.end()&&restored->second==L"nanobyte"&&doc.layout==nullptr;
+}
+bool checkFormTextareaEditing(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(const auto& box:doc.layout->boxes)
+        if(box.style->control==web::Control::TextArea){field=&box;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
+                top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    auto index=int(field->style-doc.items.data());
+    auto nodeId=doc.items[index].domNodeId;
+    if(formControlAt(point.x,point.y)!=index)return false;
+    auto coordinates=MAKELPARAM(point.x,point.y);
+    SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+    SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    auto editor=GetFocus();
+    if(!isFormEditor(editor)||
+       !(GetWindowLongPtr(editor,GWL_STYLE)&ES_MULTILINE))return false;
+    wchar_t initial[128]{};
+    GetWindowText(editor,initial,int(std::size(initial)));
+    if(std::wstring_view(initial).find(L"first line")==std::wstring_view::npos)return false;
+    constexpr wchar_t edited[]=L"typed first\r\ntyped second";
+    // Exercise a user edit. Multiline WM_SETTEXT skips EN_CHANGE.
+    SendMessage(editor,EM_SETSEL,0,-1);
+    SendMessage(editor,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(edited));
+    auto changed=doc.formValues.find(nodeId);
+    if(changed==doc.formValues.end()||changed->second!=edited)return false;
+    SetFocus(window);
+    auto restored=doc.formValues.find(nodeId);
+    return restored!=doc.formValues.end()&&restored->second==edited&&doc.layout==nullptr;
+}
+bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* field=nullptr;
+    for(auto at=doc.layout->boxes.rbegin();at!=doc.layout->boxes.rend();++at)
+        if(at->style->control==web::Control::TextArea){field=&*at;break;}
+    if(!field)return false;
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    POINT point{int(std::lround((field->x+field->width*.5f)*doc.layout->scale)),
+                top+int(std::lround((field->y+field->height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    auto index=int(field->style-doc.items.data());
+    auto nodeId=doc.items[index].domNodeId;
+    if(formControlAt(point.x,point.y)!=index)return false;
+    auto coordinates=MAKELPARAM(point.x,point.y);
+    SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+    SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    auto editor=GetFocus();
+    if(!isFormEditor(editor)||GetWindowTextLength(editor)!=0)return false;
+    constexpr wchar_t edited[]=L"empty area";
+    SendMessage(editor,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(edited));
+    SetFocus(window);
+    auto value=doc.formValues.find(nodeId);
+    return value!=doc.formValues.end()&&value->second==edited&&doc.layout==nullptr;
+}
+bool checkFormTextareaRendered(const web::Document& doc){
+    if(!doc.layout)return false;
+    unsigned checked=0;
+    for(const auto& item:doc.items)if(item.kind==web::Kind::Open&&item.control==web::Control::TextArea){
+        auto value=doc.formValues.find(item.domNodeId);
+        if(value==doc.formValues.end())return false;
+        std::wstring rendered;
+        for(const auto& line:doc.layout->lines)for(const auto& run:line.runs)
+            if(run.item->controlId==item.controlId)
+                rendered.append(line.text,run.range.startPosition,run.range.length);
+        if(rendered!=value->second)return false;
+        ++checked;
+    }
+    return checked==2;
+}
+bool checkViewportSizing(const web::Document& doc){
+    if(!web::documentGraphics().init())return false;
+    auto measure=[&](float width,float height){
+        web::Layout layout;
+        layout.build(doc,width,height,1,nullptr);
+        for(auto& box:layout.boxes)
+            if(box.style->width.unit==web::SizeUnit::ViewWidth)
+                return std::pair{box.width,box.height};
+        return std::pair{0.f,0.f};
+    };
+    return measure(800,600)==std::pair{300.f,180.f}&&
+           measure(400,200)==std::pair{220.f,100.f};
+}
+bool checkIncrementalLayout(){
+    if(!web::documentGraphics().init())return false;
+    auto build=[](std::wstring_view first,const web::Document* previous){
+        web::Document doc;
+        for(auto text:{first,std::wstring_view(L"متن ثابت")}){
+            web::Item open, run, close;
+            open.kind=web::Kind::Open;
+            close.kind=web::Kind::Close;
+            run.text={unsigned(doc.text.size()),unsigned(text.size())};
+            doc.text+=text;
+            doc.items.insert(doc.items.end(),{open,run,close});
+        }
+        doc.layout=std::make_shared<web::Layout>();
+        doc.layout->build(doc,240,680,1,previous);
+        return doc;
+    };
+    auto initial=build(L"Before",nullptr);
+    auto changed=build(L"A different label\nwith two lines", &initial);
+    auto& old=initial.layout->lines;
+    auto& next=changed.layout->lines;
+    return old.size()==2&&next.size()==2&&old[0].layout.Get()!=next[0].layout.Get()&&
+           old[1].layout.Get()==next[1].layout.Get()&&old[1].y<next[1].y;
+}
