@@ -369,6 +369,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value!="contents")result.block=true;
         }else if(key=="color")item.color=color(value,parent.color);
         else if(key=="background-color"||key=="background")item.background=color(value,item.background);
+        else if(key=="object-fit"){
+            if(value=="contain")item.objectFit=ObjectFit::Contain;
+            else if(value=="cover")item.objectFit=ObjectFit::Cover;
+            else if(value=="fill"||value=="initial"||value=="unset"||value=="revert")item.objectFit=ObjectFit::Fill;
+        }
         else if(key=="font-weight")flag(item,Bold,value=="bold"||value=="bolder"||length(value,16)>=600);
         else if(key=="font-style")flag(item,Italic,value=="italic"||value=="oblique");
         else if(key=="font-family"){

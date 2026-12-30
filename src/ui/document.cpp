@@ -435,9 +435,26 @@ struct Layout {
             if(s.background)if(auto b=brush(s.background))target->FillRectangle(rect,b);
             if(s.image.length||s.imageAlt.length){
                 auto url=std::wstring(doc.read(s.image));
-                if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())
-                    target->DrawBitmap(image->second.Get(),rect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                else{
+                auto imageRect=D2D1::RectF(box.x+s.border+s.padding[3],box.y+s.border+s.padding[0],
+                    std::max(box.x+s.border+s.padding[3],box.x+box.width-s.border-s.padding[1]),
+                    std::max(box.y+s.border+s.padding[0],box.y+box.height-s.border-s.padding[2]));
+                if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end()){
+                    auto bitmap=image->second.Get();
+                    float imageWidth=imageRect.right-imageRect.left,imageHeight=imageRect.bottom-imageRect.top;
+                    if(s.objectFit==ObjectFit::Fill)target->DrawBitmap(bitmap,imageRect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                    else{
+                        auto source=bitmap->GetSize();
+                        float scaleX=imageWidth/std::max(1.f,source.width);
+                        float scaleY=imageHeight/std::max(1.f,source.height);
+                        float factor=s.objectFit==ObjectFit::Contain?std::min(scaleX,scaleY):std::max(scaleX,scaleY);
+                        float drawWidth=source.width*factor,drawHeight=source.height*factor;
+                        auto destination=D2D1::RectF(imageRect.left+(imageWidth-drawWidth)*.5f,imageRect.top+(imageHeight-drawHeight)*.5f,
+                            imageRect.left+(imageWidth+drawWidth)*.5f,imageRect.top+(imageHeight+drawHeight)*.5f);
+                        if(s.objectFit==ObjectFit::Cover)target->PushAxisAlignedClip(imageRect,D2D1_ANTIALIAS_MODE_ALIASED);
+                        target->DrawBitmap(bitmap,destination,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                        if(s.objectFit==ObjectFit::Cover)target->PopAxisAlignedClip();
+                    }
+                }else{
                     if(auto b=brush(s.background?s.background:0xffe8e5eb))target->FillRectangle(rect,b);
                     auto alt=doc.read(s.imageAlt);
                     if(!alt.empty()&&graphics.documentFormat)
