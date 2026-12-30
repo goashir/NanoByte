@@ -1522,13 +1522,13 @@ std::optional<BackgroundPosition> backgroundPosition(Name raw){
             if(!side)return {};
             float pixels=0.f;
             if(i+1<count)if(auto parsed=offset(parts[i+1])){pixels=*parsed;++i;}
-            auto [axis,far]=*side;
+            auto [axis,fromEnd]=*side;
             if(axis==Axis::Horizontal){
                 if(haveX)return {};
-                result.x=far?1.f:0.f;result.fromRight=far;result.offsetX=pixels;haveX=true;
+                result.x=fromEnd?1.f:0.f;result.fromRight=fromEnd;result.offsetX=pixels;haveX=true;
             }else{
                 if(haveY)return {};
-                result.y=far?1.f:0.f;result.fromBottom=far;result.offsetY=pixels;haveY=true;
+                result.y=fromEnd?1.f:0.f;result.fromBottom=fromEnd;result.offsetY=pixels;haveY=true;
             }
         }
         if(!haveX||!haveY)return {};

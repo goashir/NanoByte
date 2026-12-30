@@ -22,7 +22,7 @@ struct Writer {
     Packet& out;
     std::unordered_map<const lxb_css_rule_t*,size_t> order{};
     std::unordered_map<const lxb_css_rule_t*,std::wstring> urlBases{};
-    std::function<std::wstring(Name,std::wstring_view)> resolveUrl;
+    std::function<std::wstring(Name,std::wstring_view)> resolveUrl{};
     void indexSheets(lxb_html_document_t*,const std::unordered_map<const lxb_css_stylesheet_t*,std::wstring>&);
     Span put(std::wstring_view);
     Span putUrl(std::wstring_view);

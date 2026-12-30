@@ -3,7 +3,7 @@
 #include "../engine/network.h"
 #include "../engine/worker.h"
 #include <d2d1.h>
-#include <dwrite.h>
+#include <dwrite_1.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
@@ -56,7 +56,7 @@ struct Graphics {
         case FontVariantCaps::TitlingCaps:success=add(DWRITE_FONT_FEATURE_TAG_TITLING);break;
         }
         if(caps!=FontVariantCaps::Normal&&!success)return nullptr;
-        constexpr DWRITE_FONT_FEATURE_TAG tags[]={
+        constexpr UINT32 tags[]={
             DWRITE_MAKE_OPENTYPE_TAG('l','i','g','a'),DWRITE_MAKE_OPENTYPE_TAG('c','l','i','g'),
             DWRITE_MAKE_OPENTYPE_TAG('d','l','i','g'),DWRITE_MAKE_OPENTYPE_TAG('h','l','i','g'),
             DWRITE_MAKE_OPENTYPE_TAG('c','a','l','t'),DWRITE_MAKE_OPENTYPE_TAG('l','n','u','m'),
@@ -72,7 +72,7 @@ struct Graphics {
             DWRITE_MAKE_OPENTYPE_TAG('h','i','s','t')};
         for(unsigned i=0;i<std::size(tags);++i){
             const auto bit=std::uint64_t(1)<<i;
-            if((on|off)&bit&&!add(tags[i],(on&bit)?1u:0u))return nullptr;
+            if(((on|off)&bit)&&!add(static_cast<DWRITE_FONT_FEATURE_TAG>(tags[i]),(on&bit)?1u:0u))return nullptr;
         }
         if(fontVariantTypography.size()>=64)fontVariantTypography.clear();
         auto saved=fontVariantTypography.emplace(key,std::move(typography)).first;
@@ -755,6 +755,10 @@ struct Layout {
             if(!line.layout&&SUCCEEDED(graphics.write->CreateTextLayout(text.data(),UINT32(text.size()),format,
                 std::max(1.f,frame.width),1000000.f,&line.layout))){
                 auto layout=line.layout.Get();
+                ComPtr<IDWriteTextLayout1> spacing;
+                if(std::any_of(spans.begin(),spans.end(),[](const Run& run){
+                    return run.item->letterSpacing!=0||run.item->wordSpacing!=0;
+                }))line.layout.As(&spacing);
                 bool noWrap=!spans.empty()&&std::all_of(spans.begin(),spans.end(),[](const Run& run){
                     return run.item->whiteSpace==WhiteSpaceMode::NoWrap||run.item->whiteSpace==WhiteSpaceMode::Pre;
                 });
@@ -777,11 +781,11 @@ struct Layout {
                     if(auto font=doc.read(style.font);!font.empty()&&font.size()<=80)
                         layout->SetFontFamilyName(std::wstring(font).c_str(),range);
                     layout->SetFontSize(float(style.size),range);
-                    if(style.letterSpacing!=0){
+                    if(spacing&&style.letterSpacing!=0){
                         const float half=style.letterSpacing*.5f;
-                        layout->SetCharacterSpacing(half,half,0.f,range);
+                        spacing->SetCharacterSpacing(half,half,0.f,range);
                     }
-                    if(style.wordSpacing!=0){
+                    if(spacing&&style.wordSpacing!=0){
                         const float half=(style.wordSpacing+style.letterSpacing)*.5f;
                         const UINT32 start=range.startPosition;
                         const UINT32 textLength=UINT32(text.size());
@@ -791,7 +795,7 @@ struct Layout {
                                 if(text[at]!=L' '){++at;continue;}
                                 const UINT32 spaceStart=at++;
                                 while(at<end&&text[at]==L' ')++at;
-                                layout->SetCharacterSpacing(half,half,0.f,{spaceStart,at-spaceStart});
+                                spacing->SetCharacterSpacing(half,half,0.f,{spaceStart,at-spaceStart});
                             }
                         }
                     }
@@ -1701,7 +1705,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
         auto target=fragmentBytes(tab.pendingFragment);
         if(target.empty())view.offset=0;
         else{
-            const Item* item=nullptr;
+            const web::Item* item=nullptr;
             for(const auto& candidate:doc.items){
                 if((candidate.elementId.length&&doc.read(candidate.elementId)==target)||
                    (candidate.namedAnchor&&candidate.name.length&&doc.read(candidate.name)==target)){

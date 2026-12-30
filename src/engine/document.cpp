@@ -609,7 +609,7 @@ struct Tree {
         item.parentDomNodeId=domParentId(node);
         item.tabIndex=0;
         item.hasTabIndex=false;
-        Name tabIndex=trim(attr(e,"tabindex"));
+        Name tabIndex=trimSize(attr(e,"tabindex"));
         if(!tabIndex.empty()){
             if(tabIndex.front()=='+')tabIndex.remove_prefix(1);
             long long value=0;
