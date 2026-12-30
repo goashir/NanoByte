@@ -590,6 +590,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(colon==condition.npos)return false;
     auto property=lower(trim(condition.substr(0,colon)));
     auto value=lower(trim(condition.substr(colon+1)));
+    if(property=="overflow")return value=="visible"||value=="hidden"||value=="clip"||value=="inherit"||
+        value=="initial"||value=="unset"||value=="revert";
     if(property=="display")
         return value=="block"||value=="inline"||value=="inline-block"||value=="list-item"||
                value=="none"||value=="contents";
@@ -985,6 +987,12 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.borderRadius=std::clamp(radius->value,0.f,4096.f);
                 item.borderRadiusPercent=radius->unit==SizeUnit::Percent;
             }
+        }
+        else if(key=="overflow"){
+            if(value=="inherit")item.overflowClip=parent.overflowClip;
+            else if(value=="hidden"||value=="clip")item.overflowClip=true;
+            else if(value=="visible"||value=="auto"||value=="scroll"||
+                    value=="initial"||value=="unset"||value=="revert")item.overflowClip=false;
         }
         else if(key=="border-color")item.borderColor=color(value,item.color);
         else if(key=="border-width")item.border=length(value,item.size);

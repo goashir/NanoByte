@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <limits>
+#include <optional>
 
 namespace {bool parseFiniteNumber(std::wstring_view,double&);}
 
@@ -68,6 +69,14 @@ struct Frame {
     bool tableRtl=false;
     float rowTop=0,rowBottom=0;
     std::vector<size_t> cells{};
+};
+struct PaintClip {
+    ID2D1RenderTarget* target=nullptr;
+    bool active=false;
+    PaintClip(ID2D1RenderTarget* renderTarget,const std::optional<D2D1_RECT_F>& rect):target(renderTarget){
+        if(rect){target->PushAxisAlignedClip(*rect,D2D1_ANTIALIAS_MODE_ALIASED);active=true;}
+    }
+    ~PaintClip(){if(active)target->PopAxisAlignedClip();}
 };
 std::vector<unsigned> tableColumns(const Document& doc){
     struct Scope {size_t table;unsigned slots;bool row;};
@@ -321,11 +330,47 @@ struct Layout {
     unsigned generation=0,paper=0xffffffff;
     std::vector<Box> boxes;
     std::vector<Line> lines;
+    std::unordered_map<DomNodeId,D2D1_RECT_F> overflowClips;
     ComPtr<IDWriteTextFormat> truncated;
     std::unordered_map<unsigned,ComPtr<ID2D1SolidColorBrush>> colors;
     std::unordered_map<GradientKey,ComPtr<ID2D1GradientStopCollection>,GradientHash> gradients;
     std::unordered_map<std::wstring,ComPtr<ID2D1Bitmap>> imageBitmaps;
     std::unordered_map<std::wstring,std::array<ComPtr<ID2D1BitmapBrush>,3>> backgroundBrushes;
+
+    void indexOverflowClips(){
+        overflowClips.clear();
+        for(const auto& box:boxes)if(box.style->overflowClip&&box.style->domNodeId){
+            const float edge=std::max(0.f,float(box.style->border));
+            overflowClips.try_emplace(box.style->domNodeId,D2D1::RectF(
+                box.x+edge,box.y+edge,std::max(box.x+edge,box.x+box.width-edge),
+                std::max(box.y+edge,box.y+box.height-edge)));
+        }
+    }
+    std::optional<D2D1_RECT_F> clipBounds(const Document& doc,DomNodeId id,bool includeSelf=false) const{
+        std::optional<D2D1_RECT_F> result;
+        auto node=doc.domNode(id);
+        if(!node)return result;
+        auto current=includeSelf?id:node->parent;
+        for(unsigned depth=0;current&&depth<=domDepthLimit;++depth){
+            if(auto clip=overflowClips.find(current);clip!=overflowClips.end()){
+                if(!result)result=clip->second;
+                else{
+                    result->left=std::max(result->left,clip->second.left);
+                    result->top=std::max(result->top,clip->second.top);
+                    result->right=std::max(result->left,std::min(result->right,clip->second.right));
+                    result->bottom=std::max(result->top,std::min(result->bottom,clip->second.bottom));
+                }
+            }
+            auto parent=doc.domNode(current);
+            if(!parent)break;
+            current=parent->parent;
+        }
+        return result;
+    }
+    bool pointVisible(const Document& doc,DomNodeId id,float x,float y,bool includeSelf=false) const{
+        auto clip=clipBounds(doc,id,includeSelf);
+        return !clip||(x>=clip->left&&x<clip->right&&y>=clip->top&&y<clip->bottom);
+    }
 
     ID2D1SolidColorBrush* brush(unsigned value){
         auto& b=colors[value];
@@ -783,10 +828,55 @@ struct Layout {
         flush();
         while(stack.size()>1)close();
         height=std::max(y,extent)+(doc.meta.limited?42.f:0.f);
+        indexOverflowClips();
     }
     void paint(const Document& doc,float first,float last){
         auto target=graphics.target.Get();
         target->Clear(rgba(paper));
+        auto clipRectFor=[&](DomNodeId id)->std::optional<D2D1_RECT_F>{
+            auto found=overflowClips.find(id);
+            if(found==overflowClips.end())return {};
+            return found->second;
+        };
+        auto intersect=[](std::optional<D2D1_RECT_F>& current,D2D1_RECT_F next){
+            if(!current){current=next;return;}
+            current->left=std::max(current->left,next.left);
+            current->top=std::max(current->top,next.top);
+            current->right=std::max(current->left,std::min(current->right,next.right));
+            current->bottom=std::max(current->top,std::min(current->bottom,next.bottom));
+        };
+        auto lineClip=[&](const Line& line){
+            std::optional<D2D1_RECT_F> result;
+            const Item* firstItem=nullptr;
+            for(const auto& run:line.runs)if(run.item&&
+               (run.item->domNodeId||run.item->parentDomNodeId)){firstItem=run.item;break;}
+            if(!firstItem)return result;
+            std::vector<DomNodeId> candidates;
+            auto firstNode=doc.domNode(firstItem->domNodeId?firstItem->domNodeId:firstItem->parentDomNodeId);
+            auto current=firstNode?firstNode->id:0;
+            for(unsigned depth=0;current&&depth<=domDepthLimit;++depth){
+                if(overflowClips.contains(current))candidates.push_back(current);
+                auto node=doc.domNode(current);
+                if(!node)break;
+                current=node->parent;
+            }
+            for(auto candidate:candidates){
+                bool common=true;
+                for(const auto& run:line.runs){
+                    auto runId=run.item?(run.item->domNodeId?run.item->domNodeId:run.item->parentDomNodeId):0;
+                    auto node=doc.domNode(runId);
+                    if(!runId)continue;
+                    bool found=false;
+                    for(unsigned depth=0;node&&depth<=domDepthLimit;++depth){
+                        if(node->id==candidate){found=true;break;}
+                        node=doc.domNode(node->parent);
+                    }
+                    if(!found){common=false;break;}
+                }
+                if(common)if(auto clip=clipRectFor(candidate))intersect(result,*clip);
+            }
+            return result;
+        };
         auto roundedRect=[](const Item& style,D2D1_RECT_F rect){
             const float width=std::max(0.f,rect.right-rect.left),height=std::max(0.f,rect.bottom-rect.top);
             const float x=style.borderRadiusPercent?width*style.borderRadius*.01f:style.borderRadius;
@@ -807,6 +897,7 @@ struct Layout {
             if(box.y+box.height<first||box.y>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
+            PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId,false));
             ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
             ComPtr<ID2D1Layer> roundedLayer;
             const bool rounded=pushRoundedClip(s,rect,roundedGeometry,roundedLayer);
@@ -901,6 +992,7 @@ struct Layout {
             bool rtl=style.flags&Rtl;
             float edge=rtl?box.x+box.width+7.f:box.x-7.f;
             const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
+            PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
             if(auto ink=brush(style.color)){
                 auto format=graphics.documentFormat.Get();
                 format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -919,6 +1011,7 @@ struct Layout {
                 auto& line=*selectedLine;
                 if(orderedLines&&line.y>last)break;
                 if(line.y+line.height<first)continue;
+                PaintClip ancestorClip(target,lineClip(line));
                 for(const auto& run:line.runs){
                     auto index=unsigned(run.item-doc.items.data());
                     if(index<begin.item||index>end.item)continue;
@@ -948,11 +1041,14 @@ struct Layout {
             [](const Line& line,float y){return line.y+line.height<y;});
         for(;visible!=lines.end();++visible){
             if(orderedLines&&visible->y>last)break;
-            if(visible->y<=last&&visible->y+visible->height>=first)
+            if(visible->y<=last&&visible->y+visible->height>=first){
+                PaintClip ancestorClip(target,lineClip(*visible));
                 target->DrawTextLayout(D2D1::Point2F(visible->x,visible->y),visible->layout.Get(),ink);
+            }
         }
         for(const auto& line:lines){
             if(line.y>last||line.y+line.height<first)continue;
+            PaintClip ancestorClip(target,lineClip(line));
             for(const auto& run:line.runs){
                 if(run.item->kind!=Kind::Image)continue;
                 DWRITE_HIT_TEST_METRICS hit{};
@@ -962,6 +1058,7 @@ struct Layout {
                     line.x+hit.left+hit.width,line.y+hit.top+hit.height);
                 auto borderBox=D2D1::RectF(outer.left+run.item->margin[3],outer.top+run.item->margin[0],
                     outer.right-run.item->margin[1],outer.bottom-run.item->margin[2]);
+                PaintClip itemClip(target,clipBounds(doc,run.item->domNodeId,true));
                 ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
                 ComPtr<ID2D1Layer> roundedLayer;
                 const bool rounded=pushRoundedClip(*run.item,borderBox,roundedGeometry,roundedLayer);
@@ -994,6 +1091,7 @@ struct Layout {
             for(;focused!=lines.end();++focused){
                 if(orderedLines&&focused->y>last)break;
                 if(focused->y+focused->height<first)continue;
+                PaintClip ancestorClip(target,lineClip(*focused));
                 float left=std::numeric_limits<float>::max(),top=left;
                 float right=std::numeric_limits<float>::lowest(),bottom=right;
                 for(const auto& run:focused->runs){
@@ -1052,6 +1150,14 @@ void positionFormEditor(const Tab& tab,const Layout& layout){
     int w=std::max(1,int(std::lround(target->width*layout.scale)));
     int h=std::max(1,int(std::lround(target->height*layout.scale)));
     SetWindowPos(formEditor,HWND_TOP,x,y,w,h,SWP_NOACTIVATE);
+    if(auto clip=layout.clipBounds(doc,target->style->domNodeId,false)){
+        int left=std::clamp(int(std::floor(clip->left*layout.scale))-x,0,w);
+        int topEdge=std::clamp(start+int(std::floor(clip->top*layout.scale))-tab.viewport.offset-y,0,h);
+        int right=std::clamp(int(std::ceil(clip->right*layout.scale))-x,0,w);
+        int bottom=std::clamp(start+int(std::ceil(clip->bottom*layout.scale))-tab.viewport.offset-y,0,h);
+        HRGN region=CreateRectRgn(left,topEdge,std::max(left,right),std::max(topEdge,bottom));
+        if(region&&!SetWindowRgn(formEditor,region,TRUE))DeleteObject(region);
+    }else SetWindowRgn(formEditor,nullptr,TRUE);
 }
 }
 }
@@ -1526,7 +1632,8 @@ bool textPointAt(int x,int y,web::Document& doc,web::TextPoint& point){
         if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(const auto& run:line.runs){
             if(run.item->control!=web::Control::None||hit.textPosition<run.range.startPosition||
-               hit.textPosition-run.range.startPosition>=run.range.length)continue;
+               hit.textPosition-run.range.startPosition>=run.range.length||
+               !view.pointVisible(doc,run.item->domNodeId,x/view.scale,position,true))continue;
             auto offset=hit.textPosition-run.range.startPosition;
             if(trailing)offset=std::min(run.range.length,offset+hit.length);
             auto index=size_t(run.item-doc.items.data());
@@ -1742,7 +1849,8 @@ std::wstring documentLink(int x,int y,bool* newContext){
         DWRITE_HIT_TEST_METRICS hit{};
         if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(auto& run:line.runs)if(hit.textPosition>=run.range.startPosition&&
-            hit.textPosition-run.range.startPosition<run.range.length){
+            hit.textPosition-run.range.startPosition<run.range.length&&
+            view.pointVisible(*doc,run.item->domNodeId,x/view.scale,position,true)){
             const web::Item* linkItem=run.item;
             auto link=doc->read(linkItem->link);
             if(link.empty())for(auto node:doc->domEventPath(run.item->domNodeId)){
@@ -1816,7 +1924,8 @@ int formControlAt(int x,int y){
             control==web::Control::Text||control==web::Control::TextArea||
             control==web::Control::Range||
             (control==web::Control::Button&&(box.style->flags&(web::Submit|web::Reset))))&&
-           horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
+           horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height&&
+           view.pointVisible(*doc,box.style->domNodeId,horizontal,position,false))
             return int(box.style-doc->items.data());
     }
     for(const auto& line:view.lines){
@@ -1826,7 +1935,8 @@ int formControlAt(int x,int y){
         DWRITE_HIT_TEST_METRICS hit{};
         if(FAILED(line.layout->HitTestPoint(horizontal-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(const auto& run:line.runs){
-            if(hit.textPosition<run.range.startPosition||hit.textPosition-run.range.startPosition>=run.range.length)continue;
+            if(hit.textPosition<run.range.startPosition||hit.textPosition-run.range.startPosition>=run.range.length||
+               !view.pointVisible(*doc,run.item->domNodeId,horizontal,position,true))continue;
             auto target=doc->read(run.item->labelFor);
             auto implicitLabel=run.item->implicitLabel;
             if(target.empty()&&!implicitLabel)return -1;
