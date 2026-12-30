@@ -2,6 +2,7 @@
 #include "navigation.h"
 #include <psapi.h>
 #include <tuple>
+#include <unordered_map>
 #include "engine/network.h"
 #include "engine/document.h"
 #include "ui/controls.h"
@@ -18,15 +19,72 @@ bool imageReferenced(const web::Document& doc,const std::wstring& url){
 void adoptDocument(net::Page& page,web::Document update){
     if(auto old=page.document){
         update.previousLayout=old->layout?old:old->previousLayout;
-        update.formValues=old->formValues;
-        update.formSelections=old->formSelections;
-        update.focusedControl=old->focusedControl;
         update.focusedLink=old->focusedLink;
-        update.selectionAnchor=old->selectionAnchor;
-        update.selectionFocus=old->selectionFocus;
-        update.hasSelection=old->hasSelection;
         update.findQuery=old->findQuery;
         update.findActive=old->findActive;
+        std::unordered_map<std::uint32_t,unsigned> controls,controlItems,options,textItems;
+        std::unordered_map<std::uint32_t,bool> checked;
+        for(const auto& item:old->items){
+            if(!item.domNodeId)continue;
+            if((item.kind==web::Kind::Open&&
+                (item.control==web::Control::Checkbox||item.control==web::Control::Radio))||
+               (item.control==web::Control::Select&&(item.flags&web::SelectOption)))
+                checked.insert_or_assign(item.domNodeId,bool(item.flags&web::Checked));
+        }
+        for(unsigned i=0;i<update.items.size();++i){
+            const auto& item=update.items[i];
+            if(!item.domNodeId)continue;
+            if(item.control!=web::Control::None){
+                controls.try_emplace(item.domNodeId,item.controlId);
+                controlItems.try_emplace(item.domNodeId,i);
+            }
+            if(item.control==web::Control::Select&&(item.flags&web::SelectOption))
+                options.try_emplace(item.domNodeId,i);
+            if(item.kind==web::Kind::Text)textItems.try_emplace(item.domNodeId,i);
+        }
+        for(auto& item:update.items){
+            if(!item.domNodeId)continue;
+            if((item.kind==web::Kind::Open&&
+                (item.control==web::Control::Checkbox||item.control==web::Control::Radio))||
+               (item.control==web::Control::Select&&(item.flags&web::SelectOption))){
+                if(auto found=checked.find(item.domNodeId);found!=checked.end()){
+                    if(found->second)item.flags|=web::Checked;
+                    else item.flags&=~web::Checked;
+                }
+            }
+        }
+        auto remapControl=[&](unsigned oldId){
+            if(oldId>=old->items.size())return ~0u;
+            auto node=old->items[oldId].domNodeId;
+            auto found=controls.find(node);
+            return node&&found!=controls.end()?found->second:~0u;
+        };
+        for(const auto& [oldId,value]:old->formValues){
+            auto next=remapControl(oldId);
+            if(next!=~0u)update.formValues.emplace(next,value);
+        }
+        for(const auto& [oldId,selected]:old->formSelections){
+            auto next=remapControl(oldId);
+            if(next==~0u||selected>=old->items.size())continue;
+            auto node=old->items[selected].domNodeId;
+            auto option=options.find(node);
+            if(node&&option!=options.end())update.formSelections.emplace(next,option->second);
+        }
+        update.focusedControl=~0u;
+        if(old->focusedControl<old->items.size()){
+            auto node=old->items[old->focusedControl].domNodeId;
+            if(auto found=controlItems.find(node);node&&found!=controlItems.end())update.focusedControl=found->second;
+        }
+        if(old->hasSelection&&old->selectionAnchor.item<old->items.size()&&old->selectionFocus.item<old->items.size()){
+            auto anchor=old->items[old->selectionAnchor.item].domNodeId;
+            auto focus=old->items[old->selectionFocus.item].domNodeId;
+            auto a=textItems.find(anchor),f=textItems.find(focus);
+            if(anchor&&focus&&a!=textItems.end()&&f!=textItems.end()){
+                update.selectionAnchor={a->second,unsigned(std::min<size_t>(old->selectionAnchor.offset,update.read(update.items[a->second].text).size()))};
+                update.selectionFocus={f->second,unsigned(std::min<size_t>(old->selectionFocus.offset,update.read(update.items[f->second].text).size()))};
+                update.hasSelection=true;
+            }
+        }
         for(auto& [url,image]:old->images)
             if(imageReferenced(update,url))update.images.emplace(url,image);
         old->images.clear();
