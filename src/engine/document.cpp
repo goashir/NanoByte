@@ -175,8 +175,42 @@ struct Tree {
     Urls urls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
-    unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0;
+    unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0,formScanNodes=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
+    std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
+    std::unordered_map<std::string,lxb_dom_node_t*> formsById;
+    Tree(Packet& packet,Name url):writer{packet},urls(url){}
+    void indexForms(lxb_dom_node_t* node,unsigned depth=0){
+        if(!node||depth>domDepthLimit||++formScanNodes>50000)return;
+        if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
+            auto element=lxb_dom_interface_element(node);
+            auto name=tag(element);
+            if(name=="head"||name=="script"||name=="style"||name=="template"||name=="noscript"||
+               name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
+            if(name=="form"){
+                auto id=++forms;
+                formNumbers.emplace(node,id);
+                auto name=attr(element,"id");
+                if(!name.empty())formsById.try_emplace(std::string(name),node);
+            }
+        }
+        for(auto child=node->first_child;child;child=child->next)indexForms(child,depth+1);
+    }
+    void bindForm(Item& item,lxb_dom_node_t* node,unsigned id){
+        auto element=lxb_dom_interface_element(node);
+        item.formId=id;
+        item.formAction={};
+        item.formPost=lower(attr(element,"method"))=="post";
+        item.formValid=true;
+        item.flags&=~FormNewContext;
+        if(blankTarget(attr(element,"target")))item.flags|=FormNewContext;
+        auto action=attr(element,"action");
+        if(!action.empty()){
+            auto target=urls.target(action);
+            item.formValid=!target.empty();
+            if(item.formValid)item.formAction=writer.putUrl(target);
+        }
+    }
     lxb_dom_node_t* firstLegend(lxb_dom_node_t* fieldset){
         auto [entry,inserted]=firstLegends.try_emplace(fieldset,nullptr);
         if(inserted)for(auto child=fieldset->first_child;child;child=child->next){
@@ -252,16 +286,18 @@ struct Tree {
         item.formPost=parent.formPost;
         item.formValid=parent.formValid;
         if(name=="form"){
-            item.formId=++forms;
-            if(blankTarget(attr(e,"target")))item.flags|=FormNewContext;
-            auto action=attr(e,"action");
-            item.formValid=action.empty();
-            if(!action.empty()){
-                auto target=urls.target(action);
-                item.formValid=!target.empty();
-                if(item.formValid)item.formAction=writer.putUrl(target);
+            auto form=formNumbers.find(node);
+            bindForm(item,node,form==formNumbers.end()?0:form->second);
+        }else if((name=="input"||name=="textarea"||name=="select"||name=="button")&&
+                 lxb_dom_element_has_attribute(e,bytes("form"),4)){
+            auto reference=attr(e,"form");
+            auto form=formsById.find(std::string(reference));
+            if(form==formsById.end()){
+                item.formId=0;item.formAction={};item.formPost=false;item.formValid=true;item.flags&=~FormNewContext;
+            }else{
+                auto id=formNumbers.find(form->second);
+                bindForm(item,form->second,id==formNumbers.end()?0:id->second);
             }
-            item.formPost=lower(attr(e,"method"))=="post";
         }
         Name inputValue{},inputPlaceholder{};
         if(name=="input"){
@@ -483,13 +519,17 @@ struct Tree {
 };
 }
 void display(Packet& packet,lxb_html_document_t* doc,Name url){
-    Tree tree{{packet},Urls(url),false,true,false,{},0,0,0,0,{}};
+    Tree tree(packet,url);
     tree.writer.indexSheets(doc);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
     packet.meta.title=tree.writer.put(wide(str(title,std::min<size_t>(length,2048))));
     auto root=lxb_dom_document_element(&doc->dom_document);
-    if(root)tree.walk(lxb_dom_interface_node(root),Item{},0);
+    if(root){
+        auto node=lxb_dom_interface_node(root);
+        tree.indexForms(node);
+        tree.walk(node,Item{},0);
+    }
     auto icon=tree.urls.target(tree.icon);
     if(icon.empty())icon=tree.urls.target("/favicon.ico",true);
     packet.meta.icon=tree.writer.putUrl(icon);
