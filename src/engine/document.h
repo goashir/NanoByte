@@ -47,6 +47,7 @@ struct Item {
     unsigned gradientStopCount=2;
     float gradientAngle=180.f;
     GradientDirection gradientDirection=GradientDirection::Angle;
+    bool gradientRepeating=false;
     Span backgroundImage{};
     BackgroundRepeat backgroundRepeat=BackgroundRepeat::Both;
     BackgroundSize backgroundSize=BackgroundSize::Auto;

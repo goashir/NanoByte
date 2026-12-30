@@ -296,11 +296,13 @@ struct Layout {
         std::array<unsigned,gradientStopLimit> colors{};
         std::array<float,gradientStopLimit> positions{};
         unsigned count=0;
+        bool repeating=false;
         bool operator==(const GradientKey&) const=default;
     };
     struct GradientHash {
         size_t operator()(const GradientKey& key) const noexcept {
             auto hash=std::hash<unsigned>{}(key.count);
+            hash^=std::hash<bool>{}(key.repeating)+0x9e3779b9+(hash<<6)+(hash>>2);
             for(unsigned i=0;i<key.count;++i){
                 hash^=std::hash<unsigned>{}(key.colors[i])+0x9e3779b9+(hash<<6)+(hash>>2);
                 hash^=std::hash<float>{}(key.positions[i])+0x9e3779b9+(hash<<6)+(hash>>2);
@@ -402,6 +404,7 @@ struct Layout {
             if(width<=0||height<=0)return;
             GradientKey key;
             key.count=std::clamp(style.gradientStopCount,2u,gradientStopLimit);
+            key.repeating=style.gradientRepeating;
             std::copy_n(style.gradientColors.begin(),key.count,key.colors.begin());
             std::copy_n(style.gradientPositions.begin(),key.count,key.positions.begin());
             ComPtr<ID2D1GradientStopCollection> stops;
@@ -409,7 +412,9 @@ struct Layout {
             else{
                 std::array<D2D1_GRADIENT_STOP,gradientStopLimit> values{};
                 for(unsigned i=0;i<key.count;++i)values[i]={key.positions[i],rgba(key.colors[i])};
-                if(SUCCEEDED(target->CreateGradientStopCollection(values.data(),key.count,stops.GetAddressOf()))&&gradients.size()<256)
+                auto extend=key.repeating?D2D1_EXTEND_MODE_WRAP:D2D1_EXTEND_MODE_CLAMP;
+                if(SUCCEEDED(target->CreateGradientStopCollection(values.data(),key.count,D2D1_GAMMA_2_2,extend,
+                                                                   stops.GetAddressOf()))&&gradients.size()<256)
                     gradients.emplace(key,stops);
             }
             if(!stops)return;

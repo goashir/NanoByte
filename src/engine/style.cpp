@@ -88,7 +88,9 @@ unsigned color(Name raw,unsigned fallback){
 bool linearGradient(Name raw,Item& item,bool clearColor){
     auto normalized=lower(trim(raw));
     Name expression=normalized;
-    constexpr Name prefix="linear-gradient(";
+    constexpr Name linearPrefix="linear-gradient(",repeatingPrefix="repeating-linear-gradient(";
+    bool repeating=expression.starts_with(repeatingPrefix);
+    auto prefix=repeating?repeatingPrefix:linearPrefix;
     if(!expression.starts_with(prefix)||!expression.ends_with(')'))return false;
     auto body=expression.substr(prefix.size(),expression.size()-prefix.size()-1);
     std::vector<Name> parts;
@@ -191,6 +193,7 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
             positions[j]=positions[start]+span*float(j-start)/gaps;
         i=end+1;
     }
+    if(repeating&&(positions[0]!=0.f||positions[count-1]!=1.f))return false;
     item.backgroundKind=BackgroundKind::LinearGradient;
     if(clearColor)item.background=0;
     item.gradientColors=colors;
@@ -198,6 +201,7 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
     item.gradientStopCount=unsigned(count);
     item.gradientAngle=angle;
     item.gradientDirection=direction;
+    item.gradientRepeating=repeating;
     item.backgroundImage={};
     return true;
 }
@@ -644,13 +648,14 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }else if(key=="color")item.color=color(value,parent.color);
         else if(key=="background-image"){
             if(value=="none"){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage={};}
-            else if(value.starts_with("linear-gradient("))linearGradient(rule.value,item,false);
+            else if(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient("))
+                linearGradient(rule.value,item,false);
             else if(auto reference=cssUrl(rule.value)){
                 auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}
             }
         }
-        else if(key=="background"&&value.starts_with("linear-gradient(")){
+        else if(key=="background"&&(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient("))){
             if(linearGradient(rule.value,item,true)){
                 item.backgroundRepeat=BackgroundRepeat::Both;
                 item.backgroundSize=BackgroundSize::Auto;
