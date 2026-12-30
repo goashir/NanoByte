@@ -257,9 +257,10 @@ std::optional<std::pair<LineHeightKind,float>> lineHeightValue(Name raw,int em){
     else if(unit!="px")return {};
     return std::pair{LineHeightKind::Length,float(std::min(amount,8192.))};
 }
-unsigned color(Name raw,unsigned fallback){
+unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
     const auto normalized=lower(trim(raw));
     Name s=normalized;
+    if(s=="currentcolor")return currentColor;
     if(s.starts_with('#')){
         s.remove_prefix(1);
         unsigned value=0;
@@ -405,7 +406,7 @@ struct GradientStops {
     std::array<float,gradientStopLimit> positions{};
     unsigned count=0;
 };
-bool parseGradientStops(const std::vector<Name>& parts,size_t first,GradientStops& stops){
+bool parseGradientStops(const std::vector<Name>& parts,size_t first,GradientStops& stops,unsigned currentColor){
     if(parts.size()<first+2||parts.size()>first+gradientStopLimit)return false;
     stops.count=unsigned(parts.size()-first);
     std::array<bool,gradientStopLimit> specified{};
@@ -432,7 +433,7 @@ bool parseGradientStops(const std::vector<Name>& parts,size_t first,GradientStop
             }
         }
         constexpr unsigned invalid=0x01020304;
-        result=color(colorPart,invalid);
+        result=color(colorPart,invalid,currentColor);
         return result!=invalid;
     };
     for(size_t i=0;i<stops.count;++i)
@@ -458,7 +459,7 @@ bool parseGradientStops(const std::vector<Name>& parts,size_t first,GradientStop
     }
     return true;
 }
-bool linearGradient(Name raw,Item& item,bool clearColor){
+bool linearGradient(Name raw,Item& item,bool clearColor,unsigned currentColor){
     auto normalized=lower(trim(raw));
     Name expression=normalized;
     constexpr Name linearPrefix="linear-gradient(",repeatingPrefix="repeating-linear-gradient(";
@@ -515,7 +516,7 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
         }
     }
     GradientStops stops;
-    if(!parseGradientStops(parts,first,stops))return false;
+    if(!parseGradientStops(parts,first,stops,currentColor))return false;
     if(repeating&&(stops.positions[0]!=0.f||stops.positions[stops.count-1]!=1.f))return false;
     item.backgroundKind=BackgroundKind::LinearGradient;
     if(clearColor)item.background=0;
@@ -628,7 +629,7 @@ std::optional<BackgroundPosition> backgroundPosition(Name raw){
         return secondValue({},firstPosition,firstOffset,secondPosition,secondOffset);
     return {};
 }
-bool radialGradient(Name raw,Item& item,bool clearColor){
+bool radialGradient(Name raw,Item& item,bool clearColor,unsigned currentColor){
     auto expression=lower(trim(raw));
     constexpr Name prefix="radial-gradient(";
     if(!expression.starts_with(prefix)||!expression.ends_with(')'))return false;
@@ -694,7 +695,7 @@ bool radialGradient(Name raw,Item& item,bool clearColor){
         }
     }
     GradientStops stops;
-    if(!parseGradientStops(parts,1,stops))return false;
+    if(!parseGradientStops(parts,1,stops,currentColor))return false;
     item.backgroundKind=BackgroundKind::RadialGradient;
     if(clearColor)item.background=0;
     item.gradientColors=stops.colors;
@@ -714,10 +715,10 @@ bool radialGradient(Name raw,Item& item,bool clearColor){
     item.backgroundImage={};
     return true;
 }
-bool gradient(Name raw,Item& item,bool clearColor){
+bool gradient(Name raw,Item& item,bool clearColor,unsigned currentColor){
     auto expression=lower(trim(raw));
-    if(expression.starts_with("radial-gradient("))return radialGradient(raw,item,clearColor);
-    return linearGradient(raw,item,clearColor);
+    if(expression.starts_with("radial-gradient("))return radialGradient(raw,item,clearColor,currentColor);
+    return linearGradient(raw,item,clearColor,currentColor);
 }
 std::optional<std::pair<BoxLength,BoxLength>> backgroundSize(Name raw){
     std::array<Name,2> parts{};
@@ -1190,6 +1191,12 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     if(tag=="ol"||tag=="ul"||tag=="menu")item.padding[item.flags&Rtl?1:3]=40;
     for(auto& rule:rules)if(rule.name=="font-size")
         if(auto size=fontSizeValue(rule.value,parent.size))item.size=*size;
+    // Resolve color before other declarations because currentColor refers to
+    // the element's final color regardless of declaration order.
+    for(auto& rule:rules)if(rule.name=="color"){
+        const auto value=lower(trim(rule.value));
+        item.color=value=="initial"?0xff000000:color(value,parent.color,parent.color);
+    }
     auto copyVariantFeatures=[&](std::uint64_t mask,const Item& source){
         item.fontFeatureOn=(item.fontFeatureOn&~mask)|(source.fontFeatureOn&mask);
         item.fontFeatureOff=(item.fontFeatureOff&~mask)|(source.fontFeatureOff&mask);
@@ -1202,17 +1209,17 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         Name key=rule.name;
         auto normalized=lower(trim(rule.value));
         Name value=normalized;
+        if(key=="color")continue;
         if(key=="display"){
             if(value=="none")result.hidden=true;
             else if(value=="list-item"){result.block=true;result.listItem=true;}
             else if(value=="inline"||value=="inline-block"){result.block=false;result.listItem=false;}
             else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
-        }else if(key=="color")item.color=color(value,parent.color);
-        else if(key=="background-image"){
+        }else if(key=="background-image"){
             if(value=="none"){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage={};}
             else if(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||
-                    value.starts_with("radial-gradient("))gradient(rule.value,item,false);
+                    value.starts_with("radial-gradient("))gradient(rule.value,item,false,item.color);
             else if(auto reference=cssUrl(rule.value)){
                 auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}
@@ -1220,7 +1227,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }
         else if(key=="background"&&(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||
                                      value.starts_with("radial-gradient("))){
-            if(gradient(rule.value,item,true)){
+            if(gradient(rule.value,item,true,item.color)){
                 item.backgroundRepeat=BackgroundRepeat::Both;
                 item.backgroundSize=BackgroundSize::Auto;
                 item.backgroundWidth=item.backgroundHeight={};
@@ -1290,7 +1297,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.backgroundHeight=size->second;
             }
         }
-        else if(key=="background-color")item.background=color(value,item.background);
+        else if(key=="background-color")item.background=color(value,item.background,item.color);
         else if(key=="background"&&value=="none"){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=0;
@@ -1304,7 +1311,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }
         else if(key=="background"){
             item.backgroundKind=BackgroundKind::Solid;
-            item.background=color(value,item.background);
+            item.background=color(value,item.background,item.color);
             item.backgroundImage={};
             item.backgroundRepeat=BackgroundRepeat::Both;
             item.backgroundSize=BackgroundSize::Auto;
@@ -1524,7 +1531,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="visible"||value=="auto"||value=="scroll"||
                     value=="initial"||value=="unset"||value=="revert")item.overflowClip=false;
         }
-        else if(key=="border-color")item.borderColor=color(value,item.color);
+        else if(key=="border-color")item.borderColor=color(value,item.color,item.color);
         else if(key=="border-width")item.border=length(value,item.size);
         else if(key=="border"){
             if(value=="none")item.border=0;
@@ -1532,7 +1539,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 auto pos=value.find(' ');
                 auto part=value.substr(0,pos);
                 item.border=length(part,item.size,item.border);
-                item.borderColor=color(part,item.borderColor);
+                item.borderColor=color(part,item.borderColor,item.color);
                 if(pos==value.npos)break;
                 value=trim(value.substr(pos));
             }
