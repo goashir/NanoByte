@@ -341,6 +341,130 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
         auto channel=[&](double value){return unsigned(std::round(std::clamp(value+match,0.,1.)*255.));};
         return (unsigned(std::round(alpha*255.))<<24)|(channel(red)<<16)|(channel(green)<<8)|channel(blue);
     }
+    const bool isLab=s.starts_with("lab("),isLch=s.starts_with("lch("),
+               isOklab=s.starts_with("oklab("),isOklch=s.starts_with("oklch(");
+    if(isLab||isLch||isOklab||isOklch){
+        const auto open=s.find('('),close=s.find(')',open+1);
+        if(close==s.npos||!trim(s.substr(close+1)).empty())return fallback;
+        const auto body=s.substr(open+1,close-open-1);
+        std::vector<Name> parts;
+        bool slash=false;
+        for(size_t at=0;at<body.size();){
+            if(body[at]==' '||body[at]=='\t'||body[at]=='\r'||body[at]=='\n'||body[at]=='\f'){
+                ++at;
+                continue;
+            }
+            if(body[at]==',')return fallback;
+            if(body[at]=='/'){
+                if(slash||parts.size()!=3)return fallback;
+                slash=true;
+                ++at;
+                continue;
+            }
+            const auto start=at;
+            while(at<body.size()&&body[at]!=' '&&body[at]!='\t'&&body[at]!='\r'&&
+                  body[at]!='\n'&&body[at]!='\f'&&body[at]!='/'&&body[at]!=',')++at;
+            if(start==at)return fallback;
+            parts.push_back(body.substr(start,at-start));
+            if(parts.size()>(slash?4u:3u))return fallback;
+        }
+        if(parts.size()!=3+(slash?1u:0u))return fallback;
+        auto number=[](Name token,double percentScale,bool allowPercent,bool allowNone)->std::optional<double>{
+            if(token=="none"){
+                if(!allowNone)return {};
+                return 0.;
+            }
+            bool percent=token.ends_with('%');
+            if(percent){
+                if(!allowPercent)return {};
+                token.remove_suffix(1);
+            }
+            if(token.empty())return {};
+            for(char c:token)if(!((c>='0'&&c<='9')||c=='+'||c=='-'||c=='.'||c=='e'||c=='E'))return {};
+            std::string input(token);
+            char* end=nullptr;
+            double value=std::strtod(input.c_str(),&end);
+            if(end==input.c_str()||end!=input.c_str()+input.size()||!std::isfinite(value))return {};
+            return percent?value*percentScale/100.:value;
+        };
+        const double lightnessScale=(isOklab||isOklch)?1.:100.;
+        auto lightness=number(parts[0],lightnessScale,true,true);
+        if(!lightness)return fallback;
+        *lightness=std::clamp(*lightness,0.,lightnessScale);
+        double a=0,b=0;
+        if(isLch||isOklch){
+            const double chromaScale=isOklch ? .4 : 150.;
+            auto chroma=number(parts[1],chromaScale,true,true);
+            if(!chroma)return fallback;
+            *chroma=std::clamp(*chroma,0.,1e6);
+            Name hueToken=parts[2];
+            double hue=0,unitScale=1.;
+            if(hueToken!="none"){
+                if(hueToken.ends_with("grad")){hueToken.remove_suffix(4);unitScale=.9;}
+                else if(hueToken.ends_with("turn")){hueToken.remove_suffix(4);unitScale=360.;}
+                else if(hueToken.ends_with("deg"))hueToken.remove_suffix(3);
+                else if(hueToken.ends_with("rad")){hueToken.remove_suffix(3);unitScale=180./3.14159265358979323846;}
+                auto parsed=number(hueToken,1.,false,false);
+                if(!parsed)return fallback;
+                hue=*parsed*unitScale;
+            }
+            if(!std::isfinite(hue))return fallback;
+            hue=std::fmod(hue,360.);
+            if(hue<0)hue+=360.;
+            const auto radians=hue*3.14159265358979323846/180.;
+            a=*chroma*std::cos(radians);
+            b=*chroma*std::sin(radians);
+        }else{
+            const double axisScale=isOklab ? .4 : 125.;
+            auto first=number(parts[1],axisScale,true,true);
+            auto second=number(parts[2],axisScale,true,true);
+            if(!first||!second)return fallback;
+            a=std::clamp(*first,-1e6,1e6);
+            b=std::clamp(*second,-1e6,1e6);
+        }
+        double alpha=1.;
+        if(slash){
+            auto parsed=number(parts[3],1.,true,true);
+            if(!parsed)return fallback;
+            alpha=std::clamp(*parsed,0.,1.);
+        }
+        std::array<double,3> xyz{};
+        if(isOklab||isOklch){
+            // Oklab is D65-based, so convert its rectangular coordinates directly.
+            const double l=*lightness+.3963377773761749*a+.2158037573099136*b;
+            const double m=*lightness-.1055613458156586*a-.0638541728258133*b;
+            const double sn=*lightness-.0894841775298119*a-1.2914855480194092*b;
+            const double l3=l*l*l,m3=m*m*m,s3=sn*sn*sn;
+            xyz={1.2268798758459243*l3-.5578149944602171*m3+.2813910456659647*s3,
+                 -.0405757452148008*l3+1.1122868032803170*m3-.0717110580655164*s3,
+                 -.0763729366746601*l3-.4214933324022432*m3+1.5869240198367816*s3};
+        }else{
+            // CIE Lab is D50-based; adapt to D65 before converting to sRGB.
+            constexpr double epsilon=216./24389.,kappa=24389./27.;
+            const double fy=(*lightness+16.)/116.,fx=fy+a/500.,fz=fy-b/200.;
+            const double fx3=fx*fx*fx,fy3=fy*fy*fy,fz3=fz*fz*fz;
+            const double x=fx3>epsilon?fx3:(116.*fx-16.)/kappa;
+            const double y=*lightness>kappa*epsilon?fy3:*lightness/kappa;
+            const double z=fz3>epsilon?fz3:(116.*fz-16.)/kappa;
+            const double d50x=.3457/.3585,d50z=(1.-.3457-.3585)/.3585;
+            const double d50X=x*d50x,d50Y=y,d50Z=z*d50z;
+            xyz={.955473421488075*d50X-.02309845494876471*d50Y+.06325924320057072*d50Z,
+                 -.0283697093338637*d50X+1.0099953980813041*d50Y+.021041441191917323*d50Z,
+                 .012314014864481998*d50X-.020507649298898964*d50Y+1.330365926242124*d50Z};
+        }
+        const std::array<double,3> linear={
+            (12831./3959.)*xyz[0]-(329./214.)*xyz[1]-(1974./3959.)*xyz[2],
+            (-851781./878810.)*xyz[0]+(1648619./878810.)*xyz[1]+(36519./878810.)*xyz[2],
+            (705./12673.)*xyz[0]-(2585./12673.)*xyz[1]+(705./667.)*xyz[2]};
+        auto encode=[](double value){
+            const double magnitude=std::abs(value);
+            const double encoded=magnitude>.0031308?
+                std::copysign(1.055*std::pow(magnitude,1./2.4)-.055,value):12.92*value;
+            return unsigned(std::round(std::clamp(encoded,0.,1.)*255.));
+        };
+        return (unsigned(std::round(alpha*255.))<<24)|(encode(linear[0])<<16)|
+               (encode(linear[1])<<8)|encode(linear[2]);
+    }
     if(s.starts_with("rgb(")||s.starts_with("rgba(")){
         const auto open=s.find('('),close=s.find(')',open+1);
         if(close==s.npos||!trim(s.substr(close+1)).empty())return fallback;
