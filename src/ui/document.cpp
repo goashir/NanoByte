@@ -1397,7 +1397,7 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
         }
         return true;
     }
-    if(key==VK_RETURN&&item.control==web::Control::Button){
+    if((key==VK_RETURN||key==VK_SPACE)&&item.control==web::Control::Button){
         if(item.flags&web::Submit)return submitForm(window,int(doc.focusedControl));
         if(item.flags&web::Reset)return resetForm(window,int(doc.focusedControl));
     }

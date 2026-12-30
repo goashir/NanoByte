@@ -3,6 +3,33 @@
 #include "../navigation.h"
 #include "../drag.h"
 
+namespace {
+bool scrollDocumentKey(HWND window,WPARAM key,bool backwards){
+    if(internal()<0&&!tabs[active].response)return false;
+    RECT client{};GetClientRect(window,&client);
+    int start=full?0:(header?px(bookmarksBar?128:96):0);
+    int viewport=std::max(0,int(client.bottom)-start);
+    int next=tabs[active].viewport.offset;
+    switch(key){
+    case VK_UP: next-=px(48);break;
+    case VK_DOWN: next+=px(48);break;
+    case VK_PRIOR: next-=std::max(px(48),viewport-px(48));break;
+    case VK_NEXT: next+=std::max(px(48),viewport-px(48));break;
+    case VK_HOME: next=0;break;
+    case VK_END: next=tabs[active].viewport.limit;break;
+    case VK_SPACE: next+=backwards?-std::max(px(48),viewport-px(48)):std::max(px(48),viewport-px(48));break;
+    default:return false;
+    }
+    auto& view=tabs[active].viewport;
+    next=std::clamp(next,0,view.limit);
+    if(next!=view.offset){
+        view.offset=next;
+        RECT area{0,start,client.right,client.bottom};
+        InvalidateRect(window,&area,FALSE);
+    }
+    return true;
+}
+}
 void runLoop(HWND w){
     MSG m;
     while(GetMessage(&m,nullptr,0,0)>0){
@@ -54,6 +81,8 @@ void runLoop(HWND w){
             if(!ctrl&&!(GetKeyState(VK_MENU)&0x8000)&&!library::visible()&&
                (m.hwnd==w||isFormEditor(m.hwnd)||addressIntoPage)&&
                handleDocumentKey(w,m.wParam,shift))continue;
+            if(m.hwnd==w&&!ctrl&&!(GetKeyState(VK_MENU)&0x8000)&&!library::visible()&&
+               scrollDocumentKey(w,m.wParam,shift))continue;
             if(m.wParam==VK_F5||(ctrl&&m.wParam=='R')){
                 if(!(m.lParam&(1L<<30))) reloadPage(w);
                 continue;
