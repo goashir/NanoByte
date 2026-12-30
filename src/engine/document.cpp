@@ -272,6 +272,10 @@ struct Tree {
         domIds.emplace(node,id);
         return id;
     }
+    std::uint32_t domParentId(const lxb_dom_node_t* node){
+        auto parent=node?node->parent:nullptr;
+        return parent&&parent->type==LXB_DOM_NODE_TYPE_ELEMENT?domId(parent):0;
+    }
     static Name trimSize(Name value){
         while(!value.empty()&&(value.front()==' '||value.front()=='\t'||value.front()=='\r'||value.front()=='\n'||value.front()=='\f'))value.remove_prefix(1);
         while(!value.empty()&&(value.back()==' '||value.back()=='\t'||value.back()=='\r'||value.back()=='\n'||value.back()=='\f'))value.remove_suffix(1);
@@ -489,6 +493,7 @@ struct Tree {
             if(!text.empty()){
                 Item item=parent;item.kind=Kind::Text;
                 item.domNodeId=domId(node);
+                item.parentDomNodeId=domParentId(node);
                 item.text=writer.put(wide(text));writer.emit(item);
             }
             return;
@@ -513,6 +518,7 @@ struct Tree {
         if(style.hidden)return;
         auto& item=style.item;
         item.domNodeId=domId(node);
+        item.parentDomNodeId=domParentId(node);
         auto elementId=attr(e,"id");
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
         if(name=="label"){
@@ -685,7 +691,7 @@ struct Tree {
             item.lazyImage=lower(attr(e,"loading"))=="lazy";
         }
         if(name=="img"&&!style.block){
-            if(space&&!atStart){Item gap=parent;gap.kind=Kind::Text;gap.text=writer.put(L" ");writer.emit(gap);}
+            if(space&&!atStart){Item gap=parent;gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);gap.text=writer.put(L" ");writer.emit(gap);}
             if(item.image.length||item.imageAlt.length){item.kind=Kind::Image;writer.emit(item);}
             atStart=false;space=false;
             return;
@@ -740,6 +746,7 @@ struct Tree {
                 Item entry=item;
                 entry.kind=Kind::Text;
                 entry.domNodeId=domId(options[i].first);
+                entry.parentDomNodeId=domParentId(options[i].first);
                 entry.flags|=SelectOption;
                 if(options[i].second||lxb_dom_element_has_attribute(option,bytes("disabled"),8))entry.flags|=Disabled;
                 entry.text=writer.put(wide(label));

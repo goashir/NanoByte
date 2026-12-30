@@ -32,13 +32,14 @@ enum Flags : unsigned {
     Disabled=4194304,Required=8388608,ReadOnly=16777216,InitialChecked=33554432,Reset=67108864,
     NoValidate=134217728,Multiple=268435456,LinkNewContext=536870912,FormNewContext=1073741824
 };
-// No pointers, handles, native font objects or process-local IDs cross IPC.
+// No pointers, handles or native font objects cross IPC. DOM IDs are opaque and per-document.
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
 struct BoxLength { float value=0; SizeUnit unit=SizeUnit::Auto; };
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 struct Item {
     Kind kind=Kind::Text;
     DomNodeId domNodeId=0;
+    DomNodeId parentDomNodeId=0;
     unsigned flags=0,color=0xff202124,background=0,borderColor=0xff202124;
     ObjectFit objectFit=ObjectFit::Fill;
     float objectPositionX=.5f,objectPositionY=.5f;
