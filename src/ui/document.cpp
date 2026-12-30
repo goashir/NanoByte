@@ -21,18 +21,55 @@ namespace {
 struct Graphics {
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTextFormat> documentFormat;
-    ComPtr<IDWriteTypography> smallCapsTypography;
+    std::unordered_map<std::uint64_t,ComPtr<IDWriteTypography>> fontVariantTypography;
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1DCRenderTarget> target;
     unsigned generation=0;
-    bool smallCaps(){
-        if(smallCapsTypography)return true;
+    IDWriteTypography* typography(FontVariantCaps caps,std::uint64_t on,std::uint64_t off){
+        if(caps==FontVariantCaps::Normal&&!on&&!off)return nullptr;
+        const std::uint64_t key=std::uint64_t(unsigned(caps))|(on<<3)|(off<<28);
+        if(auto cached=fontVariantTypography.find(key);cached!=fontVariantTypography.end())return cached->second.Get();
         ComPtr<IDWriteTypography> typography;
-        if(!write||FAILED(write->CreateTypography(typography.GetAddressOf())))return false;
-        DWRITE_FONT_FEATURE feature{DWRITE_FONT_FEATURE_TAG_SMALL_CAPITALS,1};
-        if(FAILED(typography->AddFontFeature(feature)))return false;
-        smallCapsTypography=std::move(typography);
-        return true;
+        if(!write||FAILED(write->CreateTypography(typography.GetAddressOf())))return nullptr;
+        auto add=[&](DWRITE_FONT_FEATURE_TAG tag,UINT32 enabled=1){
+            return SUCCEEDED(typography->AddFontFeature({tag,enabled}));
+        };
+        bool success=false;
+        switch(caps){
+        case FontVariantCaps::Normal:break;
+        case FontVariantCaps::SmallCaps:success=add(DWRITE_FONT_FEATURE_TAG_SMALL_CAPITALS);break;
+        case FontVariantCaps::AllSmallCaps:
+            success=add(DWRITE_FONT_FEATURE_TAG_SMALL_CAPITALS_FROM_CAPITALS)&&
+                    add(DWRITE_FONT_FEATURE_TAG_SMALL_CAPITALS);break;
+        case FontVariantCaps::PetiteCaps:success=add(DWRITE_FONT_FEATURE_TAG_PETITE_CAPITALS);break;
+        case FontVariantCaps::AllPetiteCaps:
+            success=add(DWRITE_FONT_FEATURE_TAG_PETITE_CAPITALS_FROM_CAPITALS)&&
+                    add(DWRITE_FONT_FEATURE_TAG_PETITE_CAPITALS);break;
+        case FontVariantCaps::Unicase:success=add(DWRITE_FONT_FEATURE_TAG_UNICASE);break;
+        case FontVariantCaps::TitlingCaps:success=add(DWRITE_FONT_FEATURE_TAG_TITLING);break;
+        }
+        if(caps!=FontVariantCaps::Normal&&!success)return nullptr;
+        constexpr DWRITE_FONT_FEATURE_TAG tags[]={
+            DWRITE_MAKE_OPENTYPE_TAG('l','i','g','a'),DWRITE_MAKE_OPENTYPE_TAG('c','l','i','g'),
+            DWRITE_MAKE_OPENTYPE_TAG('d','l','i','g'),DWRITE_MAKE_OPENTYPE_TAG('h','l','i','g'),
+            DWRITE_MAKE_OPENTYPE_TAG('c','a','l','t'),DWRITE_MAKE_OPENTYPE_TAG('l','n','u','m'),
+            DWRITE_MAKE_OPENTYPE_TAG('o','n','u','m'),DWRITE_MAKE_OPENTYPE_TAG('p','n','u','m'),
+            DWRITE_MAKE_OPENTYPE_TAG('t','n','u','m'),DWRITE_MAKE_OPENTYPE_TAG('f','r','a','c'),
+            DWRITE_MAKE_OPENTYPE_TAG('a','f','r','c'),DWRITE_MAKE_OPENTYPE_TAG('o','r','d','n'),
+            DWRITE_MAKE_OPENTYPE_TAG('z','e','r','o'),DWRITE_MAKE_OPENTYPE_TAG('j','p','7','8'),
+            DWRITE_MAKE_OPENTYPE_TAG('j','p','8','3'),DWRITE_MAKE_OPENTYPE_TAG('j','p','9','0'),
+            DWRITE_MAKE_OPENTYPE_TAG('j','p','0','4'),DWRITE_MAKE_OPENTYPE_TAG('s','m','p','l'),
+            DWRITE_MAKE_OPENTYPE_TAG('t','r','a','d'),DWRITE_MAKE_OPENTYPE_TAG('f','w','i','d'),
+            DWRITE_MAKE_OPENTYPE_TAG('p','w','i','d'),DWRITE_MAKE_OPENTYPE_TAG('r','u','b','y'),
+            DWRITE_MAKE_OPENTYPE_TAG('s','u','b','s'),DWRITE_MAKE_OPENTYPE_TAG('s','u','p','s'),
+            DWRITE_MAKE_OPENTYPE_TAG('h','i','s','t')};
+        for(unsigned i=0;i<std::size(tags);++i){
+            const auto bit=std::uint64_t(1)<<i;
+            if((on|off)&bit&&!add(tags[i],(on&bit)?1u:0u))return nullptr;
+        }
+        if(fontVariantTypography.size()>=64)fontVariantTypography.clear();
+        auto saved=fontVariantTypography.emplace(key,std::move(typography)).first;
+        return saved->second.Get();
     }
     bool init(){
         if(target)return true;
@@ -595,7 +632,8 @@ struct Layout {
                 mix(std::hash<float>{}(item.wordSpacing));
                 mix(item.fontWeight);
                 mix(item.fontStretch);
-                mix(item.smallCaps);
+                mix(unsigned(item.fontVariantCaps));
+                mix(item.fontFeatureOn);mix(item.fontFeatureOff);
                 mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
                 mix(std::hash<std::wstring>{}(displayText(owner,item)));
                 mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
@@ -646,7 +684,8 @@ struct Layout {
                             a.wordSpacing==b.wordSpacing&&
                             a.fontWeight==b.fontWeight&&
                             a.fontStretch==b.fontStretch&&
-                            a.smallCaps==b.smallCaps&&
+                            a.fontVariantCaps==b.fontVariantCaps&&
+                            a.fontFeatureOn==b.fontFeatureOn&&a.fontFeatureOff==b.fontFeatureOff&&
                             a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
                             displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                     }
@@ -701,7 +740,8 @@ struct Layout {
                     if(weight!=DWRITE_FONT_WEIGHT_NORMAL)
                         layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(weight),range);
                     layout->SetFontStretch(static_cast<DWRITE_FONT_STRETCH>(std::clamp(style.fontStretch,1u,9u)),range);
-                    if(style.smallCaps&&graphics.smallCaps())layout->SetTypography(graphics.smallCapsTypography.Get(),range);
+                    if(auto variant=graphics.typography(style.fontVariantCaps,style.fontFeatureOn,style.fontFeatureOff))
+                        layout->SetTypography(variant,range);
                     if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
                     if(style.strikeThrough)layout->SetStrikethrough(TRUE,range);

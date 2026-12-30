@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <tuple>
 #include <optional>
 
@@ -51,6 +52,129 @@ std::optional<unsigned> fontStretchValue(Name raw){
     for(unsigned i=1;i<std::size(widths);++i)
         if(std::abs(widths[i]-percent)<std::abs(widths[nearest]-percent))nearest=i;
     return nearest+1;
+}
+std::optional<FontVariantCaps> fontVariantCapsValue(Name raw){
+    const auto normalized=lower(trim(raw));
+    raw=normalized;
+    if(raw=="normal")return FontVariantCaps::Normal;
+    if(raw=="small-caps")return FontVariantCaps::SmallCaps;
+    if(raw=="all-small-caps")return FontVariantCaps::AllSmallCaps;
+    if(raw=="petite-caps")return FontVariantCaps::PetiteCaps;
+    if(raw=="all-petite-caps")return FontVariantCaps::AllPetiteCaps;
+    if(raw=="unicase")return FontVariantCaps::Unicase;
+    if(raw=="titling-caps")return FontVariantCaps::TitlingCaps;
+    return {};
+}
+constexpr unsigned variantCapsGroup=1u<<0,variantCommonLigaturesGroup=1u<<1,
+    variantDiscretionaryLigaturesGroup=1u<<2,variantHistoricalLigaturesGroup=1u<<3,
+    variantContextualGroup=1u<<4,variantFigureGroup=1u<<5,variantNumberSpacingGroup=1u<<6,
+    variantFractionGroup=1u<<7,variantOrdinalGroup=1u<<8,variantSlashedZeroGroup=1u<<9,
+    variantEastAsianGroup=1u<<10,variantEastAsianWidthGroup=1u<<11,variantRubyGroup=1u<<12,
+    variantPositionGroup=1u<<13,variantAlternatesGroup=1u<<14;
+constexpr unsigned variantLigaturesGroups=variantCommonLigaturesGroup|variantDiscretionaryLigaturesGroup|
+    variantHistoricalLigaturesGroup|variantContextualGroup;
+constexpr unsigned variantNumericGroups=variantFigureGroup|variantNumberSpacingGroup|variantFractionGroup|
+    variantOrdinalGroup|variantSlashedZeroGroup;
+constexpr unsigned variantEastAsianGroups=variantEastAsianGroup|variantEastAsianWidthGroup|variantRubyGroup;
+constexpr unsigned variantAllGroups=variantCapsGroup|variantLigaturesGroups|variantNumericGroups|
+    variantEastAsianGroups|variantPositionGroup|variantAlternatesGroup;
+constexpr std::uint64_t variantLigatureFeatures=(std::uint64_t(1)<<5)-1;
+constexpr std::uint64_t variantNumericFeatures=((std::uint64_t(1)<<13)-1)^((std::uint64_t(1)<<5)-1);
+constexpr std::uint64_t variantEastAsianFeatures=((std::uint64_t(1)<<22)-1)^((std::uint64_t(1)<<13)-1);
+constexpr std::uint64_t variantPositionFeatures=((std::uint64_t(1)<<24)-1)^((std::uint64_t(1)<<22)-1);
+constexpr std::uint64_t variantAlternatesFeatures=std::uint64_t(1)<<unsigned(FontVariantFeature::HistoricalForms);
+struct FontVariantState {
+    FontVariantCaps caps=FontVariantCaps::Normal;
+    std::uint64_t on=0,off=0;
+    unsigned seen=0;
+};
+std::optional<FontVariantState> parseFontVariant(Name raw,unsigned allowed){
+    const auto normalized=lower(trim(raw));
+    raw=normalized;
+    FontVariantState result;
+    if(raw=="normal")return result;
+    auto set=[&](unsigned group,bool enabled,std::initializer_list<FontVariantFeature> features){
+        if(!(allowed&group)||(result.seen&group))return false;
+        result.seen|=group;
+        for(auto feature:features){
+            const auto bit=fontVariantFeatureBit(feature);
+            if(enabled){result.on|=bit;result.off&=~bit;}
+            else{result.off|=bit;result.on&=~bit;}
+        }
+        return true;
+    };
+    while(!raw.empty()){
+        auto split=raw.find_first_of(" \t\r\n\f");
+        auto word=raw.substr(0,split);
+        if(auto caps=fontVariantCapsValue(word);caps&&*caps!=FontVariantCaps::Normal){
+            if(!(allowed&variantCapsGroup)||(result.seen&variantCapsGroup))return {};
+            result.seen|=variantCapsGroup;
+            result.caps=*caps;
+        }else if(word=="none"){
+            if(!(allowed&variantLigaturesGroups)||(result.seen&variantLigaturesGroups))return {};
+            result.seen|=variantLigaturesGroups;
+            for(unsigned i=0;i<5;++i)result.off|=std::uint64_t(1)<<i;
+        }else if(word=="common-ligatures"){
+            if(!set(variantCommonLigaturesGroup,true,{FontVariantFeature::StandardLigatures,FontVariantFeature::ContextualLigatures}))return {};
+        }else if(word=="no-common-ligatures"){
+            if(!set(variantCommonLigaturesGroup,false,{FontVariantFeature::StandardLigatures,FontVariantFeature::ContextualLigatures}))return {};
+        }else if(word=="discretionary-ligatures"){
+            if(!set(variantDiscretionaryLigaturesGroup,true,{FontVariantFeature::DiscretionaryLigatures}))return {};
+        }else if(word=="no-discretionary-ligatures"){
+            if(!set(variantDiscretionaryLigaturesGroup,false,{FontVariantFeature::DiscretionaryLigatures}))return {};
+        }else if(word=="historical-ligatures"){
+            if(!set(variantHistoricalLigaturesGroup,true,{FontVariantFeature::HistoricalLigatures}))return {};
+        }else if(word=="no-historical-ligatures"){
+            if(!set(variantHistoricalLigaturesGroup,false,{FontVariantFeature::HistoricalLigatures}))return {};
+        }else if(word=="contextual"){
+            if(!set(variantContextualGroup,true,{FontVariantFeature::ContextualAlternates}))return {};
+        }else if(word=="no-contextual"){
+            if(!set(variantContextualGroup,false,{FontVariantFeature::ContextualAlternates}))return {};
+        }else if(word=="lining-nums"){
+            if(!set(variantFigureGroup,true,{FontVariantFeature::LiningNumbers}))return {};
+        }else if(word=="oldstyle-nums"){
+            if(!set(variantFigureGroup,true,{FontVariantFeature::OldstyleNumbers}))return {};
+        }else if(word=="proportional-nums"){
+            if(!set(variantNumberSpacingGroup,true,{FontVariantFeature::ProportionalNumbers}))return {};
+        }else if(word=="tabular-nums"){
+            if(!set(variantNumberSpacingGroup,true,{FontVariantFeature::TabularNumbers}))return {};
+        }else if(word=="diagonal-fractions"){
+            if(!set(variantFractionGroup,true,{FontVariantFeature::DiagonalFractions}))return {};
+        }else if(word=="stacked-fractions"){
+            if(!set(variantFractionGroup,true,{FontVariantFeature::StackedFractions}))return {};
+        }else if(word=="ordinal"){
+            if(!set(variantOrdinalGroup,true,{FontVariantFeature::Ordinal}))return {};
+        }else if(word=="slashed-zero"){
+            if(!set(variantSlashedZeroGroup,true,{FontVariantFeature::SlashedZero}))return {};
+        }else if(word=="jis78"){
+            if(!set(variantEastAsianGroup,true,{FontVariantFeature::Jis78}))return {};
+        }else if(word=="jis83"){
+            if(!set(variantEastAsianGroup,true,{FontVariantFeature::Jis83}))return {};
+        }else if(word=="jis90"){
+            if(!set(variantEastAsianGroup,true,{FontVariantFeature::Jis90}))return {};
+        }else if(word=="jis04"){
+            if(!set(variantEastAsianGroup,true,{FontVariantFeature::Jis04}))return {};
+        }else if(word=="simplified"){
+            if(!set(variantEastAsianGroup,true,{FontVariantFeature::Simplified}))return {};
+        }else if(word=="traditional"){
+            if(!set(variantEastAsianGroup,true,{FontVariantFeature::Traditional}))return {};
+        }else if(word=="full-width"){
+            if(!set(variantEastAsianWidthGroup,true,{FontVariantFeature::FullWidth}))return {};
+        }else if(word=="proportional-width"){
+            if(!set(variantEastAsianWidthGroup,true,{FontVariantFeature::ProportionalWidth}))return {};
+        }else if(word=="ruby"){
+            if(!set(variantRubyGroup,true,{FontVariantFeature::Ruby}))return {};
+        }else if(word=="sub"){
+            if(!set(variantPositionGroup,true,{FontVariantFeature::Subscript}))return {};
+        }else if(word=="super"){
+            if(!set(variantPositionGroup,true,{FontVariantFeature::Superscript}))return {};
+        }else if(word=="historical-forms"){
+            if(!set(variantAlternatesGroup,true,{FontVariantFeature::HistoricalForms}))return {};
+        }else return {};
+        if(split==raw.npos)break;
+        raw=trim(raw.substr(split));
+    }
+    return result;
 }
 std::optional<BoxLength> boxLength(Name raw,int em){
     if(raw=="auto"||raw=="none"||raw=="initial"||raw=="unset"||raw=="revert")return BoxLength{};
@@ -539,7 +663,8 @@ std::string variable(Element* element,Name expr,unsigned depth=0){
     return comma==expr.npos?std::string{}:variable(element,expr.substr(comma+1),depth+1);
 }
 void expandFont(const Rule& rule,std::vector<Rule>& out){
-    Name rest=trim(rule.value),weight="normal",stretch="normal",style="normal",variant="normal";
+    Name rest=trim(rule.value),weight="normal",stretch="normal",style="normal";
+    std::string variant="normal";
     auto word=[&]{
         auto end=rest.find_first_of(" \t\r\n/");
         auto part=rest.substr(0,end);
@@ -550,7 +675,11 @@ void expandFont(const Rule& rule,std::vector<Rule>& out){
         auto token=word();
         if(token=="normal")continue;
         if(token=="italic"||token=="oblique"){style=token;continue;}
-        if(token=="small-caps"){variant=token;continue;}
+        if(token!="normal"&&parseFontVariant(token,variantAllGroups)){
+            if(variant=="normal")variant=std::string(token);
+            else variant+=" "+std::string(token);
+            continue;
+        }
         if(token=="bold"||token=="bolder"||token=="lighter"||fontWeightValue(token)){weight=token;continue;}
         if(token=="ultra-condensed"||token=="extra-condensed"||token=="condensed"||token=="semi-condensed"||
            token=="semi-expanded"||token=="expanded"||token=="extra-expanded"||token=="ultra-expanded"){
@@ -662,8 +791,20 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="inherit"||value=="initial"||value=="unset"||value=="revert"||fontWeightValue(value).has_value();
     if(property=="font-stretch")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
         fontStretchValue(value).has_value();
-    if(property=="font-variant")return value=="normal"||value=="small-caps"||value=="inherit"||
-        value=="initial"||value=="unset"||value=="revert";
+    if(property=="font-variant")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        parseFontVariant(value,variantAllGroups).has_value();
+    if(property=="font-variant-caps")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        parseFontVariant(value,variantCapsGroup).has_value();
+    if(property=="font-variant-ligatures")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        parseFontVariant(value,variantLigaturesGroups).has_value();
+    if(property=="font-variant-numeric")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        parseFontVariant(value,variantNumericGroups).has_value();
+    if(property=="font-variant-east-asian")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        parseFontVariant(value,variantEastAsianGroups).has_value();
+    if(property=="font-variant-position")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        parseFontVariant(value,variantPositionGroup).has_value();
+    if(property=="font-variant-alternates")return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+        parseFontVariant(value,variantAlternatesGroup).has_value();
     if(property=="letter-spacing")return value=="normal"||value=="inherit"||value=="initial"||
         value=="unset"||value=="revert"||spacingLength(value,16).has_value();
     if(property=="word-spacing")return value=="normal"||value=="inherit"||value=="initial"||
@@ -758,7 +899,9 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.fontWeight=parent.fontWeight;
     item.fontStretch=parent.fontStretch;
-    item.smallCaps=parent.smallCaps;
+    item.fontVariantCaps=parent.fontVariantCaps;
+    item.fontFeatureOn=parent.fontFeatureOn;
+    item.fontFeatureOff=parent.fontFeatureOff;
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
     auto dir=lower(attr(e,"dir"));
@@ -892,6 +1035,14 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     if(tag=="ol"||tag=="ul"||tag=="menu")item.padding[item.flags&Rtl?1:3]=40;
     for(auto& rule:rules)if(rule.name=="font-size")
         item.size=std::clamp(length(lower(rule.value),parent.size,item.size),6,128);
+    auto copyVariantFeatures=[&](std::uint64_t mask,const Item& source){
+        item.fontFeatureOn=(item.fontFeatureOn&~mask)|(source.fontFeatureOn&mask);
+        item.fontFeatureOff=(item.fontFeatureOff&~mask)|(source.fontFeatureOff&mask);
+    };
+    auto applyVariantFeatures=[&](std::uint64_t mask,const FontVariantState& state){
+        item.fontFeatureOn=(item.fontFeatureOn&~mask)|(state.on&mask);
+        item.fontFeatureOff=(item.fontFeatureOff&~mask)|(state.off&mask);
+    };
     for(auto& rule:rules){
         Name key=rule.name;
         auto normalized=lower(trim(rule.value));
@@ -1059,9 +1210,34 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(auto stretch=fontStretchValue(value))item.fontStretch=*stretch;
         }
         else if(key=="font-variant"){
-            if(value=="inherit"||value=="unset")item.smallCaps=parent.smallCaps;
-            else if(value=="small-caps")item.smallCaps=true;
-            else if(value=="normal"||value=="initial"||value=="revert")item.smallCaps=false;
+            if(value=="inherit"||value=="unset"){
+                item.fontVariantCaps=parent.fontVariantCaps;
+                item.fontFeatureOn=parent.fontFeatureOn;
+                item.fontFeatureOff=parent.fontFeatureOff;
+            }else if(value=="initial"||value=="revert"){
+                item.fontVariantCaps=FontVariantCaps::Normal;
+                item.fontFeatureOn=item.fontFeatureOff=0;
+            }else if(auto variant=parseFontVariant(value,variantAllGroups)){
+                item.fontVariantCaps=variant->caps;
+                item.fontFeatureOn=variant->on;
+                item.fontFeatureOff=variant->off;
+            }
+        }else if(key=="font-variant-caps"){
+            if(value=="inherit"||value=="unset")item.fontVariantCaps=parent.fontVariantCaps;
+            else if(value=="initial"||value=="revert")item.fontVariantCaps=FontVariantCaps::Normal;
+            else if(auto variant=parseFontVariant(value,variantCapsGroup))item.fontVariantCaps=variant->caps;
+        }else if(key=="font-variant-ligatures"||key=="font-variant-numeric"||
+                 key=="font-variant-east-asian"||key=="font-variant-position"||key=="font-variant-alternates"){
+            unsigned groups=0;
+            std::uint64_t mask=0;
+            if(key=="font-variant-ligatures"){groups=variantLigaturesGroups;mask=variantLigatureFeatures;}
+            else if(key=="font-variant-numeric"){groups=variantNumericGroups;mask=variantNumericFeatures;}
+            else if(key=="font-variant-east-asian"){groups=variantEastAsianGroups;mask=variantEastAsianFeatures;}
+            else if(key=="font-variant-position"){groups=variantPositionGroup;mask=variantPositionFeatures;}
+            else{groups=variantAlternatesGroup;mask=variantAlternatesFeatures;}
+            if(value=="inherit"||value=="unset")copyVariantFeatures(mask,parent);
+            else if(value=="initial"||value=="revert")applyVariantFeatures(mask,{});
+            else if(auto variant=parseFontVariant(value,groups))applyVariantFeatures(mask,*variant);
         }
         else if(key=="font-style")flag(item,Italic,value=="italic"||value=="oblique");
         else if(key=="font-family"){
