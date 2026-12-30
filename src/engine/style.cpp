@@ -9,10 +9,16 @@ void flag(Item& item,unsigned bit,bool active){
     if(active)item.flags|=bit;else item.flags&=~bit;
 }
 void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
-    int* result=margin?item.margin:item.padding;
+    BoxLength* result=margin?item.margin:item.padding;
+    auto parse=[&](Name part)->std::optional<BoxLength>{
+        if(part=="none"||(!margin&&part=="auto"))return {};
+        return boxLength(part,item.size,margin);
+    };
     auto put=[&](int side,Name part){
         const bool inherit=part=="inherit";
-        result[side]=inherit?(margin?parent.margin[side]:parent.padding[side]):length(part,item.size);
+        auto parsed=parse(part);
+        if(!parsed)return;
+        result[side]=inherit?(margin?parent.margin[side]:parent.padding[side]):*parsed;
         if(margin&&(side==1||side==3)){
             const unsigned bit=side==1?AutoRight:AutoLeft;
             flag(item,bit,inherit?bool(parent.flags&bit):part=="auto");
@@ -30,7 +36,8 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
             auto space=value.find_first_of(" \t");
             auto first=value.substr(0,space);
             auto second=space==value.npos?first:trim(value.substr(space));
-            if(second.find_first_of(" \t")!=second.npos)return;
+            if(second.find_first_of(" \t")!=second.npos||!parse(first)||!parse(second))return;
+            if((first=="inherit")!=(second=="inherit"))return;
             put(axis=="inline"?start:0,first);
             put(axis=="inline"?end:2,second);
         }else{
@@ -44,10 +51,11 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
     while(!value.empty()&&n<4){
         auto space=value.find_first_of(" \t");
         values[n++]=value.substr(0,space);
-        if(space==value.npos)break;
+        if(space==value.npos){value={};break;}
         value=trim(value.substr(space));
     }
-    if(!n)return;
+    if(!n||!value.empty())return;
+    for(int i=0;i<n;++i)if(!parse(values[i])||(n>1&&values[i]=="inherit"))return;
     put(0,values[0]);put(1,values[n>1?1:0]);
     put(2,values[n>2?2:0]);put(3,values[n>3?3:n>1?1:0]);
 }
@@ -497,6 +505,20 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             for(auto [name,marker]:styles)if(word==name){item.listStyle=marker;break;}
             if(value=="initial")item.listStyle=ListStyle::Disc;
             else if(value=="inherit"||value=="unset")item.listStyle=parent.listStyle;
+        }
+        else if(key=="vertical-align"){
+            if(value=="inherit"){
+                item.inlineAlign=parent.inlineAlign;
+                item.inlineOffset=parent.inlineOffset;
+            }else if(value=="baseline"||value=="initial"||value=="unset"||value=="revert")
+                item.inlineAlign=InlineAlign::Baseline;
+            else if(value=="middle")item.inlineAlign=InlineAlign::Middle;
+            else if(value=="sub")item.inlineAlign=InlineAlign::Sub;
+            else if(value=="super")item.inlineAlign=InlineAlign::Super;
+            else if(auto offset=boxLength(value,item.size,true);offset&&offset->unit!=SizeUnit::Auto){
+                item.inlineAlign=InlineAlign::Offset;
+                item.inlineOffset=*offset;
+            }
         }
         else if(key=="box-sizing")flag(item,BorderBox,value=="border-box");
         else if(key=="width"||key=="height"||key=="min-width"||key=="max-width"||

@@ -20,6 +20,7 @@ struct Frame {
     std::vector<size_t> cells{};
     float bottom=-std::numeric_limits<float>::infinity();
     size_t firstCharacter=0;
+    float previousMargin=0,bottomMargin=0;
 };
 std::vector<unsigned> tableColumns(const Document& doc){
     struct Scope {size_t table;unsigned slots;bool row;};
@@ -41,7 +42,7 @@ std::vector<unsigned> tableColumns(const Document& doc){
     }
     return columns;
 }
-float resolve(BoxLength length,float basis,float viewportWidth,float viewportHeight,float fallback){
+float resolve(BoxLength length,float basis,float viewportWidth,float viewportHeight,float fallback,float minimum=0.f){
     float value=length.value;
     switch(length.unit){
     case SizeUnit::Auto:return fallback;
@@ -50,8 +51,75 @@ float resolve(BoxLength length,float basis,float viewportWidth,float viewportHei
     case SizeUnit::ViewWidth:value*=viewportWidth/100;break;
     case SizeUnit::ViewHeight:value*=viewportHeight/100;break;
     }
-    return std::clamp(value,0.f,8192.f);
+    return std::clamp(value,minimum,8192.f);
 }
+struct BoxDimensions {
+    std::array<float,4> margin{},padding{};
+    float horizontalEdges=0,verticalEdges=0;
+    float width=0,height=-1,minHeight=0,maxHeight=1e9f;
+};
+
+BoxDimensions measureBox(const Document& doc,const Item& item,const Frame& parent,
+                         float viewportWidth,float viewportHeight,bool replaced){
+    BoxDimensions box;
+    auto resolveLength=[&](BoxLength value,float basis,float fallback,float minimum=0.f){
+        return resolve(value,basis,viewportWidth,viewportHeight,fallback,minimum);
+    };
+    for(size_t side=0;side<4;++side){
+        // CSS percentages on all four edges use the containing inline size.
+        box.margin[side]=resolveLength(item.margin[side],parent.width,0.f,-8192.f);
+        box.padding[side]=resolveLength(item.padding[side],parent.width,0.f);
+    }
+    box.horizontalEdges=2*item.border+box.padding[1]+box.padding[3];
+    box.verticalEdges=2*item.border+box.padding[0]+box.padding[2];
+    const float widthEdges=item.flags&BorderBox?box.horizontalEdges:0.f;
+    const float heightEdges=item.flags&BorderBox?box.verticalEdges:0.f;
+    auto content=[&](BoxLength value,float basis,float fallback,float edges){
+        float resolved=resolveLength(value,basis,-1.f);
+        return resolved<0?fallback:std::max(0.f,resolved-edges);
+    };
+    const float available=std::max(0.f,parent.width-box.margin[1]-box.margin[3]-box.horizontalEdges);
+    const float minWidth=content(item.minWidth,parent.width,0.f,widthEdges);
+    const float maxWidth=std::max(minWidth,content(item.maxWidth,parent.width,1e9f,widthEdges));
+    box.minHeight=content(item.minHeight,parent.contentHeight,0.f,heightEdges);
+    box.maxHeight=std::max(box.minHeight,content(item.maxHeight,parent.contentHeight,1e9f,heightEdges));
+    box.width=content(item.width,parent.width,-1.f,widthEdges);
+    box.height=content(item.height,parent.contentHeight,-1.f,heightEdges);
+    if(replaced){
+        float intrinsicWidth=300.f,intrinsicHeight=150.f;
+        if(auto image=doc.images.find(std::wstring(doc.read(item.image)));image!=doc.images.end()&&image->second){
+            intrinsicWidth=float(image->second->width);
+            intrinsicHeight=float(image->second->height);
+        }
+        const float ratio=std::max(1.f,intrinsicWidth)/std::max(1.f,intrinsicHeight);
+        if(box.width<0&&box.height<0){
+            const float lower=std::max(minWidth,box.minHeight*ratio);
+            const float upper=std::min(maxWidth,box.maxHeight*ratio);
+            box.width=lower<=upper?std::clamp(std::min(intrinsicWidth,available),lower,upper):
+                std::clamp(std::min(intrinsicWidth,available),minWidth,maxWidth);
+            box.height=box.width/ratio;
+        }else if(box.width<0){
+            box.height=std::clamp(box.height,box.minHeight,box.maxHeight);
+            box.width=box.height*ratio;
+        }else if(box.height<0){
+            box.width=std::clamp(box.width,minWidth,maxWidth);
+            box.height=box.width/ratio;
+        }
+    }
+    box.width=std::clamp(box.width<0?available:box.width,minWidth,maxWidth);
+    if(box.height>=0)box.height=std::clamp(box.height,box.minHeight,box.maxHeight);
+    return box;
+}
+
+float collapseMargins(float first,float second){
+    return std::max({0.f,first,second})+std::min({0.f,first,second});
+}
+
+bool canCollapseSibling(const Item& item){
+    return !(item.flags&(Table|TableRow|TableCell))&&item.control==Control::None&&
+        !item.image.length&&!item.imageAlt.length;
+}
+
 bool firstStrongRtl(std::wstring_view text,bool inherited){
     WORD types[128];
     while(!text.empty()){
@@ -110,7 +178,8 @@ class ImageInlineObject final : public IDWriteInlineObject {
     DWRITE_INLINE_OBJECT_METRICS metrics{};
 public:
     ImageInlineObject(float width,float height,float baseline){
-        metrics={std::max(0.f,width),std::max(0.f,height),std::clamp(baseline,0.f,std::max(0.f,height)),FALSE};
+        const float ascent=std::max(0.f,baseline),descent=std::max(0.f,height-baseline);
+        metrics={std::max(0.f,width),ascent+descent,ascent,FALSE};
     }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** output) override{
         if(!output)return E_POINTER;
@@ -181,6 +250,23 @@ std::wstring displayText(const Document& doc,const Item& item){
         result=doc.read(doc.items[item.controlId].placeholder);
     else result=current->second;
     return transformedText(std::move(result),item.textTransform);
+}
+
+std::optional<D2D1_RECT_F> Line::objectBounds(const Run& run) const{
+    DWRITE_HIT_TEST_METRICS hit{};
+    float hitX=0,hitY=0;
+    if(FAILED(layout->HitTestTextPosition(run.range.startPosition,FALSE,&hitX,&hitY,&hit)))return {};
+    auto row=std::upper_bound(lineBoxes.begin(),lineBoxes.end(),run.range.startPosition,
+        [](UINT32 position,const LineBox& box){return position<box.range.startPosition;});
+    float top=hit.top;
+    if(row!=lineBoxes.begin()){
+        --row;
+        if(run.range.startPosition-row->range.startPosition<row->range.length)
+            top=row->top+row->baseline-run.baseline;
+    }
+    const float left=x+hit.left;
+    top+=y;
+    return D2D1_RECT_F{left,top,left+run.objectWidth,top+run.objectHeight};
 }
 
 void Layout::indexOverflowClips(){
@@ -285,9 +371,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     auto flush=[&]{
         if(text.empty())return;
         auto& frame=stack.back();
+        frame.previousMargin=0;
         constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd|Justify;
         auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
-        Line line{frame.x,y,0,frame.width,flags,{},{},{}};
+        Line line{frame.x,y,0,frame.width,flags,{},{},{},{}};
         // Reuse any unchanged shaped line, even after earlier DOM nodes move it.
         bool hasImage=std::any_of(spans.begin(),spans.end(),[](const Run& run){return run.item->kind==Kind::Image;});
         if(!previousLines.empty()&&!hasImage){
@@ -325,6 +412,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 if(same){
                     line.layout=old.layout;
                     line.height=old.height;
+                    line.lineBoxes=old.lineBoxes;
                     previousLineUsed[oldIndex]=1;
                     break;
                 }
@@ -394,9 +482,15 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 if(auto b=brush(color))layout->SetDrawingEffect(b,range);
             }
             float requestedLineHeight=0.f;
+            float imageAscent=0.f,imageDescent=0.f;
             bool explicitLineHeight=false,hasNormalLineHeight=false;
             for(const auto& run:spans){
                 const auto& style=*run.item;
+                if(style.kind==Kind::Image){
+                    imageAscent=std::max(imageAscent,run.baseline);
+                    imageDescent=std::max(imageDescent,run.objectHeight-run.baseline);
+                    continue;
+                }
                 if(style.lineHeightKind==LineHeightKind::Normal){hasNormalLineHeight=true;continue;}
                 const float requested=style.lineHeightKind==LineHeightKind::Number?
                     style.lineHeight*float(style.size):style.lineHeight;
@@ -410,11 +504,13 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     std::vector<DWRITE_LINE_METRICS> lineMetrics(metricCount);
                     if(SUCCEEDED(layout->GetLineMetrics(lineMetrics.data(),metricCount,&metricCount))&&!lineMetrics.empty()){
                         const float naturalHeight=lineMetrics.front().height;
-                        const float targetHeight=hasNormalLineHeight?
-                            std::max(naturalHeight,requestedLineHeight):requestedLineHeight;
-                        if(targetHeight>0&&(!hasNormalLineHeight||targetHeight>naturalHeight)){
+                        float tallest=naturalHeight;
+                        if(hasNormalLineHeight)for(const auto& row:lineMetrics)tallest=std::max(tallest,row.height);
+                        const float targetHeight=std::max(imageAscent+imageDescent,hasNormalLineHeight?
+                            std::max(tallest,requestedLineHeight):requestedLineHeight);
+                        if(targetHeight>0){
                             const float baseline=std::clamp(lineMetrics.front().baseline+
-                                (targetHeight-naturalHeight)*.5f,0.f,targetHeight);
+                                (targetHeight-naturalHeight)*.5f,imageAscent,std::max(imageAscent,targetHeight-imageDescent));
                             layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,targetHeight,baseline);
                         }
                     }
@@ -423,6 +519,19 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             DWRITE_TEXT_METRICS metrics{};
             layout->GetMetrics(&metrics);
             line.height=metrics.height;
+            UINT32 count=0;
+            layout->GetLineMetrics(nullptr,0,&count);
+            std::vector<DWRITE_LINE_METRICS> visual(count);
+            if(count&&SUCCEEDED(layout->GetLineMetrics(visual.data(),count,&count))){
+                UINT32 start=0;
+                float top=0;
+                for(UINT32 i=0;i<count;++i){
+                    const auto& row=visual[i];
+                    line.lineBoxes.push_back({{start,row.length},top,row.height,row.baseline});
+                    start+=row.length;
+                    top+=row.height;
+                }
+            }
         }
         if(line.layout){
             y+=line.height;
@@ -450,10 +559,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 cell.height=std::max(cell.height,frame.rowTop+content-cell.y);
             }
         }
-        if(content<0)content=std::clamp(y-box.y-s.padding[0]-s.border,frame.minHeight,frame.maxHeight);
+        if(content<0)content=std::clamp(y-box.y-box.padding[0]-s.border,frame.minHeight,frame.maxHeight);
         box.height=content+frame.verticalEdges;
         extent=std::max(extent,box.y+box.height);
-        y=box.y+box.height+s.margin[2];
+        y=box.y+box.height+frame.bottomMargin;
         auto& block=blocks[frame.box];
         block.endItem=endItem;
         block.endBox=boxes.size();
@@ -463,6 +572,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         block.bottom=std::max(frame.bottom,box.y+box.height);
         block.reusable=block.reusable&&endItem!=0;
         auto& parent=stack.back();
+        parent.previousMargin=canCollapseSibling(s)?frame.bottomMargin:0.f;
+        block.outgoingMargin=parent.previousMargin;
         parent.bottom=std::max(parent.bottom,block.bottom);
         if(parent.style&&!block.reusable)blocks[parent.box].reusable=false;
         if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow))
@@ -490,12 +601,13 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const auto& block=oldLayout->blocks[oldIndex];
             const size_t count=block.endItem-block.firstItem;
             if(count>comparisons||count>doc.items.size()-index||block.characters>charLimit-std::min<size_t>(used,charLimit)||
-               block.parentX!=parent.x||block.parentWidth!=parent.width||block.parentHeight!=parent.contentHeight)
+               block.parentX!=parent.x||block.parentWidth!=parent.width||block.parentHeight!=parent.contentHeight||block.incomingMargin!=parent.previousMargin)
                 continue;
             if(!matchesSubtree(*previous,doc,block,index,comparisons))continue;
             const float delta=y-block.entryY;
             appendSubtree(*previous,doc,*oldLayout,oldIndex,index,parent.box,delta);
             y=block.exitY+delta;
+            parent.previousMargin=block.outgoingMargin;
             extent=std::max(extent,block.bottom+delta);
             parent.bottom=std::max(parent.bottom,block.bottom+delta);
             used+=block.characters;
@@ -512,39 +624,28 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(s.kind==Kind::Image){
             if(used>=charLimit)break;
             auto& frame=stack.back();
-            float intrinsicWidth=300.f,intrinsicHeight=150.f;
-            if(s.image.length)if(auto image=doc.images.find(std::wstring(doc.read(s.image)));image!=doc.images.end()&&image->second){
-                intrinsicWidth=float(image->second->width);
-                intrinsicHeight=float(image->second->height);
-            }
-            float horizontalEdges=float(2*s.border+s.padding[1]+s.padding[3]);
-            float verticalEdges=float(2*s.border+s.padding[0]+s.padding[2]);
-            float widthEdges=s.flags&BorderBox?horizontalEdges:0.f;
-            auto bound=[&](BoxLength length,float basis,float fallback){return resolve(length,basis,width,viewportHeight,fallback);};
-            float minWidth=std::max(0.f,bound(s.minWidth,frame.width,0.f)-widthEdges);
-            float maxWidth=std::max(minWidth,bound(s.maxWidth,frame.width,1e9f)-widthEdges);
-            float availableWidth=std::max(0.f,frame.width-s.margin[1]-s.margin[3]-horizontalEdges);
-            float specifiedWidth=bound(s.width,frame.width,-1.f);
-            float heightEdges=s.flags&BorderBox?verticalEdges:0.f;
-            float specifiedHeight=bound(s.height,frame.contentHeight,-1.f);
-            float contentWidth=specifiedWidth<0?
-                (specifiedHeight<0?std::min(intrinsicWidth,availableWidth):
-                 intrinsicWidth*std::max(0.f,specifiedHeight-heightEdges)/std::max(1.f,intrinsicHeight)):
-                std::max(0.f,specifiedWidth-widthEdges);
-            contentWidth=std::clamp(contentWidth,minWidth,maxWidth);
-            float minHeight=std::max(0.f,bound(s.minHeight,frame.contentHeight,0.f)-heightEdges);
-            float maxHeight=std::max(minHeight,bound(s.maxHeight,frame.contentHeight,1e9f)-heightEdges);
-            float naturalHeight=intrinsicHeight*contentWidth/std::max(1.f,intrinsicWidth);
-            float contentHeight=specifiedHeight<0?naturalHeight:std::max(0.f,specifiedHeight-heightEdges);
-            contentHeight=std::clamp(contentHeight,minHeight,maxHeight);
+            const auto box=measureBox(doc,s,frame,width,viewportHeight,true);
             Run run{{UINT32(text.size()),1},&s};
-            run.objectWidth=s.margin[3]+contentWidth+horizontalEdges+s.margin[1];
-            run.objectHeight=s.margin[0]+contentHeight+verticalEdges+s.margin[2];
-            run.baseline=s.margin[0]+contentHeight+verticalEdges;
-            run.imageLeft=s.margin[3]+s.border+s.padding[3];
-            run.imageTop=s.margin[0]+s.border+s.padding[0];
-            run.imageWidth=contentWidth;
-            run.imageHeight=contentHeight;
+            run.margin=box.margin;
+            run.objectWidth=std::max(0.f,box.width+box.horizontalEdges+box.margin[3]+box.margin[1]);
+            run.objectHeight=std::max(0.f,box.height+box.verticalEdges+box.margin[0]+box.margin[2]);
+            run.baseline=run.objectHeight;
+            switch(s.inlineAlign){
+            case InlineAlign::Baseline:break;
+            case InlineAlign::Middle:run.baseline=run.objectHeight*.5f+s.size*.25f;break;
+            case InlineAlign::Sub:run.baseline-=s.size*.2f;break;
+            case InlineAlign::Super:run.baseline+=s.size*.33f;break;
+            case InlineAlign::Offset:{
+                const float lineHeight=s.lineHeightKind==LineHeightKind::Normal?s.size*1.2f:
+                    s.lineHeightKind==LineHeightKind::Number?s.lineHeight*s.size:s.lineHeight;
+                run.baseline+=resolve(s.inlineOffset,lineHeight,width,viewportHeight,0.f,-8192.f);
+                break;
+            }
+            }
+            run.imageLeft=box.margin[3]+s.border+box.padding[3];
+            run.imageTop=box.margin[0]+s.border+box.padding[0];
+            run.imageWidth=box.width;
+            run.imageHeight=box.height;
             spans.push_back(run);
             text.push_back(L'\ufffc');
             ++used;
@@ -584,39 +685,19 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                           independentItem(s)&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
                           !(parent.style&&(parent.style->flags&TableRow))});
         if(stack.size()<=2&&s.backgroundKind==BackgroundKind::Solid&&s.background)paper=s.background;
-        float edges=float(2*s.border+s.padding[1]+s.padding[3]);
-        float outer=parent.width-s.margin[1]-s.margin[3];
-        const bool borderBox=s.flags&BorderBox;
-        auto bound=[&](BoxLength length,float basis,float fallback){
-            return resolve(length,basis,width,viewportHeight,fallback);
-        };
-        float widthEdges=borderBox?edges:0.f;
-        float minWidth=std::max(0.f,bound(s.minWidth,parent.width,0.f)-widthEdges);
-        float maxWidth=std::max(minWidth,bound(s.maxWidth,parent.width,1e9f)-widthEdges);
-        float intrinsicWidth=300.f,intrinsicHeight=150.f;
-        if(s.image.length)if(auto image=doc.images.find(std::wstring(doc.read(s.image)));image!=doc.images.end()&&image->second){
-            intrinsicWidth=float(image->second->width);
-            intrinsicHeight=float(image->second->height);
-        }
-        float imageWidth=imageElement?std::min(intrinsicWidth,std::max(0.f,outer-edges)):-1.f;
-        float contentWidth=bound(s.width,parent.width,imageWidth);
-        if(contentWidth<0)contentWidth=std::max(0.f,outer-edges);
-        else contentWidth=std::max(0.f,contentWidth-widthEdges);
-        float boxWidth=std::clamp(contentWidth,minWidth,maxWidth)+edges;
-        float verticalEdges=float(2*s.border+s.padding[0]+s.padding[2]);
-        float heightEdges=borderBox?verticalEdges:0.f;
-        float minHeight=std::max(0.f,bound(s.minHeight,parent.contentHeight,0.f)-heightEdges);
-        float maxHeight=std::max(minHeight,bound(s.maxHeight,parent.contentHeight,1e9f)-heightEdges);
-        float imageHeight=imageElement?intrinsicHeight*contentWidth/std::max(1.f,intrinsicWidth):-1.f;
-        float contentHeight=bound(s.height,parent.contentHeight,imageHeight);
-        if(contentHeight>=0)contentHeight=std::clamp(contentHeight-heightEdges,minHeight,maxHeight);
-        float x=parent.x+s.margin[3];
-        float remaining=outer-boxWidth;
-        if(remaining>=0.f&&(s.flags&(AutoLeft|AutoRight))){
+        blocks.back().incomingMargin=parent.previousMargin;
+        const auto dimensions=measureBox(doc,s,parent,width,viewportHeight,imageElement);
+        const auto& margin=dimensions.margin;
+        const auto& padding=dimensions.padding;
+        float boxWidth=dimensions.width+dimensions.horizontalEdges;
+        float x=parent.x+margin[3];
+        const float remaining=parent.width-margin[1]-margin[3]-boxWidth;
+        if(remaining>0&&(s.flags&(AutoLeft|AutoRight))){
             if(s.flags&AutoLeft)x+=remaining*((s.flags&AutoRight)?.5f:1.f);
-        }else if(s.flags&Rtl){
-            x+=remaining;
-        }
+        }else if((parent.style?parent.style->flags:s.flags)&Rtl)x+=remaining;
+        float topMargin=margin[0];
+        if(canCollapseSibling(s))
+            topMargin=collapseMargins(parent.previousMargin,topMargin)-parent.previousMargin;
         if((s.flags&TableCell)&&parent.columns&&parent.style&&(parent.style->flags&TableRow)){
             const float track=parent.width/parent.columns;
             const auto first=parent.nextColumn;
@@ -627,18 +708,20 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             y=parent.rowTop;
             parent.cells.push_back(boxes.size());
         }
-        y+=s.margin[0];
-        boxes.push_back({x,y,boxWidth,0,&s,s.summaryElement&&parent.style&&parent.style->detailsOpen});
+        y+=topMargin;
+        boxes.push_back({x,y,boxWidth,0,&s,s.summaryElement&&parent.style&&parent.style->detailsOpen,padding});
         if((s.flags&Table)&&columnsByItem.empty())columnsByItem=tableColumns(doc);
         const unsigned tracks=s.flags&Table?columnsByItem[index]:parent.columns;
         const bool rtl=s.flags&Table?bool(s.flags&Rtl):parent.tableRtl;
-        y+=s.border+s.padding[0];
+        y+=s.border+padding[0];
         const float markerSpace=s.summaryElement?s.size+4.f:0.f;
-        if(s.summaryElement)minHeight=std::min(maxHeight,std::max(minHeight,s.size*1.25f));
-        stack.push_back({x+s.border+s.padding[3]+((s.flags&Rtl)?0.f:markerSpace),
-                         std::max(0.f,boxWidth-edges-markerSpace),boxes.size()-1,&s,
-                         contentHeight,minHeight,maxHeight,verticalEdges,tracks,0,rtl,y,y});
+        const float minHeight=s.summaryElement?
+            std::min(dimensions.maxHeight,std::max(dimensions.minHeight,s.size*1.25f)):dimensions.minHeight;
+        stack.push_back({x+s.border+padding[3]+((s.flags&Rtl)?0.f:markerSpace),
+                         std::max(0.f,boxWidth-dimensions.horizontalEdges-markerSpace),boxes.size()-1,&s,
+                         dimensions.height,minHeight,dimensions.maxHeight,dimensions.verticalEdges,tracks,0,rtl,y,y});
         stack.back().firstCharacter=used;
+        stack.back().bottomMargin=margin[2];
     }
     flush();
     while(stack.size()>1)close(0);

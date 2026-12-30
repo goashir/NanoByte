@@ -330,9 +330,9 @@ void Layout::paint(const Document& doc,float first,float last){
         paintBackgroundImage(doc,s,rect);
         if(s.image.length||s.imageAlt.length){
             auto url=std::wstring(doc.read(s.image));
-            auto imageRect=D2D1::RectF(box.x+s.border+s.padding[3],box.y+s.border+s.padding[0],
-                std::max(box.x+s.border+s.padding[3],box.x+box.width-s.border-s.padding[1]),
-                std::max(box.y+s.border+s.padding[0],box.y+box.height-s.border-s.padding[2]));
+            auto imageRect=D2D1::RectF(box.x+s.border+box.padding[3],box.y+s.border+box.padding[0],
+                std::max(box.x+s.border+box.padding[3],box.x+box.width-s.border-box.padding[1]),
+                std::max(box.y+s.border+box.padding[0],box.y+box.height-s.border-box.padding[2]));
             if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end()){
                 drawFittedImage(target,image->second.Get(),imageRect,s);
             }else{
@@ -397,9 +397,9 @@ void Layout::paint(const Document& doc,float first,float last){
         }else if(s.summaryElement){
             if(auto b=brush(s.color)){
                 const bool rtl=s.flags&Rtl;
-                const float x=rtl?box.x+box.width-s.border-s.padding[1]-s.size*.5f:
-                                  box.x+s.border+s.padding[3]+s.size*.5f;
-                const float y=box.y+s.border+s.padding[0]+s.size*.62f;
+                const float x=rtl?box.x+box.width-s.border-box.padding[1]-s.size*.5f:
+                                  box.x+s.border+box.padding[3]+s.size*.5f;
+                const float y=box.y+s.border+box.padding[0]+s.size*.62f;
                 const float d=s.size*.24f,dx=rtl?-d:d;
                 auto tip=box.expanded?D2D1::Point2F(x,y+d*.5f):D2D1::Point2F(x+dx*.5f,y);
                 for(float side:{-1.f,1.f}){
@@ -428,7 +428,7 @@ void Layout::paint(const Document& doc,float first,float last){
     for(auto& box:boxes){
         auto& style=*box.style;
         auto marker=doc.read(style.marker);
-        float top=box.y+style.border+style.padding[0];
+        float top=box.y+style.border+box.padding[0];
         float bottom=top+style.size*1.5f;
         if(marker.empty()||marker.size()>24||bottom<first||top>last)continue;
         bool rtl=style.flags&Rtl;
@@ -512,13 +512,11 @@ void Layout::paint(const Document& doc,float first,float last){
         PaintClip ancestorClip(target,lineClip(line));
         for(const auto& run:line.runs){
             if(run.item->kind!=Kind::Image)continue;
-            DWRITE_HIT_TEST_METRICS hit{};
-            FLOAT pointX=0,pointY=0;
-            if(FAILED(line.layout->HitTestTextPosition(run.range.startPosition,FALSE,&pointX,&pointY,&hit)))continue;
-            auto outer=D2D1::RectF(line.x+hit.left,line.y+hit.top,
-                line.x+hit.left+hit.width,line.y+hit.top+hit.height);
-            auto borderBox=D2D1::RectF(outer.left+run.item->margin[3],outer.top+run.item->margin[0],
-                outer.right-run.item->margin[1],outer.bottom-run.item->margin[2]);
+            const auto bounds=line.objectBounds(run);
+            if(!bounds)continue;
+            const auto& outer=*bounds;
+            auto borderBox=D2D1::RectF(outer.left+run.margin[3],outer.top+run.margin[0],
+                outer.right-run.margin[1],outer.bottom-run.margin[2]);
             PaintClip itemClip(target,clipBounds(doc,run.item->domNodeId,true));
             ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
             ComPtr<ID2D1Layer> roundedLayer;

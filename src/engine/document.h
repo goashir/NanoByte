@@ -61,8 +61,16 @@ enum Flags : unsigned {
     Justify=2147483648u
 };
 // No pointers, handles or native font objects cross IPC. DOM IDs are opaque and per-document.
+enum class InlineAlign : unsigned { Baseline, Middle, Sub, Super, Offset };
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight };
-struct BoxLength { float value=0; SizeUnit unit=SizeUnit::Auto;bool operator==(const BoxLength&) const=default; };
+struct BoxLength {
+    float value=0;
+    SizeUnit unit=SizeUnit::Auto;
+    constexpr BoxLength()=default;
+    constexpr BoxLength(int px):value(float(px)),unit(SizeUnit::Pixels){}
+    constexpr BoxLength(float amount,SizeUnit type):value(amount),unit(type){}
+    bool operator==(const BoxLength&) const=default;
+};
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 struct Item {
     Kind kind=Kind::Text;
@@ -106,7 +114,9 @@ struct Item {
     LineHeightKind lineHeightKind=LineHeightKind::Normal;
     float lineHeight=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
-    int margin[4]{},padding[4]{};
+    InlineAlign inlineAlign=InlineAlign::Baseline;
+    BoxLength inlineOffset;
+    BoxLength margin[4]{0,0,0,0},padding[4]{0,0,0,0};
     Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{},image{},imageAlt{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1,linkId=0,implicitLabel=0;
@@ -127,7 +137,7 @@ struct Item {
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
                         backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
-                        minHeight,maxHeight,font,link,text,marker,name,placeholder,optionValue,value,formAction,
+                        minHeight,maxHeight,inlineAlign,inlineOffset,font,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
                         formPost,formValid,lazyImage,namedAnchor,detailsElement,detailsOpen,summaryElement)==
@@ -142,7 +152,7 @@ struct Item {
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
-                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.font,
+                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
                         other.image,other.imageAlt,other.listStyle,other.columnSpan,other.linkId,other.implicitLabel,

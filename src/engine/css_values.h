@@ -6,7 +6,7 @@
 
 namespace web::markup {
 int length(Name raw,int em,int fallback=0);
-std::optional<BoxLength> boxLength(Name raw,int em);
+std::optional<BoxLength> boxLength(Name raw,int em,bool negative=false);
 std::optional<float> spacingLength(Name raw,int em);
 std::optional<std::pair<LineHeightKind,float>> lineHeightValue(Name raw,int em);
 std::optional<int> fontSizeValue(Name raw,int parent);

@@ -117,7 +117,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                     'padding-block:3px 7px;inline-size:60%;max-inline-size:300px;'
                     'block-size:40px;text-align:end}'
                     '#right {margin-right:32px;direction:rtl}'
-                    '#left {direction:ltr;margin-left:9px!important}'
+                    '#left {direction:ltr;margin-left:9px!important;padding-right:5%;margin-bottom:-4px}'
                     '</style><div class=sample id=right>نمونه</div>'
                     '<div class=sample id=left lang=en>Sample</div>').encode()
         elif self.path == '/sizing':

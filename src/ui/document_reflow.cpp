@@ -96,7 +96,7 @@ float Layout::damageStart(const Document& previous,const Document& current) cons
         const Box* b=i<boxes.size()?&boxes[i]:nullptr;
         if((!a||!paintsBox(*a,previous))&&(!b||!paintsBox(*b,current)))continue;
         if(a&&b&&a->x==b->x&&a->y==b->y&&a->width==b->width&&a->height==b->height&&
-           a->expanded==b->expanded&&equivalentItem(previous,*a->style,current,*b->style))continue;
+           a->expanded==b->expanded&&a->padding==b->padding&&equivalentItem(previous,*a->style,current,*b->style))continue;
         if((a&&a->style->overflowClip)||(b&&b->style->overflowClip))return 0;
         if(a)first=std::min(first,a->y);
         if(b)first=std::min(first,b->y);

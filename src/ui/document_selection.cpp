@@ -251,6 +251,13 @@ std::wstring documentLink(int x,int y,bool* newContext){
         for(auto& run:line.runs)if(hit.textPosition>=run.range.startPosition&&
             hit.textPosition-run.range.startPosition<run.range.length&&
             view.pointVisible(*doc,run.item->domNodeId,x/view.scale,position,true)){
+            if(run.item->kind==web::Kind::Image){
+                const auto bounds=line.objectBounds(run);
+                const float horizontal=x/view.scale;
+                if(!bounds||horizontal<bounds->left+run.margin[3]||
+                   horizontal>bounds->right-run.margin[1]||position<bounds->top+run.margin[0]||
+                   position>bounds->bottom-run.margin[2])continue;
+            }
             const web::Item* linkItem=run.item;
             auto link=doc->read(linkItem->link);
             if(link.empty())for(auto node:doc->domEventPath(run.item->domNodeId)){

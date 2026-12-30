@@ -183,11 +183,16 @@ std::optional<FontVariantState> parseFontVariant(Name raw,unsigned allowed){
     return result;
 }
 
-std::optional<BoxLength> boxLength(Name raw,int em){
+std::optional<BoxLength> boxLength(Name raw,int em,bool negative){
+    if(raw.empty())return {};
+    if(raw.front()=='+'){
+        raw.remove_prefix(1);
+        if(raw.empty()||raw.front()=='-')return {};
+    }
     if(raw=="auto"||raw=="none"||raw=="initial"||raw=="unset"||raw=="revert")return BoxLength{};
     double value=0;
     auto [end,error]=std::from_chars(raw.data(),raw.data()+raw.size(),value);
-    if(error!=std::errc{}||!std::isfinite(value)||value<0)return {};
+    if(error!=std::errc{}||!std::isfinite(value)||(!negative&&value<0))return {};
     Name unit(end,raw.data()+raw.size()-end);
     auto type=SizeUnit::Pixels;
     if(unit=="%")type=SizeUnit::Percent;
@@ -197,7 +202,7 @@ std::optional<BoxLength> boxLength(Name raw,int em){
     else if(unit=="rem")value*=16;
     else if(unit=="pt")value*=4./3;
     else if(unit!="px"&&(!unit.empty()||value!=0))return {};
-    return BoxLength{float(std::min(value,8192.)),type};
+    return BoxLength{float(std::clamp(value,-8192.,8192.)),type};
 }
 std::optional<float> spacingLength(Name raw,int em){
     raw=trim(raw);

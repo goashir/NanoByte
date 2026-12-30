@@ -219,8 +219,14 @@ struct Process final : Worker {
                 else size->value=std::clamp(size->value,0.f,size->unit==SizeUnit::Percent?1000.f:8192.f);
             }
             item.border=std::clamp(item.border,0,64);
-            for(auto& n:item.margin)n=std::clamp(n,0,512);
-            for(auto& n:item.padding)n=std::clamp(n,0,512);
+            auto edge=[](BoxLength& length,float minimum){
+                if(!std::isfinite(length.value)||length.unit>SizeUnit::ViewHeight)length=0;
+                else length.value=std::clamp(length.value,minimum,8192.f);
+            };
+            if(item.inlineAlign>InlineAlign::Offset)item.inlineAlign=InlineAlign::Baseline;
+            edge(item.inlineOffset,-8192.f);
+            for(auto& length:item.margin)edge(length,-8192.f);
+            for(auto& length:item.padding)edge(length,0.f);
         }
         doc.linkItemsByNode.clear();
         doc.linkItemsByNode.reserve(doc.items.size());

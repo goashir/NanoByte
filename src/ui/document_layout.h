@@ -15,6 +15,11 @@ struct Run {
     const Item* item;
     float objectWidth=0,objectHeight=0,baseline=0;
     float imageLeft=0,imageTop=0,imageWidth=0,imageHeight=0;
+    std::array<float,4> margin{};
+};
+struct LineBox {
+    DWRITE_TEXT_RANGE range;
+    float top,height,baseline;
 };
 struct Line {
     float x,y,height,width;
@@ -22,11 +27,14 @@ struct Line {
     ComPtr<IDWriteTextLayout> layout;
     std::vector<Run> runs;
     std::wstring text;
+    std::vector<LineBox> lineBoxes;
+    std::optional<D2D1_RECT_F> objectBounds(const Run& run) const;
 };
 struct Box {
     float x,y,width,height;
     const Item* style;
     bool expanded=false;
+    std::array<float,4> padding{};
 };
 
 // Process the same stream for layout and tab order, including before first paint.
@@ -64,6 +72,7 @@ struct LayoutBlock {
     float parentX=0, parentWidth=0, parentHeight=0;
     float entryY=0, exitY=0, bottom=0;
     bool reusable=false;
+    float incomingMargin=0,outgoingMargin=0;
 };
 
 struct Layout {

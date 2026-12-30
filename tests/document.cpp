@@ -334,3 +334,56 @@ bool checkIncrementalLayout(){
            edited.layout->lines[0].text==edited.formValues[field.domNodeId]&&
            edited.layout->lines[1].layout.Get()==stale->lines[1].layout.Get();
 }
+
+bool checkBoxAndInlineLayout(const web::Document& parsed){
+    const auto styled=std::find_if(parsed.items.begin(),parsed.items.end(),[&](const web::Item& item){
+        return item.kind==web::Kind::Open&&parsed.read(item.elementId)==L"left";
+    });
+    if(styled==parsed.items.end()||styled->padding[1]!=web::BoxLength{5.f,web::SizeUnit::Percent}||
+       styled->margin[2]!=-4)return false;
+    web::Layout parsedLayout;
+    parsedLayout.build(parsed,400,500,1,nullptr);
+    const auto box=std::find_if(parsedLayout.boxes.begin(),parsedLayout.boxes.end(),[&](const web::Box& b){
+        return b.style==&*styled;
+    });
+    if(box==parsedLayout.boxes.end()||std::abs(box->padding[1]-19.2f)>.01f)return false;
+
+    web::Document doc;
+    web::Item first,second,third,close,text,image;
+    first.kind=second.kind=third.kind=web::Kind::Open;
+    close.kind=web::Kind::Close;
+    first.height=second.height=20;
+    first.margin[2]=24;
+    second.margin[0]=16;
+    second.margin[2]=-8;
+    third.margin[0]=12;
+    third.flags=web::BorderBox|web::AutoLeft|web::AutoRight;
+    third.width=200;
+    third.padding[3]=third.padding[1]={10.f,web::SizeUnit::Percent};
+    third.border=2;
+    doc.text=L"سلام\nHello";
+    text.text={0,unsigned(doc.text.size())};
+    text.flags=web::Rtl;
+    text.lineHeightKind=web::LineHeightKind::Length;
+    text.lineHeight=20;
+    image.kind=web::Kind::Image;
+    image.width=80;
+    image.maxHeight=30;
+    image.margin[0]=4;
+    image.margin[2]=6;
+    image.inlineAlign=web::InlineAlign::Offset;
+    image.inlineOffset=10;
+    doc.items={first,close,second,close,third,text,image,close};
+    web::Layout layout;
+    layout.build(doc,400,500,1,nullptr);
+    if(layout.boxes.size()!=3||layout.lines.size()!=1)return false;
+    if(layout.boxes[1].y!=44||layout.boxes[2].y!=68||layout.boxes[2].x!=100||
+       layout.boxes[2].width!=200||layout.boxes[2].padding[1]!=40)return false;
+    const auto& line=layout.lines.front();
+    if(line.lineBoxes.size()<2||line.runs.size()!=2)return false;
+    const auto& run=line.runs.back();
+    const auto& row=line.lineBoxes.back();
+    return run.imageWidth==80&&run.imageHeight==30&&run.baseline==50&&
+        row.range.startPosition<=run.range.startPosition&&
+        row.baseline+.01f>=run.baseline&&row.height+.01f>=row.baseline;
+}

@@ -227,6 +227,8 @@ if(options.starts_with(L"--markup=")){
         });
     };
     if(!checkLogical(L"نمونه",true,32,26)||!checkLogical(L"Sample",false,26,9))return 142;
+    extern bool checkBoxAndInlineLayout(const web::Document&);
+    if(!checkBoxAndInlineLayout(*logical))return 176;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;
