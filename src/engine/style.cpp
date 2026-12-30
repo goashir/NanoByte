@@ -669,17 +669,18 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="unset"||value=="revert"||lineHeightValue(value,16).has_value();
     if(property=="text-decoration"||property=="text-decoration-line"){
         if(value=="none"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")return true;
-        bool underline=false,strike=false;
+        bool underline=false,strike=false,overline=false;
         while(!value.empty()){
             auto split=value.find_first_of(" \t\r\n\f");
             auto word=value.substr(0,split);
             if(word=="underline")underline=true;
             else if(word=="line-through")strike=true;
+            else if(word=="overline")overline=true;
             else return false;
             if(split==value.npos)break;
             value=trim(value.substr(split));
         }
-        return underline||strike;
+        return underline||strike||overline;
     }
     if(property=="overflow")return value=="visible"||value=="hidden"||value=="clip"||value=="inherit"||
         value=="initial"||value=="unset"||value=="revert";
@@ -746,6 +747,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     auto& item=result.item;
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext);
     item.strikeThrough=parent.strikeThrough;
+    item.overline=parent.overline;
     item.letterSpacing=parent.letterSpacing;
     item.wordSpacing=parent.wordSpacing;
     item.lineHeightKind=parent.lineHeightKind;
@@ -1083,24 +1085,28 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="inherit"){
                 flag(item,Underline,bool(parent.flags&Underline));
                 item.strikeThrough=parent.strikeThrough;
+                item.overline=parent.overline;
             }else if(value=="none"||value=="initial"||value=="unset"||value=="revert"){
                 flag(item,Underline,false);
                 item.strikeThrough=false;
+                item.overline=false;
             }else{
-                bool underline=false,strike=false,supported=true;
+                bool underline=false,strike=false,overline=false,supported=true;
                 auto remaining=Name(value);
                 while(!remaining.empty()){
                     auto split=remaining.find_first_of(" \t\r\n\f");
                     auto word=remaining.substr(0,split);
                     if(word=="underline")underline=true;
                     else if(word=="line-through")strike=true;
+                    else if(word=="overline")overline=true;
                     else{supported=false;break;}
                     if(split==remaining.npos)break;
                     remaining=trim(remaining.substr(split));
                 }
-                if(supported&&(underline||strike)){
+                if(supported&&(underline||strike||overline)){
                     flag(item,Underline,underline);
                     item.strikeThrough=strike;
+                    item.overline=overline;
                 }
             }
         }

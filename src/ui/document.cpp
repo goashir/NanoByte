@@ -580,7 +580,7 @@ struct Layout {
                 const auto& item=*run.item;
                 mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
                 mix(item.size);mix(effectiveColor(owner,item));mix(item.flags&appearance);
-                mix(item.strikeThrough);
+                mix(item.strikeThrough);mix(item.overline);
                 mix(std::hash<float>{}(item.letterSpacing));
                 mix(std::hash<float>{}(item.wordSpacing));
                 mix(item.fontWeight);
@@ -630,6 +630,7 @@ struct Layout {
                             effectiveColor(*previous,a)==effectiveColor(doc,b)&&
                             (a.flags&appearance)==(b.flags&appearance)&&
                             a.strikeThrough==b.strikeThrough&&
+                            a.overline==b.overline&&
                             a.letterSpacing==b.letterSpacing&&
                             a.wordSpacing==b.wordSpacing&&
                             a.fontWeight==b.fontWeight&&
@@ -1106,6 +1107,25 @@ struct Layout {
             if(visible->y<=last&&visible->y+visible->height>=first){
                 PaintClip ancestorClip(target,lineClip(*visible));
                 target->DrawTextLayout(D2D1::Point2F(visible->x,visible->y),visible->layout.Get(),ink);
+                for(const auto& run:visible->runs){
+                    if(!run.item->overline||run.item->kind==Kind::Image||!run.range.length)continue;
+                    UINT32 count=0;
+                    visible->layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                        visible->x,visible->y,nullptr,0,&count);
+                    if(!count)continue;
+                    std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+                    if(FAILED(visible->layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                        visible->x,visible->y,metrics.data(),count,&count)))continue;
+                    auto decoration=brush(run.item->color);
+                    if(!decoration)continue;
+                    const float thickness=std::max(1.f,float(run.item->size)/16.f);
+                    for(UINT32 i=0;i<count;++i){
+                        const auto& hit=metrics[i];
+                        const float top=hit.top+1.f+std::max(0.f,(hit.height-float(run.item->size))*.5f);
+                        target->DrawLine(D2D1::Point2F(hit.left,top),D2D1::Point2F(hit.left+hit.width,top),
+                            decoration,thickness);
+                    }
+                }
             }
         }
         for(const auto& line:lines){
