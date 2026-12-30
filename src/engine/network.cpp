@@ -531,7 +531,7 @@ void requestStyles(const std::shared_ptr<Page>& page,bool priv){
         auto ref=doc.read(doc.meta.sheets[i]);
         if(ref.empty()||ref.size()>4096)continue;
         std::wstring url(ref.substr(0,ref.find(L'#')));
-        if(!sameOrigin(page->url,url))continue;
+        if(!external(url))continue;
         auto existing=std::find_if(requests.begin(),requests.end(),[&](const Work& work){return work.url==url;});
         if(existing!=requests.end())existing->sheetSlots|=1u<<i;
         else requests.push_back({page,std::move(url),priv,page->generation,Work::Kind::Stylesheet,1u<<i});
