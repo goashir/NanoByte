@@ -2466,7 +2466,8 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
         if(!doc.focusedLink&&!doc.focusedNode&&doc.focusedControl==~0u)
             return focusDocumentTarget(window,doc,backwards?targets.back():targets.front());
         if(current==targets.end()){
-            if(doc.focusedNode)
+            // A focused node can stop being sequentially focusable after a snapshot update.
+            if(doc.focusedLink||doc.focusedNode||doc.focusedControl!=~0u)
                 return focusDocumentTarget(window,doc,backwards?targets.back():targets.front());
             return false;
         }
