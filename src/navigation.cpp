@@ -146,6 +146,22 @@ void adoptDocument(net::Page& page,web::Document update){
         if(!old->layout)old->images.clear();
     }
     page.document=std::make_shared<web::Document>(std::move(update));
+    page.eagerImagesPending=page.document->meta.html;
+}
+void requestEagerImages(const Tab& tab){
+    auto& page=*tab.response;
+    if(!page.eagerImagesPending)return;
+    page.eagerImagesPending=false;
+    page.hasLazyImages=false;
+    const auto& items=page.document->items;
+    std::vector<unsigned> needed;
+    for(unsigned index=0;index<items.size();++index){
+        const auto& item=items[index];
+        if(item.kind!=web::Kind::Open&&item.kind!=web::Kind::Image)continue;
+        if(item.lazyImage&&item.image.length)page.hasLazyImages=true;
+        if(item.backgroundImage.length||(item.image.length&&!item.lazyImage))needed.push_back(index);
+    }
+    if(!needed.empty())net::requestImages(tab.response,tab.privateMode,needed);
 }
 void release(Tab& t){
     if(t.response)t.response->cancel.request_stop();
@@ -285,7 +301,10 @@ void maintainEngines(HWND w){
             std::lock_guard lock(response.imageGuard);
             for(auto& image:response.images)if(image.ready&&!image.consumed){
                 image.consumed=true;
-                if(imageReferenced(doc,image.url)&&image.decoded&&image.decoded->width&&image.decoded->height){
+                if(!imageReferenced(doc,image.url)){
+                    // An old snapshot occupied a slot until this request finished.
+                    response.eagerImagesPending=true;
+                }else if(image.decoded&&image.decoded->width&&image.decoded->height){
                     doc.images[image.url]=std::move(image.decoded);
                     changed=true;
                 }
@@ -295,16 +314,14 @@ void maintainEngines(HWND w){
             doc.layout.reset();
             if(t.uid==tabs[active].uid)InvalidateRect(w,nullptr,FALSE);
         }
-        RECT client{};GetClientRect(w,&client);
-        int contentTop=full?0:header?px(bookmarksBar?128:96):0;
-        float scale=(dpi/96.f)*(t.zoom/100.f);
-        auto lazy=visibleLazyImages(doc,float(t.viewport.offset),float(std::max(0L,client.bottom-contentTop)),scale);
-        std::vector<unsigned> needed;
-        for(unsigned index=0;index<doc.items.size();++index)
-            if(doc.items[index].backgroundImage.length||
-               (doc.items[index].image.length&&!doc.items[index].lazyImage))needed.push_back(index);
-        needed.insert(needed.end(),lazy.begin(),lazy.end());
-        net::requestImages(t.response,t.privateMode,needed);
+        requestEagerImages(t);
+        if(response.hasLazyImages&&t.uid==tabs[active].uid&&doc.layout){
+            RECT client{};GetClientRect(w,&client);
+            int contentTop=full?0:header?px(bookmarksBar?128:96):0;
+            float scale=(dpi/96.f)*(t.zoom/100.f);
+            auto lazy=visibleLazyImages(doc,float(t.viewport.offset),float(std::max(0L,client.bottom-contentTop)),scale);
+            if(!lazy.empty())net::requestImages(t.response,t.privateMode,lazy,true);
+        }
     }
     for(auto& t:tabs) if(t.worker&&!t.worker->alive()){
         release(t);
@@ -351,11 +368,7 @@ void tickLoads(HWND w,web::Time now){
                     if(doc.meta.html){
                         doc.meta.limited|=p.truncated;
                         if(!doc.icon.empty())p.waitingIcon=net::requestIcon(t.response,doc.icon,t.privateMode);
-                        std::vector<unsigned> eagerImages;
-                        for(unsigned index=0;index<doc.items.size();++index)
-                            if(doc.items[index].backgroundImage.length||
-                               (doc.items[index].image.length&&!doc.items[index].lazyImage))eagerImages.push_back(index);
-                        net::requestImages(t.response,t.privateMode,eagerImages);
+                        requestEagerImages(t);
                     }else if(!doc.items.empty()){
                         p.body=doc.read(doc.items.front().text);
                         if(p.truncated)p.body+=L"\n\n[Preview limited to 64 KiB]";

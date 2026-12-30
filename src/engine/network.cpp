@@ -424,8 +424,7 @@ void receiveImage(Page& page,const Work& work){
     resource.cache=page.cache;
     std::stop_callback stop(page.cancel.get_token(),[&]{resource.cancel.request_stop();});
     receive(resource,work.url,work.priv,work.generation);
-    auto media=lower(resource.mime);
-    media.resize(media.find_first_of(L"; \t"));
+    auto media=lower(resource.mime.substr(0,resource.mime.find_first_of(L"; \t")));
     if(!resource.failed&&(resource.httpStatus==0||resource.httpStatus==200)&&!resource.truncated&&
        !resource.bytes.empty()&&resource.bytes.size()<=web::imageLimit&&
        imageMedia(media)){
@@ -560,7 +559,7 @@ bool requestIcon(const std::shared_ptr<Page>& page,std::wstring url,bool priv){
     enqueue(s,{page,std::move(url),priv,page->generation,Work::Kind::Icon});
     return true;
 }
-void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector<unsigned>& items){
+void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector<unsigned>& items,bool includeLazy){
     if(!page||!page->document)return;
     std::vector<Work> requests;
     {
@@ -570,13 +569,13 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
             const auto& item=page->document->items[index];
             if(item.kind!=web::Kind::Open&&item.kind!=web::Kind::Image)continue;
             bool full=false;
-            for(auto reference:{item.image,item.backgroundImage}){
+            for(auto reference:{item.lazyImage&&!includeLazy?web::Span{}:item.image,item.backgroundImage}){
                 if(!reference.length)continue;
                 auto raw=page->document->read(reference);
                 if(raw.empty()||raw.size()>4096)continue;
                 std::wstring url(raw.substr(0,raw.find(L'#')));
-                if(!external(url))continue;
                 if(std::any_of(page->images.begin(),page->images.end(),[&](const auto& image){return image.url==url;}))continue;
+                if(!external(url))continue;
                 unsigned slot=unsigned(page->images.size());
                 if(page->images.size()>=8){
                     auto stale=std::find_if(page->images.begin(),page->images.end(),[&](const auto& image){

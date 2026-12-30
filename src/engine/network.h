@@ -73,6 +73,7 @@ struct Page {
     std::weak_ptr<web::Worker> worker;
     // Only the UI thread reads or replaces display snapshots.
     std::shared_ptr<web::Document> document;
+    bool eagerImagesPending=false,hasLazyImages=false;
     std::vector<std::uint32_t> icon;
     bool waitingIcon=false;
     std::mutex imageGuard;
@@ -98,7 +99,7 @@ void shutdown();
 std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={},
                             std::wstring method=L"GET",std::string body={});
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
-void requestImages(const std::shared_ptr<Page>&,bool,const std::vector<unsigned>&);
+void requestImages(const std::shared_ptr<Page>&,bool,const std::vector<unsigned>&,bool includeLazy=false);
 void requestStyles(const std::shared_ptr<Page>&,bool);
 void finishStyles(Page&);
 }

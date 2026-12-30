@@ -795,6 +795,8 @@ struct Tree {
             if(!picture.first.empty()){candidates=picture.first;sizes=picture.second;}
             auto source=densityImage(candidates,sizes);
             if(source.empty())source=std::move(fallback);
+            // Match the network cache key for both intrinsic sizing and paint.
+            if(auto fragment=source.find(L'#');fragment!=source.npos)source.resize(fragment);
             item.image=writer.putUrl(source);
             item.imageAlt=writer.put(wide(attr(e,"alt")));
             item.lazyImage=lower(attr(e,"loading"))=="lazy";
