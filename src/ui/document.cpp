@@ -448,13 +448,16 @@ struct Layout {
                     rect.left+width*style.radialCenterX+style.radialOffsetX;
                 float y=style.radialFromBottom?rect.bottom-style.radialOffsetY:
                     rect.top+height*style.radialCenterY+style.radialOffsetY;
-                float radius=style.radialRadius;
+                float radiusX=style.radialRadiusX,radiusY=style.radialRadiusY;
                 if(!style.radialExplicitRadius){
-                    radius=std::max({std::hypot(x-rect.left,y-rect.top),std::hypot(rect.right-x,y-rect.top),
-                                     std::hypot(x-rect.left,rect.bottom-y),std::hypot(rect.right-x,rect.bottom-y)});
+                    float farX=std::max(x-rect.left,rect.right-x),farY=std::max(y-rect.top,rect.bottom-y);
+                    if(style.radialEllipse){
+                        constexpr float sqrtTwo=1.4142135623730950488f;
+                        radiusX=farX*sqrtTwo;radiusY=farY*sqrtTwo;
+                    }else radiusX=radiusY=std::hypot(farX,farY);
                 }
                 auto center=D2D1::Point2F(x,y);
-                auto properties=D2D1::RadialGradientBrushProperties(center,D2D1::Point2F(0.f,0.f),radius,radius);
+                auto properties=D2D1::RadialGradientBrushProperties(center,D2D1::Point2F(0.f,0.f),radiusX,radiusY);
                 ComPtr<ID2D1RadialGradientBrush> gradient;
                 if(SUCCEEDED(target->CreateRadialGradientBrush(properties,stops.Get(),gradient.GetAddressOf())))
                     target->FillRectangle(rect,gradient.Get());

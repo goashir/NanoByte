@@ -49,8 +49,8 @@ struct Item {
     GradientDirection gradientDirection=GradientDirection::Angle;
     bool gradientRepeating=false;
     float radialCenterX=.5f,radialCenterY=.5f;
-    float radialOffsetX=0.f,radialOffsetY=0.f,radialRadius=0.f;
-    bool radialFromRight=false,radialFromBottom=false,radialExplicitRadius=false;
+    float radialOffsetX=0.f,radialOffsetY=0.f,radialRadiusX=0.f,radialRadiusY=0.f;
+    bool radialFromRight=false,radialFromBottom=false,radialExplicitRadius=false,radialEllipse=false;
     Span backgroundImage{};
     BackgroundRepeat backgroundRepeat=BackgroundRepeat::Both;
     BackgroundSize backgroundSize=BackgroundSize::Auto;

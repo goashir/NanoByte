@@ -327,9 +327,12 @@ bool radialGradient(Name raw,Item& item,bool clearColor){
         else if(body[i]==','&&!depth){parts.push_back(trim(body.substr(start,i-start)));start=i+1;}
     }
     parts.push_back(trim(body.substr(start)));
-    if(parts.size()<3||!parts[0].starts_with("circle"))return false;
-    Name options=trim(parts[0].substr(6));
-    float radius=0.f;
+    if(parts.size()<3)return false;
+    bool ellipse=parts[0].starts_with("ellipse");
+    Name shape=ellipse?Name("ellipse"):Name("circle");
+    if(!parts[0].starts_with(shape))return false;
+    Name options=trim(parts[0].substr(shape.size()));
+    float radiusX=0.f,radiusY=0.f;
     bool explicitRadius=false;
     BackgroundPosition center{};
     auto parseRadius=[](Name value)->std::optional<float>{
@@ -348,9 +351,25 @@ bool radialGradient(Name raw,Item& item,bool clearColor){
             positionToken=trim(options.substr(at+4));
         }else radiusToken=options;
         if(!radiusToken.empty()){
-            auto parsed=parseRadius(radiusToken);
-            if(!parsed)return false;
-            radius=*parsed;
+            std::array<Name,2> radii{};
+            size_t count=0,pos=0;
+            while(pos<radiusToken.size()){
+                while(pos<radiusToken.size()&&(radiusToken[pos]==' '||radiusToken[pos]=='\t'))++pos;
+                if(pos==radiusToken.size())break;
+                if(count==radii.size())return false;
+                auto begin=pos;
+                while(pos<radiusToken.size()&&radiusToken[pos]!=' '&&radiusToken[pos]!='\t')++pos;
+                radii[count++]=radiusToken.substr(begin,pos-begin);
+            }
+            if((ellipse&&count!=2)||(!ellipse&&count!=1))return false;
+            auto first=parseRadius(radii[0]);
+            if(!first)return false;
+            radiusX=*first;
+            if(ellipse){
+                auto second=parseRadius(radii[1]);
+                if(!second)return false;
+                radiusY=*second;
+            }else radiusY=radiusX;
             explicitRadius=true;
         }
         if(!positionToken.empty()){
@@ -373,8 +392,10 @@ bool radialGradient(Name raw,Item& item,bool clearColor){
     item.radialOffsetY=center.offsetY;
     item.radialFromRight=center.fromRight;
     item.radialFromBottom=center.fromBottom;
-    item.radialRadius=radius;
+    item.radialRadiusX=radiusX;
+    item.radialRadiusY=radiusY;
     item.radialExplicitRadius=explicitRadius;
+    item.radialEllipse=ellipse;
     item.backgroundImage={};
     return true;
 }
