@@ -138,8 +138,23 @@ LRESULT CALLBACK formEditProc(HWND child,UINT message,WPARAM wParam,LPARAM lPara
     auto style=GetWindowLongPtr(child,GWL_STYLE);
     if((message==WM_MOUSEWHEEL||message==WM_MOUSEHWHEEL)&&!(style&ES_MULTILINE))
         return SendMessage(GetParent(child),message,wParam,lParam);
-    if(message==WM_KEYDOWN&&(wParam==VK_ESCAPE||(wParam==VK_RETURN&&!(style&ES_MULTILINE)))){
+    if(message==WM_KEYDOWN&&wParam==VK_ESCAPE){
         SetFocus(GetParent(child));
+        return 0;
+    }
+    if(message==WM_KEYDOWN&&wParam==VK_RETURN&&!(style&ES_MULTILINE)){
+        auto window=GetParent(child);
+        int submit=-1;
+        if(auto doc=editingDocument();doc&&formEditorItem>=0&&size_t(formEditorItem)<doc->items.size()){
+            auto formId=doc->items[formEditorItem].formId;
+            for(size_t i=0;i<doc->items.size();++i){
+                const auto& item=doc->items[i];
+                if(item.kind==Kind::Open&&item.formId==formId&&item.control==Control::Button&&
+                   (item.flags&Submit)&&!(item.flags&Disabled)){submit=int(i);break;}
+            }
+        }
+        SetFocus(window);
+        if(submit>=0)::submitForm(window,submit);
         return 0;
     }
     if(message==WM_MOUSEMOVE&&full)cancelHide(GetParent(child));
