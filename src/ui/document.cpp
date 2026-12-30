@@ -1531,11 +1531,18 @@ std::wstring documentLink(int x,int y,bool* newContext){
         if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(auto& run:line.runs)if(hit.textPosition>=run.range.startPosition&&
             hit.textPosition-run.range.startPosition<run.range.length){
-            auto link=doc->read(run.item->link);
+            const web::Item* linkItem=run.item;
+            auto link=doc->read(linkItem->link);
+            if(link.empty())for(auto node:doc->domEventPath(run.item->domNodeId)){
+                auto found=doc->linkItemsByNode.find(node);
+                if(found==doc->linkItemsByNode.end()||found->second>=doc->items.size())continue;
+                auto candidate=doc->read(doc->items[found->second].link);
+                if(!candidate.empty()){linkItem=&doc->items[found->second];link=candidate;break;}
+            }
             if(link.empty()||link.size()>4096)return {};
             std::wstring url(link);
             if((url.starts_with(L"https://")||url.starts_with(L"http://"))&&net::valid(url)){
-                if(newContext)*newContext=bool(run.item->flags&web::LinkNewContext);
+                if(newContext)*newContext=bool(linkItem->flags&web::LinkNewContext);
                 return url;
             }
             return {};

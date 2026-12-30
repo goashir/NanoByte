@@ -95,6 +95,7 @@ struct Document {
     std::vector<DomNodeRecord> domNodes;
     std::vector<Item> items;
     std::unordered_map<DomNodeId,DomNodeId> domParents;
+    std::unordered_map<DomNodeId,unsigned> linkItemsByNode;
     std::unordered_map<DomNodeId,std::wstring> formValues;
     // Both the select key and selected option value use stable DOM node IDs.
     std::unordered_map<DomNodeId,DomNodeId> formSelections;
