@@ -647,6 +647,12 @@ struct Tree {
             item.imageAlt=writer.put(wide(attr(e,"alt")));
             item.lazyImage=lower(attr(e,"loading"))=="lazy";
         }
+        if(name=="img"&&!style.block){
+            if(space&&!atStart){Item gap=parent;gap.kind=Kind::Text;gap.text=writer.put(L" ");writer.emit(gap);}
+            if(item.image.length||item.imageAlt.length){item.kind=Kind::Image;writer.emit(item);}
+            atStart=false;space=false;
+            return;
+        }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
             item.kind=Kind::Open;

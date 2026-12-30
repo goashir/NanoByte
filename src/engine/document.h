@@ -14,7 +14,7 @@ constexpr unsigned resourceBuffer=htmlLimit>sheetLimit*sheetBytes?htmlLimit:shee
 using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 struct Span { unsigned start=0,length=0; };
-enum class Kind : unsigned { Open,Close,Text,Break };
+enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };

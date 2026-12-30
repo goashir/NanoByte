@@ -140,6 +140,7 @@ struct Process final : Worker {
         if(meta.icon.length<=4096)doc.icon=doc.read(meta.icon);
         for(auto& c:doc.title)if(c<32||(c>=0x202a&&c<=0x202e))c=L' ';
         for(auto& item:doc.items){
+            if(item.kind>Kind::Image)item.kind=Kind::Text;
             item.size=std::clamp(item.size,6,128);
             item.columnSpan=std::clamp(item.columnSpan,1u,64u);
             if(item.linkId>50000)item.linkId=0;
@@ -233,7 +234,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=19;
+    p->data->version=20;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
@@ -284,7 +285,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=19||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=20||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;

@@ -568,7 +568,7 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
         for(auto index:items){
             if(index>=page->document->items.size())continue;
             const auto& item=page->document->items[index];
-            if(item.kind!=web::Kind::Open||!item.image.length)continue;
+            if((item.kind!=web::Kind::Open&&item.kind!=web::Kind::Image)||!item.image.length)continue;
             auto raw=page->document->read(item.image);
             if(raw.empty()||raw.size()>4096)continue;
             std::wstring url(raw.substr(0,raw.find(L'#')));

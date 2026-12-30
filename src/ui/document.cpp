@@ -5,6 +5,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <unordered_map>
@@ -41,7 +42,12 @@ Identity formEditorTab=0;
 Identity selectionTab=0;
 bool selectingText=false;
 bool syncingFormEditor=false,dirtyFormEditor=false;
-struct Run {DWRITE_TEXT_RANGE range;const Item* item;};
+struct Run {
+    DWRITE_TEXT_RANGE range;
+    const Item* item;
+    float objectWidth=0,objectHeight=0,baseline=0;
+    float imageLeft=0,imageTop=0,imageWidth=0,imageHeight=0;
+};
 struct Line {
     float x,y,height,width;
     unsigned alignmentFlags;
@@ -224,6 +230,64 @@ LRESULT CALLBACK formEditProc(HWND child,UINT message,WPARAM wParam,LPARAM lPara
 void positionFormEditor(const Tab& tab,const Layout& layout);
 }
 
+namespace {
+class ImageInlineObject final : public IDWriteInlineObject {
+    std::atomic<ULONG> references{1};
+    DWRITE_INLINE_OBJECT_METRICS metrics{};
+public:
+    ImageInlineObject(float width,float height,float baseline){
+        metrics={std::max(0.f,width),std::max(0.f,height),std::clamp(baseline,0.f,std::max(0.f,height)),FALSE};
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** output) override{
+        if(!output)return E_POINTER;
+        *output=nullptr;
+        if(IsEqualIID(id,IID_IUnknown)||IsEqualIID(id,__uuidof(IDWriteInlineObject))){
+            *output=static_cast<IDWriteInlineObject*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override{return references.fetch_add(1,std::memory_order_relaxed)+1;}
+    ULONG STDMETHODCALLTYPE Release() override{
+        auto count=references.fetch_sub(1,std::memory_order_acq_rel)-1;
+        if(!count)delete this;
+        return count;
+    }
+    HRESULT STDMETHODCALLTYPE Draw(void*,IDWriteTextRenderer*,FLOAT,FLOAT,BOOL,BOOL,IUnknown*) override{return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS* value) override{
+        if(!value)return E_POINTER;
+        *value=metrics;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS* value) override{
+        if(!value)return E_POINTER;
+        *value={};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION* before,DWRITE_BREAK_CONDITION* after) override{
+        if(!before||!after)return E_POINTER;
+        *before=DWRITE_BREAK_CONDITION_CAN_BREAK;
+        *after=DWRITE_BREAK_CONDITION_CAN_BREAK;
+        return S_OK;
+    }
+};
+void drawFittedImage(ID2D1RenderTarget* target,ID2D1Bitmap* bitmap,D2D1_RECT_F rect,ObjectFit fit){
+    float width=rect.right-rect.left,height=rect.bottom-rect.top;
+    if(width<=0||height<=0)return;
+    if(fit==ObjectFit::Fill){target->DrawBitmap(bitmap,rect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);return;}
+    auto source=bitmap->GetSize();
+    float scaleX=width/std::max(1.f,source.width),scaleY=height/std::max(1.f,source.height);
+    float factor=fit==ObjectFit::Contain?std::min(scaleX,scaleY):std::max(scaleX,scaleY);
+    float drawWidth=source.width*factor,drawHeight=source.height*factor;
+    auto destination=D2D1::RectF(rect.left+(width-drawWidth)*.5f,rect.top+(height-drawHeight)*.5f,
+                                 rect.left+(width+drawWidth)*.5f,rect.top+(height+drawHeight)*.5f);
+    if(fit==ObjectFit::Cover)target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
+    target->DrawBitmap(bitmap,destination,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    if(fit==ObjectFit::Cover)target->PopAxisAlignedClip();
+}
+}
+
 struct Layout {
     float width=0,height=0,viewportHeight=0,scale=1;
     bool orderedLines=true;
@@ -267,7 +331,7 @@ struct Layout {
                 for(size_t i=0;same&&i<spans.size();++i){
                     const auto& a=*old.runs[i].item;
                     const auto& b=*spans[i].item;
-                    same=a.kind==b.kind&&a.size==b.size&&a.color==b.color&&
+                    same=a.kind!=Kind::Image&&b.kind!=Kind::Image&&a.kind==b.kind&&a.size==b.size&&a.color==b.color&&
                         (a.flags&appearance)==(b.flags&appearance)&&
                         displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                 }
@@ -287,6 +351,12 @@ struct Layout {
                 for(auto& run:spans){
                     auto& style=*run.item;
                     auto range=run.range;
+                    if(style.kind==Kind::Image){
+                        auto object=new ImageInlineObject(run.objectWidth,run.objectHeight,run.baseline);
+                        layout->SetInlineObject(object,range);
+                        object->Release();
+                        continue;
+                    }
                     if(auto font=doc.read(style.font);!font.empty()&&font.size()<=80)
                         layout->SetFontFamilyName(std::wstring(font).c_str(),range);
                     layout->SetFontSize(float(style.size),range);
@@ -340,6 +410,47 @@ struct Layout {
         for(size_t index=0;index<doc.items.size();++index){
             const auto& s=doc.items[index];
             const bool imageElement=s.image.length||s.imageAlt.length;
+            if(s.kind==Kind::Image){
+                if(used>=charLimit)break;
+                auto& frame=stack.back();
+                float intrinsicWidth=300.f,intrinsicHeight=150.f;
+                if(s.image.length)if(auto image=doc.images.find(std::wstring(doc.read(s.image)));image!=doc.images.end()&&image->second){
+                    intrinsicWidth=float(image->second->width);
+                    intrinsicHeight=float(image->second->height);
+                }
+                float horizontalEdges=float(2*s.border+s.padding[1]+s.padding[3]);
+                float verticalEdges=float(2*s.border+s.padding[0]+s.padding[2]);
+                float widthEdges=s.flags&BorderBox?horizontalEdges:0.f;
+                auto bound=[&](BoxLength length,float basis,float fallback){return resolve(length,basis,width,viewportHeight,fallback);};
+                float minWidth=std::max(0.f,bound(s.minWidth,frame.width,0.f)-widthEdges);
+                float maxWidth=std::max(minWidth,bound(s.maxWidth,frame.width,1e9f)-widthEdges);
+                float availableWidth=std::max(0.f,frame.width-s.margin[1]-s.margin[3]-horizontalEdges);
+                float specifiedWidth=bound(s.width,frame.width,-1.f);
+                float heightEdges=s.flags&BorderBox?verticalEdges:0.f;
+                float specifiedHeight=bound(s.height,frame.contentHeight,-1.f);
+                float contentWidth=specifiedWidth<0?
+                    (specifiedHeight<0?std::min(intrinsicWidth,availableWidth):
+                     intrinsicWidth*std::max(0.f,specifiedHeight-heightEdges)/std::max(1.f,intrinsicHeight)):
+                    std::max(0.f,specifiedWidth-widthEdges);
+                contentWidth=std::clamp(contentWidth,minWidth,maxWidth);
+                float minHeight=std::max(0.f,bound(s.minHeight,frame.contentHeight,0.f)-heightEdges);
+                float maxHeight=std::max(minHeight,bound(s.maxHeight,frame.contentHeight,1e9f)-heightEdges);
+                float naturalHeight=intrinsicHeight*contentWidth/std::max(1.f,intrinsicWidth);
+                float contentHeight=specifiedHeight<0?naturalHeight:std::max(0.f,specifiedHeight-heightEdges);
+                contentHeight=std::clamp(contentHeight,minHeight,maxHeight);
+                Run run{{UINT32(text.size()),1},&s};
+                run.objectWidth=s.margin[3]+contentWidth+horizontalEdges+s.margin[1];
+                run.objectHeight=s.margin[0]+contentHeight+verticalEdges+s.margin[2];
+                run.baseline=s.margin[0]+contentHeight+verticalEdges;
+                run.imageLeft=s.margin[3]+s.border+s.padding[3];
+                run.imageTop=s.margin[0]+s.border+s.padding[0];
+                run.imageWidth=contentWidth;
+                run.imageHeight=contentHeight;
+                spans.push_back(run);
+                text.push_back(L'\ufffc');
+                ++used;
+                continue;
+            }
             if(s.kind==Kind::Text||s.kind==Kind::Break){
                 if(s.flags&SelectOption)continue;
                 if(s.control==Control::TextArea){
@@ -439,21 +550,7 @@ struct Layout {
                     std::max(box.x+s.border+s.padding[3],box.x+box.width-s.border-s.padding[1]),
                     std::max(box.y+s.border+s.padding[0],box.y+box.height-s.border-s.padding[2]));
                 if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end()){
-                    auto bitmap=image->second.Get();
-                    float imageWidth=imageRect.right-imageRect.left,imageHeight=imageRect.bottom-imageRect.top;
-                    if(s.objectFit==ObjectFit::Fill)target->DrawBitmap(bitmap,imageRect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                    else{
-                        auto source=bitmap->GetSize();
-                        float scaleX=imageWidth/std::max(1.f,source.width);
-                        float scaleY=imageHeight/std::max(1.f,source.height);
-                        float factor=s.objectFit==ObjectFit::Contain?std::min(scaleX,scaleY):std::max(scaleX,scaleY);
-                        float drawWidth=source.width*factor,drawHeight=source.height*factor;
-                        auto destination=D2D1::RectF(imageRect.left+(imageWidth-drawWidth)*.5f,imageRect.top+(imageHeight-drawHeight)*.5f,
-                            imageRect.left+(imageWidth+drawWidth)*.5f,imageRect.top+(imageHeight+drawHeight)*.5f);
-                        if(s.objectFit==ObjectFit::Cover)target->PushAxisAlignedClip(imageRect,D2D1_ANTIALIAS_MODE_ALIASED);
-                        target->DrawBitmap(bitmap,destination,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                        if(s.objectFit==ObjectFit::Cover)target->PopAxisAlignedClip();
-                    }
+                    drawFittedImage(target,image->second.Get(),imageRect,s.objectFit);
                 }else{
                     if(auto b=brush(s.background?s.background:0xffe8e5eb))target->FillRectangle(rect,b);
                     auto alt=doc.read(s.imageAlt);
@@ -577,6 +674,31 @@ struct Layout {
             if(orderedLines&&visible->y>last)break;
             if(visible->y<=last&&visible->y+visible->height>=first)
                 target->DrawTextLayout(D2D1::Point2F(visible->x,visible->y),visible->layout.Get(),ink);
+        }
+        for(const auto& line:lines){
+            if(line.y>last||line.y+line.height<first)continue;
+            for(const auto& run:line.runs){
+                if(run.item->kind!=Kind::Image)continue;
+                DWRITE_HIT_TEST_METRICS hit{};
+                FLOAT pointX=0,pointY=0;
+                if(FAILED(line.layout->HitTestTextPosition(run.range.startPosition,FALSE,&pointX,&pointY,&hit)))continue;
+                auto outer=D2D1::RectF(line.x+hit.left,line.y+hit.top,
+                    line.x+hit.left+hit.width,line.y+hit.top+hit.height);
+                if(run.item->background)if(auto fill=brush(run.item->background))target->FillRectangle(outer,fill);
+                auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
+                    outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
+                auto url=std::wstring(doc.read(run.item->image));
+                if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())
+                    drawFittedImage(target,image->second.Get(),imageRect,run.item->objectFit);
+                else{
+                    if(auto fill=brush(run.item->background?run.item->background:0xffe8e5eb))target->FillRectangle(imageRect,fill);
+                    auto alt=doc.read(run.item->imageAlt);
+                    if(!alt.empty()&&graphics.documentFormat)
+                        target->DrawText(alt.data(),UINT32(std::min<size_t>(alt.size(),4096)),graphics.documentFormat.Get(),imageRect,
+                                         brush(0xff625d68),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                if(run.item->border)if(auto edge=brush(run.item->borderColor))target->DrawRectangle(outer,edge,float(run.item->border));
+            }
         }
         if(doc.focusedLink)if(auto outline=brush(0xff9b6bff)){
             auto focused=lines.begin();
@@ -984,6 +1106,15 @@ std::vector<unsigned> visibleLazyImages(const web::Document& doc,float offset,fl
         auto index=unsigned(&item-doc.items.data());
         if(std::find(result.begin(),result.end(),index)==result.end())result.push_back(index);
     }
+    for(const auto& line:doc.layout->lines){
+        if(line.y+line.height<first||line.y>last)continue;
+        for(const auto& run:line.runs){
+            const auto& item=*run.item;
+            if(item.kind!=web::Kind::Image||!item.lazyImage||!item.image.length)continue;
+            auto index=unsigned(&item-doc.items.data());
+            if(std::find(result.begin(),result.end(),index)==result.end())result.push_back(index);
+        }
+    }
     return result;
 }
 namespace {
@@ -1116,7 +1247,9 @@ bool copyDocumentSelection(HWND window){
             from=std::min(from,run.range.length);to=std::min(to,run.range.length);
             auto at=run.range.startPosition+from;
             if(to<=from||at+to-from>line.text.size())continue;
-            part.append(line.text,at,to-from);
+            if(run.item->kind==web::Kind::Image){
+                if(from==0)part.append(doc.read(run.item->imageAlt));
+            }else part.append(line.text,at,to-from);
         }
         if(!part.empty()){
             if(!copied.empty())copied+=L'\n';
