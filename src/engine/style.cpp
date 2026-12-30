@@ -43,6 +43,19 @@ std::optional<BoxLength> boxLength(Name raw,int em){
     else if(unit!="px"&&(!unit.empty()||value!=0))return {};
     return BoxLength{float(std::min(value,8192.)),type};
 }
+std::optional<float> spacingLength(Name raw,int em){
+    raw=trim(raw);
+    std::string value(raw);
+    char* end=nullptr;
+    double amount=std::strtod(value.c_str(),&end);
+    if(end==value.c_str()||!std::isfinite(amount))return {};
+    Name unit=trim(end);
+    if(unit=="em")amount*=em;
+    else if(unit=="rem")amount*=16;
+    else if(unit=="pt")amount*=4./3;
+    else if(unit!="px"&&!(unit.empty()&&amount==0))return {};
+    return float(std::clamp(amount,-256.,256.));
+}
 unsigned color(Name raw,unsigned fallback){
     auto s=trim(raw);
     if(s.starts_with('#')){
@@ -592,6 +605,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
     auto value=lower(trim(condition.substr(colon+1)));
     if(property=="text-align")return value=="left"||value=="right"||value=="center"||value=="justify"||
         value=="start"||value=="end"||value=="inherit"||value=="initial"||value=="unset"||value=="revert";
+    if(property=="letter-spacing")return value=="normal"||value=="inherit"||value=="initial"||
+        value=="unset"||value=="revert"||spacingLength(value,16).has_value();
     if(property=="text-decoration"||property=="text-decoration-line"){
         if(value=="none"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")return true;
         bool underline=false,strike=false;
@@ -671,6 +686,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     auto& item=result.item;
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext);
     item.strikeThrough=parent.strikeThrough;
+    item.letterSpacing=parent.letterSpacing;
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
@@ -954,6 +970,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(name=="serif")name="Times New Roman";
             if(name=="monospace")name="Consolas";
             item.font=writer.put(wide(name.substr(0,80)));
+        }else if(key=="letter-spacing"){
+            if(value=="inherit"||value=="unset")item.letterSpacing=parent.letterSpacing;
+            else if(value=="normal"||value=="initial"||value=="revert")item.letterSpacing=0;
+            else if(auto spacing=spacingLength(value,item.size))item.letterSpacing=*spacing;
         }else if(key=="text-decoration"||key=="text-decoration-line"){
             if(value=="inherit"){
                 flag(item,Underline,bool(parent.flags&Underline));

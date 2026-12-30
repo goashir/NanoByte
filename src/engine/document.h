@@ -82,6 +82,7 @@ struct Item {
     bool borderRadiusPercent=false;
     bool overflowClip=false;
     bool strikeThrough=false;
+    float letterSpacing=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
     Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{},image{},imageAlt{};
@@ -100,7 +101,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,letterSpacing,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,font,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,formPost,formValid,lazyImage)==
@@ -114,7 +115,7 @@ struct Item {
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,
-                        other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,
+                        other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.strikeThrough,other.letterSpacing,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.font,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,

@@ -581,6 +581,7 @@ struct Layout {
                 mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
                 mix(item.size);mix(effectiveColor(owner,item));mix(item.flags&appearance);
                 mix(item.strikeThrough);
+                mix(std::hash<float>{}(item.letterSpacing));
                 mix(std::hash<std::wstring>{}(displayText(owner,item)));
                 mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
             }
@@ -625,6 +626,7 @@ struct Layout {
                             effectiveColor(*previous,a)==effectiveColor(doc,b)&&
                             (a.flags&appearance)==(b.flags&appearance)&&
                             a.strikeThrough==b.strikeThrough&&
+                            a.letterSpacing==b.letterSpacing&&
                             displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                     }
                     if(same){
@@ -656,6 +658,10 @@ struct Layout {
                     if(auto font=doc.read(style.font);!font.empty()&&font.size()<=80)
                         layout->SetFontFamilyName(std::wstring(font).c_str(),range);
                     layout->SetFontSize(float(style.size),range);
+                    if(style.letterSpacing!=0){
+                        const float half=style.letterSpacing*.5f;
+                        layout->SetCharacterSpacing(half,half,0.f,range);
+                    }
                     if(style.flags&Bold)layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,range);
                     if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
