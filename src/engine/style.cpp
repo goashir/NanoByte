@@ -228,16 +228,28 @@ std::optional<BackgroundPosition> backgroundPosition(Name raw){
     }
     if(!count)return {};
     enum class Axis {Any,Horizontal,Vertical};
-    auto value=[](Name token)->std::optional<std::pair<float,Axis>>{
-        if(token=="left"||token=="top")return std::pair{0.f,token=="left"?Axis::Horizontal:Axis::Vertical};
-        if(token=="right"||token=="bottom")return std::pair{1.f,token=="right"?Axis::Horizontal:Axis::Vertical};
-        if(token=="center")return std::pair{.5f,Axis::Any};
-        if(!token.ends_with('%'))return {};
-        auto number=token.substr(0,token.size()-1);
-        double percent=0;
-        auto parsed=std::from_chars(number.data(),number.data()+number.size(),percent);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(percent))return {};
-        return std::pair{float(std::clamp(percent/100.,-10.,10.)),Axis::Any};
+    auto offset=[](Name token)->std::optional<float>{
+        Name number=token;
+        if(token.ends_with("px"))number=token.substr(0,token.size()-2);
+        double pixels=0;
+        auto parsed=std::from_chars(number.data(),number.data()+number.size(),pixels);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(pixels))return {};
+        if(!token.ends_with("px")&&pixels!=0.)return {};
+        return float(std::clamp(pixels,-8192.,8192.));
+    };
+    auto value=[&](Name token)->std::optional<std::tuple<float,float,Axis>>{
+        if(token=="left"||token=="top")return std::tuple{0.f,0.f,token=="left"?Axis::Horizontal:Axis::Vertical};
+        if(token=="right"||token=="bottom")return std::tuple{1.f,0.f,token=="right"?Axis::Horizontal:Axis::Vertical};
+        if(token=="center")return std::tuple{.5f,0.f,Axis::Any};
+        if(token.ends_with('%')){
+            auto number=token.substr(0,token.size()-1);
+            double percent=0;
+            auto parsed=std::from_chars(number.data(),number.data()+number.size(),percent);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(percent))return {};
+            return std::tuple{float(std::clamp(percent/100.,-10.,10.)),0.f,Axis::Any};
+        }
+        if(auto pixels=offset(token))return std::tuple{0.f,*pixels,Axis::Any};
+        return {};
     };
     auto edge=[](Name token)->std::optional<std::pair<Axis,bool>>{
         if(token=="left")return std::pair{Axis::Horizontal,false};
@@ -245,14 +257,6 @@ std::optional<BackgroundPosition> backgroundPosition(Name raw){
         if(token=="top")return std::pair{Axis::Vertical,false};
         if(token=="bottom")return std::pair{Axis::Vertical,true};
         return {};
-    };
-    auto offset=[](Name token)->std::optional<float>{
-        if(!token.ends_with("px"))return {};
-        auto number=token.substr(0,token.size()-2);
-        double pixels=0;
-        auto parsed=std::from_chars(number.data(),number.data()+number.size(),pixels);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(pixels))return {};
-        return float(std::clamp(pixels,-8192.,8192.));
     };
     if(count>=3){
         BackgroundPosition result;
@@ -276,18 +280,25 @@ std::optional<BackgroundPosition> backgroundPosition(Name raw){
     }
     auto first=value(parts[0]);
     if(!first)return {};
+    auto [firstPosition,firstOffset,firstAxis]=*first;
+    auto setX=[](BackgroundPosition& result,float position,float pixels){result.x=position;result.offsetX=pixels;};
+    auto setY=[](BackgroundPosition& result,float position,float pixels){result.y=position;result.offsetY=pixels;};
+    auto secondValue=[&](BackgroundPosition result,float x,float offsetX,float y,float offsetY){
+        setX(result,x,offsetX);setY(result,y,offsetY);return result;
+    };
     if(count==1){
-        if(first->second==Axis::Vertical)return BackgroundPosition{.5f,first->first};
-        return BackgroundPosition{first->first,.5f};
+        if(firstAxis==Axis::Vertical)return secondValue({},.5f,0.f,firstPosition,firstOffset);
+        return secondValue({},firstPosition,firstOffset,.5f,0.f);
     }
     auto second=value(parts[1]);
     if(!second)return {};
-    if(first->second==Axis::Vertical&&second->second!=Axis::Vertical)
-        return BackgroundPosition{second->first,first->first};
-    if(first->second!=Axis::Vertical&&second->second==Axis::Horizontal&&first->second==Axis::Any)
-        return BackgroundPosition{second->first,first->first};
-    if(first->second!=Axis::Vertical&&second->second!=Axis::Horizontal)
-        return BackgroundPosition{first->first,second->first};
+    auto [secondPosition,secondOffset,secondAxis]=*second;
+    if(firstAxis==Axis::Vertical&&secondAxis!=Axis::Vertical)
+        return secondValue({},secondPosition,secondOffset,firstPosition,firstOffset);
+    if(firstAxis!=Axis::Vertical&&secondAxis==Axis::Horizontal&&firstAxis==Axis::Any)
+        return secondValue({},secondPosition,secondOffset,firstPosition,firstOffset);
+    if(firstAxis!=Axis::Vertical&&secondAxis!=Axis::Horizontal)
+        return secondValue({},firstPosition,firstOffset,secondPosition,secondOffset);
     return {};
 }
 std::optional<std::pair<BoxLength,BoxLength>> backgroundSize(Name raw){
