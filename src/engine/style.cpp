@@ -341,6 +341,94 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000){
         auto channel=[&](double value){return unsigned(std::round(std::clamp(value+match,0.,1.)*255.));};
         return (unsigned(std::round(alpha*255.))<<24)|(channel(red)<<16)|(channel(green)<<8)|channel(blue);
     }
+    if(s.starts_with("hwb(")){
+        const auto open=s.find('('),close=s.find(')',open+1);
+        if(close==s.npos||!trim(s.substr(close+1)).empty())return fallback;
+        const auto body=s.substr(open+1,close-open-1);
+        std::vector<Name> parts;
+        bool slash=false;
+        for(size_t at=0;at<body.size();){
+            if(body[at]==' '||body[at]=='\t'||body[at]=='\r'||body[at]=='\n'||body[at]=='\f'){
+                ++at;
+                continue;
+            }
+            if(body[at]==',')return fallback;
+            if(body[at]=='/'){
+                if(slash||parts.size()!=3)return fallback;
+                slash=true;
+                ++at;
+                continue;
+            }
+            const auto start=at;
+            while(at<body.size()&&body[at]!=' '&&body[at]!='\t'&&body[at]!='\r'&&
+                  body[at]!='\n'&&body[at]!='\f'&&body[at]!='/'&&body[at]!=',')++at;
+            if(start==at)return fallback;
+            parts.push_back(body.substr(start,at-start));
+            if(parts.size()>(slash?4u:3u))return fallback;
+        }
+        if(parts.size()!=3+(slash?1u:0u))return fallback;
+        struct Component{double value=0;bool percent=false,missing=false;};
+        auto number=[](Name token,bool allowPercent,bool allowNone)->std::optional<Component>{
+            if(token=="none"){
+                if(!allowNone)return {};
+                return Component{0.,false,true};
+            }
+            const bool percent=token.ends_with('%');
+            if(percent){
+                if(!allowPercent)return {};
+                token.remove_suffix(1);
+            }
+            if(token.empty())return {};
+            for(char c:token)if(!((c>='0'&&c<='9')||c=='+'||c=='-'||c=='.'||c=='e'||c=='E'))return {};
+            std::string input(token);
+            char* end=nullptr;
+            const double value=std::strtod(input.c_str(),&end);
+            if(end==input.c_str()||end!=input.c_str()+input.size()||!std::isfinite(value))return {};
+            return Component{value,percent,false};
+        };
+        Name hueToken=parts[0];
+        double hue=0,unitScale=1.;
+        if(hueToken!="none"){
+            if(hueToken.ends_with("grad")){hueToken.remove_suffix(4);unitScale=.9;}
+            else if(hueToken.ends_with("turn")){hueToken.remove_suffix(4);unitScale=360.;}
+            else if(hueToken.ends_with("deg"))hueToken.remove_suffix(3);
+            else if(hueToken.ends_with("rad")){hueToken.remove_suffix(3);unitScale=180./3.14159265358979323846;}
+            auto parsed=number(hueToken,false,false);
+            if(!parsed)return fallback;
+            hue=parsed->value*unitScale;
+        }
+        if(!std::isfinite(hue))return fallback;
+        hue=std::fmod(hue,360.);
+        if(hue<0)hue+=360.;
+        auto white=number(parts[1],true,true),black=number(parts[2],true,true);
+        if(!white||!black)return fallback;
+        double alpha=1.;
+        if(slash){
+            auto parsed=number(parts[3],true,true);
+            if(!parsed)return fallback;
+            alpha=std::clamp(parsed->missing?0.:parsed->percent?parsed->value/100.:parsed->value,0.,1.);
+        }
+        const double w=white->value/100.,b=black->value/100.,sum=w+b;
+        std::array<double,3> rgb{};
+        if(sum>=1.){
+            const double scale=std::max(std::abs(w),std::abs(b));
+            const double gray=scale? (w/scale)/(w/scale+b/scale):0.;
+            rgb={gray,gray,gray};
+        }else{
+            const double h=hue/60.,x=1.-std::abs(std::fmod(h,2.)-1.);
+            std::array<double,3> pure{};
+            if(h<1.)pure={1.,x,0.};
+            else if(h<2.)pure={x,1.,0.};
+            else if(h<3.)pure={0.,1.,x};
+            else if(h<4.)pure={0.,x,1.};
+            else if(h<5.)pure={x,0.,1.};
+            else pure={1.,0.,x};
+            for(size_t i=0;i<rgb.size();++i)rgb[i]=pure[i]*(1.-w-b)+w;
+        }
+        auto channel=[](double value){return unsigned(std::round(std::clamp(value,0.,1.)*255.));};
+        return (unsigned(std::round(alpha*255.))<<24)|(channel(rgb[0])<<16)|
+               (channel(rgb[1])<<8)|channel(rgb[2]);
+    }
     const bool isLab=s.starts_with("lab("),isLch=s.starts_with("lch("),
                isOklab=s.starts_with("oklab("),isOklch=s.starts_with("oklch(");
     if(isLab||isLch||isOklab||isOklch){
