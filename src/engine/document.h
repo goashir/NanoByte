@@ -112,6 +112,8 @@ struct Item {
     Control control=Control::None;
     TextType textType=TextType::Plain;
     unsigned controlId=0,formId=0,minLength=0,maxLength=4096;
+    int tabIndex=0;
+    bool hasTabIndex=false;
     bool formPost=false,formValid=true,lazyImage=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
@@ -125,7 +127,8 @@ struct Item {
                         backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,font,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
-                        implicitLabel,control,textType,controlId,formId,minLength,maxLength,formPost,formValid,lazyImage)==
+                        implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
+                        formPost,formValid,lazyImage)==
                std::tie(other.kind,other.domNodeId,other.parentDomNodeId,other.flags,other.color,other.background,
                         other.borderColor,other.objectFit,other.objectPositionX,other.objectPositionY,other.objectOffsetX,
                         other.objectOffsetY,other.objectFromRight,other.objectFromBottom,other.backgroundKind,
@@ -142,7 +145,7 @@ struct Item {
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
                         other.image,other.imageAlt,other.listStyle,other.columnSpan,other.linkId,other.implicitLabel,
                         other.control,other.textType,other.controlId,other.formId,other.minLength,other.maxLength,
-                        other.formPost,other.formValid,other.lazyImage)&&
+                        other.tabIndex,other.hasTabIndex,other.formPost,other.formValid,other.lazyImage)&&
                margin[0]==other.margin[0]&&margin[1]==other.margin[1]&&margin[2]==other.margin[2]&&margin[3]==other.margin[3]&&
                padding[0]==other.padding[0]&&padding[1]==other.padding[1]&&padding[2]==other.padding[2]&&padding[3]==other.padding[3];
     }
@@ -176,6 +179,7 @@ struct Document {
     std::unordered_map<std::wstring,std::shared_ptr<const ImageData>> images;
     unsigned focusedControl=~0u;
     unsigned focusedLink=0;
+    DomNodeId focusedNode=0;
     TextPoint selectionAnchor{},selectionFocus{};
     bool hasSelection=false;
     std::wstring findQuery;

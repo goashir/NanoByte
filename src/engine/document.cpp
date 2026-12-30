@@ -606,6 +606,19 @@ struct Tree {
         auto& item=style.item;
         item.domNodeId=domId(node);
         item.parentDomNodeId=domParentId(node);
+        item.tabIndex=0;
+        item.hasTabIndex=false;
+        Name tabIndex=trim(attr(e,"tabindex"));
+        if(!tabIndex.empty()){
+            if(tabIndex.front()=='+')tabIndex.remove_prefix(1);
+            long long value=0;
+            auto parsed=std::from_chars(tabIndex.data(),tabIndex.data()+tabIndex.size(),value);
+            if(parsed.ec==std::errc{}&&parsed.ptr==tabIndex.data()+tabIndex.size()){
+                item.tabIndex=int(std::clamp(value,static_cast<long long>(std::numeric_limits<int>::min()),
+                                                   static_cast<long long>(std::numeric_limits<int>::max())));
+                item.hasTabIndex=true;
+            }
+        }
         auto elementId=attr(e,"id");
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
         if(name=="label"){

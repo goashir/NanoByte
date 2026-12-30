@@ -1154,6 +1154,10 @@ struct Layout {
                 if(auto b=brush(0xff9b6bff))
                     target->DrawRectangle(D2D1::RectF(box.x-2,box.y-2,box.x+box.width+2,box.y+box.height+2),b,2);
             }
+            if(doc.focusedNode&&s.domNodeId==doc.focusedNode&&s.hasTabIndex&&s.control==Control::None){
+                if(auto b=brush(0xff9b6bff))
+                    target->DrawRectangle(D2D1::RectF(box.x-3,box.y-3,box.x+box.width+3,box.y+box.height+3),b,1.5f);
+            }
         }
         for(auto& box:boxes){
             auto& style=*box.style;
@@ -1877,20 +1881,22 @@ void clearDocumentSelection(HWND window){
     endDocumentSelection();
     if(tabs[active].response&&tabs[active].response->document){
         auto& doc=*tabs[active].response->document;
-        bool changed=doc.hasSelection||doc.findActive||doc.focusedControl!=~0u||doc.focusedLink;
+        bool changed=doc.hasSelection||doc.findActive||doc.focusedControl!=~0u||doc.focusedLink||doc.focusedNode;
         doc.findActive=false;
         doc.hasSelection=false;
         doc.focusedControl=~0u;
         doc.focusedLink=0;
+        doc.focusedNode=0;
         if(changed)InvalidateRect(window,nullptr,FALSE);
     }
 }
 void clearDocumentFocus(HWND window){
     if(!tabs[active].response||!tabs[active].response->document)return;
     auto& doc=*tabs[active].response->document;
-    if(doc.focusedControl==~0u&&!doc.focusedLink)return;
+    if(doc.focusedControl==~0u&&!doc.focusedLink&&!doc.focusedNode)return;
     doc.focusedControl=~0u;
     doc.focusedLink=0;
+    doc.focusedNode=0;
     InvalidateRect(window,nullptr,FALSE);
 }
 bool selectAllDocumentText(HWND window){
@@ -2153,6 +2159,27 @@ int formControlAt(int x,int y){
     }
     return -1;
 }
+int tabIndexElementAt(int x,int y){
+    auto& tab=tabs[active];
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    if(!tab.response||y<top||dropdown)return -1;
+    auto doc=tab.response->document;
+    if(!doc||!doc->layout)return -1;
+    auto& view=*doc->layout;
+    float position=(y-top+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
+    float horizontal=x/view.scale;
+    int target=-1;
+    float targetArea=std::numeric_limits<float>::max();
+    for(const auto& box:view.boxes){
+        const auto& item=*box.style;
+        if(item.kind!=web::Kind::Open||item.control!=web::Control::None||item.linkId||!item.hasTabIndex||
+           !item.domNodeId||horizontal<box.x||horizontal>box.x+box.width||position<box.y||position>box.y+box.height||
+           !view.pointVisible(*doc,item.domNodeId,horizontal,position,false))continue;
+        const float area=std::max(0.f,box.width)*std::max(0.f,box.height);
+        if(area<=targetArea){target=int(&item-doc->items.data());targetArea=area;}
+    }
+    return target;
+}
 namespace {
 int rangeDragItem=-1;
 Identity rangeDragTab=0;
@@ -2219,7 +2246,7 @@ bool sameRadioGroup(const web::Document& doc,unsigned a,unsigned b){
     auto name=doc.read(first.name);
     return !name.empty()&&name==doc.read(second.name);
 }
-struct FocusTarget {bool link=false;unsigned id=0,item=0;};
+struct FocusTarget {bool link=false,element=false;unsigned id=0,item=0;int tabIndex=0;};
 std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
     std::vector<FocusTarget> targets;
     std::unordered_map<std::wstring,size_t> radioGroups;
@@ -2227,25 +2254,46 @@ std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
     std::vector<bool> selected;
     for(unsigned i=0;i<doc.items.size();++i){
         const auto& item=doc.items[i];
-        if(item.kind==web::Kind::Text&&item.control==web::Control::None&&item.linkId&&item.link.length&&
-           !links.contains(item.linkId)){
+        if((item.kind==web::Kind::Open||item.kind==web::Kind::Text||item.kind==web::Kind::Image)&&
+           item.control==web::Control::None&&item.linkId&&item.link.length&&!links.contains(item.linkId)){
             links.emplace(item.linkId,targets.size());
-            targets.push_back({true,item.linkId,i});
-            selected.push_back(false);
+            if(!item.hasTabIndex||item.tabIndex>=0){
+                targets.push_back({true,false,item.linkId,i,item.hasTabIndex?item.tabIndex:0});
+                selected.push_back(false);
+            }
         }
-        if(!keyboardFocusable(item))continue;
+        if(item.kind==web::Kind::Open&&item.control==web::Control::None&&!item.linkId&&
+           item.hasTabIndex&&item.tabIndex>=0){
+            targets.push_back({false,true,item.domNodeId,i,item.tabIndex});
+            selected.push_back(false);
+            continue;
+        }
+        if(!keyboardFocusable(item)||(item.hasTabIndex&&item.tabIndex<0))continue;
         auto name=item.control==web::Control::Radio?doc.read(item.name):std::wstring_view{};
-        if(name.empty()){targets.push_back({false,0,i});selected.push_back(false);continue;}
+        if(name.empty()){
+            targets.push_back({false,false,0,i,item.hasTabIndex?item.tabIndex:0});
+            selected.push_back(false);
+            continue;
+        }
         std::wstring key=std::to_wstring(item.formId);
         key.push_back(L'\0');
         key.append(name);
         auto [group,inserted]=radioGroups.emplace(std::move(key),targets.size());
-        if(inserted){targets.push_back({false,0,i});selected.push_back(false);}
+        if(inserted){
+            targets.push_back({false,false,0,i,item.hasTabIndex?item.tabIndex:0});
+            selected.push_back(false);
+        }
         if((item.flags&web::Checked)&&!selected[group->second]){
             targets[group->second].item=i;
+            targets[group->second].tabIndex=item.hasTabIndex?item.tabIndex:0;
             selected[group->second]=true;
         }
     }
+    std::stable_sort(targets.begin(),targets.end(),[](const FocusTarget& first,const FocusTarget& second){
+        const bool firstPositive=first.tabIndex>0,secondPositive=second.tabIndex>0;
+        if(firstPositive!=secondPositive)return firstPositive;
+        return firstPositive&&first.tabIndex<second.tabIndex;
+    });
     return targets;
 }
 bool ensureFocusedControlVisible(HWND window,web::Document& doc,int index){
@@ -2303,13 +2351,32 @@ bool focusDocumentLink(HWND window,web::Document& doc,unsigned linkId){
     if(web::formEditor&&GetFocus()==web::formEditor)hideFormEditor(window);
     doc.focusedLink=linkId;
     doc.focusedControl=~0u;
+    doc.focusedNode=0;
     ensureFocusedLinkVisible(window,doc,linkId);
     SetFocus(window);
     InvalidateRect(window,nullptr,FALSE);
     return true;
 }
+bool focusDocumentElementImpl(HWND window,int index){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document||index<0||size_t(index)>=tab.response->document->items.size())return false;
+    auto& doc=*tab.response->document;
+    const auto& item=doc.items[size_t(index)];
+    if(item.kind!=web::Kind::Open||item.control!=web::Control::None||item.linkId||!item.hasTabIndex||!item.domNodeId)
+        return false;
+    if(web::formEditor&&GetFocus()==web::formEditor)hideFormEditor(window);
+    doc.focusedNode=item.domNodeId;
+    doc.focusedLink=0;
+    doc.focusedControl=~0u;
+    ensureFocusedControlVisible(window,doc,index);
+    SetFocus(window);
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
 bool focusDocumentTarget(HWND window,web::Document& doc,const FocusTarget& target){
-    return target.link?focusDocumentLink(window,doc,target.id):focusFormControl(window,int(target.item));
+    if(target.link)return focusDocumentLink(window,doc,target.id);
+    if(target.element)return focusDocumentElementImpl(window,int(target.item));
+    return focusFormControl(window,int(target.item));
 }
 bool moveSelectSelection(web::Document& doc,int index,WPARAM key){
     if(index<0||size_t(index)>=doc.items.size())return false;
@@ -2352,6 +2419,7 @@ bool moveSelectSelection(web::Document& doc,int index,WPARAM key){
     return true;
 }
 }
+bool focusDocumentElement(HWND window,int index){return focusDocumentElementImpl(window,index);}
 bool focusDocumentBoundary(HWND window,bool backwards){
     if(!tabs[active].response||!tabs[active].response->document)return false;
     auto& doc=*tabs[active].response->document;
@@ -2366,6 +2434,7 @@ bool focusFormControl(HWND window,int index){
     if(!keyboardFocusable(doc.items[index]))return false;
     doc.focusedControl=unsigned(index);
     doc.focusedLink=0;
+    doc.focusedNode=0;
     if(web::formEditor&&web::formEditorTab==tab.uid&&web::formEditorItem==index&&IsWindowVisible(web::formEditor)){
         SetFocus(web::formEditor);
         InvalidateRect(window,nullptr,FALSE);
@@ -2389,12 +2458,18 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
         if(targets.empty())return false;
         auto current=std::find_if(targets.begin(),targets.end(),[&](const FocusTarget& target){
             return (doc.focusedLink&&target.link&&target.id==doc.focusedLink)||
+                   (doc.focusedNode&&target.element&&target.id==doc.focusedNode)||
                    (!doc.focusedLink&&!target.link&&
+                    !doc.focusedNode&&
                     (target.item==doc.focusedControl||sameRadioGroup(doc,target.item,doc.focusedControl)));
         });
-        if(!doc.focusedLink&&doc.focusedControl==~0u)
+        if(!doc.focusedLink&&!doc.focusedNode&&doc.focusedControl==~0u)
             return focusDocumentTarget(window,doc,backwards?targets.back():targets.front());
-        if(current==targets.end())return false;
+        if(current==targets.end()){
+            if(doc.focusedNode)
+                return focusDocumentTarget(window,doc,backwards?targets.back():targets.front());
+            return false;
+        }
         if(backwards){if(current==targets.begin())return focusDocumentTarget(window,doc,targets.back());--current;}
         else {if(current+1==targets.end())return focusDocumentTarget(window,doc,targets.front());++current;}
         return focusDocumentTarget(window,doc,*current);

@@ -486,6 +486,10 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             return 0;
         }
         if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
+            int element=tabIndexElementAt(x,y);
+            if(element>=0){clearDocumentSelection(w);focusDocumentElement(w,element);return 0;}
+        }
+        if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
             clearDocumentSelection(w);
             pendingDocumentLink.clear();pendingLinkContext=false;
             if(beginDocumentSelection(x,y)){

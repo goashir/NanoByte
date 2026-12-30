@@ -122,6 +122,14 @@ void adoptDocument(net::Page& page,web::Document update){
             auto node=old->items[old->focusedControl].domNodeId;
             if(auto found=controlItems.find(node);node&&found!=controlItems.end())update.focusedControl=found->second;
         }
+        update.focusedNode=0;
+        if(old->focusedNode){
+            auto found=std::find_if(update.items.begin(),update.items.end(),[&](const web::Item& item){
+                return item.domNodeId==old->focusedNode&&item.kind==web::Kind::Open&&item.control==web::Control::None&&
+                       !item.linkId&&item.hasTabIndex&&item.tabIndex>=0;
+            });
+            if(found!=update.items.end())update.focusedNode=old->focusedNode;
+        }
         if(old->hasSelection&&old->selectionAnchor.item<old->items.size()&&old->selectionFocus.item<old->items.size()){
             auto anchor=old->items[old->selectionAnchor.item].domNodeId;
             auto focus=old->items[old->selectionFocus.item].domNodeId;
