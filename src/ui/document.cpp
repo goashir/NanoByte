@@ -583,6 +583,7 @@ struct Layout {
                 mix(item.strikeThrough);
                 mix(std::hash<float>{}(item.letterSpacing));
                 mix(std::hash<float>{}(item.wordSpacing));
+                mix(item.fontWeight);
                 mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
                 mix(std::hash<std::wstring>{}(displayText(owner,item)));
                 mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
@@ -630,6 +631,7 @@ struct Layout {
                             a.strikeThrough==b.strikeThrough&&
                             a.letterSpacing==b.letterSpacing&&
                             a.wordSpacing==b.wordSpacing&&
+                            a.fontWeight==b.fontWeight&&
                             a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
                             displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                     }
@@ -680,7 +682,9 @@ struct Layout {
                             }
                         }
                     }
-                    if(style.flags&Bold)layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,range);
+                    const unsigned weight=std::clamp(std::max(style.fontWeight,(style.flags&Bold)?700u:1u),1u,999u);
+                    if(weight!=DWRITE_FONT_WEIGHT_NORMAL)
+                        layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(weight),range);
                     if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
                     if(style.flags&Underline)layout->SetUnderline(TRUE,range);
                     if(style.strikeThrough)layout->SetStrikethrough(TRUE,range);

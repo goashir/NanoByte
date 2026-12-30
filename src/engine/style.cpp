@@ -27,6 +27,13 @@ int length(Name raw,int em,int fallback=0){
     else if(unit!="px"&&!unit.empty())return fallback;
     return int(std::round(std::clamp(n,0.,8192.)));
 }
+std::optional<unsigned> fontWeightValue(Name raw){
+    raw=trim(raw);
+    unsigned weight=0;
+    auto [end,error]=std::from_chars(raw.data(),raw.data()+raw.size(),weight);
+    if(error!=std::errc{}||end!=raw.data()+raw.size()||weight<1||weight>1000)return {};
+    return weight;
+}
 std::optional<BoxLength> boxLength(Name raw,int em){
     if(raw=="auto"||raw=="none"||raw=="initial"||raw=="unset"||raw=="revert")return BoxLength{};
     double value=0;
@@ -525,14 +532,22 @@ void expandFont(const Rule& rule,std::vector<Rule>& out){
         auto token=word();
         if(token=="normal")continue;
         if(token=="italic"||token=="oblique"){style=token;continue;}
-        if(token=="bold"||token=="bolder"||(token.size()==3&&token.ends_with("00"))){weight=token;continue;}
+        if(token=="bold"||token=="bolder"||token=="lighter"||fontWeightValue(token)){weight=token;continue;}
         if(!token.ends_with("px")&&!token.ends_with("em")&&!token.ends_with("pt")&&!token.ends_with('%'))return;
-        if(rest.starts_with('/')){rest=trim(rest.substr(1));word();}
+        Name lineHeight="normal";
+        if(rest.starts_with('/')){
+            rest=trim(rest.substr(1));
+            auto end=rest.find_first_of(" \t\r\n");
+            lineHeight=rest.substr(0,end);
+            rest=end==rest.npos?Name{}:trim(rest.substr(end));
+            if(lineHeight.empty())return;
+        }
         if(rest.empty())return;
         auto add=[&](const char* key,Name value){
             out.push_back({key,std::string(value),rule.priority,rule.group,rule.position});
         };
-        add("font-weight",weight);add("font-style",style);add("font-size",token);add("font-family",rest);
+        add("font-weight",weight);add("font-style",style);add("font-size",token);
+        add("line-height",lineHeight);add("font-family",rest);
         return;
     }
 }
@@ -620,6 +635,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
     auto value=lower(trim(condition.substr(colon+1)));
     if(property=="text-align")return value=="left"||value=="right"||value=="center"||value=="justify"||
         value=="start"||value=="end"||value=="inherit"||value=="initial"||value=="unset"||value=="revert";
+    if(property=="font-weight")return value=="normal"||value=="bold"||value=="bolder"||value=="lighter"||
+        value=="inherit"||value=="initial"||value=="unset"||value=="revert"||fontWeightValue(value).has_value();
     if(property=="letter-spacing")return value=="normal"||value=="inherit"||value=="initial"||
         value=="unset"||value=="revert"||spacingLength(value,16).has_value();
     if(property=="word-spacing")return value=="normal"||value=="inherit"||value=="initial"||
@@ -710,6 +727,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.lineHeightKind=parent.lineHeightKind;
     item.lineHeight=parent.lineHeight;
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
+    item.fontWeight=parent.fontWeight;
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
     auto dir=lower(attr(e,"dir"));
@@ -983,7 +1001,27 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.objectFromBottom=position->fromBottom;
             }
         }
-        else if(key=="font-weight")flag(item,Bold,value=="bold"||value=="bolder"||length(value,16)>=600);
+        else if(key=="font-weight"){
+            if(value=="inherit"||value=="unset"){
+                item.fontWeight=parent.fontWeight;
+                flag(item,Bold,bool(parent.flags&Bold));
+            }else if(value=="normal"||value=="initial"||value=="revert"){
+                item.fontWeight=400;
+                flag(item,Bold,false);
+            }else if(value=="bold"){
+                item.fontWeight=700;
+                flag(item,Bold,false);
+            }else if(value=="bolder"||value=="lighter"){
+                unsigned parentWeight=parent.fontWeight;
+                if(parent.flags&Bold)parentWeight=std::max(parentWeight,700u);
+                if(value=="bolder")item.fontWeight=parentWeight<=350?400:parentWeight<=550?700:900;
+                else item.fontWeight=parentWeight<=550?100:parentWeight<=750?400:parentWeight<=900?700:900;
+                flag(item,Bold,false);
+            }else if(auto weight=fontWeightValue(value)){
+                item.fontWeight=*weight;
+                flag(item,Bold,false);
+            }
+        }
         else if(key=="font-style")flag(item,Italic,value=="italic"||value=="oblique");
         else if(key=="font-family"){
             auto name=trim(Name(rule.value).substr(0,rule.value.find(',')));
