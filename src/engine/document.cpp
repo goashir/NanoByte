@@ -280,6 +280,12 @@ struct Tree {
         }
         return hash;
     }
+    static DomNodeKind domNodeKind(const lxb_dom_node_t* node){
+        if(node->type==LXB_DOM_NODE_TYPE_ELEMENT)return DomNodeKind::Element;
+        if(node->type==LXB_DOM_NODE_TYPE_TEXT)return DomNodeKind::Text;
+        if(node->type==LXB_DOM_NODE_TYPE_DOCUMENT)return DomNodeKind::Document;
+        return DomNodeKind::Other;
+    }
     Tree(Packet& packet,Name url,float density,float width,
          std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& ids,std::uint32_t& nextId):
         writer{packet},urls(url),domIds(ids),nextDomId(nextId),domRecorded(domNodeLimit+1),
@@ -296,7 +302,7 @@ struct Tree {
     std::uint32_t domId(const lxb_dom_node_t* node){
         if(!node)return 0;
         auto parent=node->parent;
-        auto parentId=parent&&parent->type==LXB_DOM_NODE_TYPE_ELEMENT?domId(parent):0;
+        auto parentId=parent&&(parent->type==LXB_DOM_NODE_TYPE_ELEMENT||parent->type==LXB_DOM_NODE_TYPE_DOCUMENT)?domId(parent):0;
         std::uint32_t id=0;
         if(auto found=domIds.find(node);found!=domIds.end())id=found->second;
         else{
@@ -305,14 +311,14 @@ struct Tree {
             domIds.emplace(node,id);
         }
         if(id<domRecorded.size()&&!domRecorded[id]&&writer.out.meta.domCount<domNodeLimit){
-            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId,domFingerprint(node)};
+            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId,domFingerprint(node),domNodeKind(node)};
             domRecorded[id]=1;
         }
         return id;
     }
     std::uint32_t domParentId(const lxb_dom_node_t* node){
         auto parent=node?node->parent:nullptr;
-        return parent&&parent->type==LXB_DOM_NODE_TYPE_ELEMENT?domId(parent):0;
+        return parent&&(parent->type==LXB_DOM_NODE_TYPE_ELEMENT||parent->type==LXB_DOM_NODE_TYPE_DOCUMENT)?domId(parent):0;
     }
     static Name trimSize(Name value){
         while(!value.empty()&&(value.front()==' '||value.front()=='\t'||value.front()=='\r'||value.front()=='\n'||value.front()=='\f'))value.remove_prefix(1);

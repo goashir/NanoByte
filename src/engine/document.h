@@ -17,7 +17,8 @@ using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
 struct Span { unsigned start=0,length=0; };
-struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0; };
+enum class DomNodeKind : std::uint8_t { Element,Text,Document,Other };
+struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0;DomNodeKind kind=DomNodeKind::Other; };
 enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Updated };
 struct DomMutation { DomMutationKind kind=DomMutationKind::Inserted;DomNodeId node=0,oldParent=0,newParent=0; };
 enum class Kind : unsigned { Open,Close,Text,Break,Image };
@@ -99,6 +100,7 @@ struct Document {
     std::vector<Item> items;
     std::unordered_map<DomNodeId,DomNodeId> domParents;
     std::unordered_map<DomNodeId,std::uint64_t> domFingerprints;
+    std::unordered_map<DomNodeId,DomNodeKind> domKinds;
     std::unordered_map<DomNodeId,unsigned> linkItemsByNode;
     std::unordered_map<DomNodeId,std::wstring> formValues;
     // Both the select key and selected option value use stable DOM node IDs.
@@ -114,6 +116,11 @@ struct Document {
     std::shared_ptr<const Document> previousLayout;
     std::vector<DomNodeId> domEventPath(DomNodeId target) const {
         std::vector<DomNodeId> path;
+        if(auto kind=domKinds.find(target);kind!=domKinds.end()&&kind->second==DomNodeKind::Text){
+            auto parent=domParents.find(target);
+            if(parent==domParents.end()||!parent->second)return path;
+            target=parent->second;
+        }
         for(unsigned depth=0;target&&depth<=domDepthLimit;++depth){
             path.push_back(target);
             auto parent=domParents.find(target);
