@@ -199,7 +199,7 @@ struct Process final : Worker {
             for(auto* value:{&item.image,&item.imageAlt,&item.backgroundImage})
                 if(value->start>meta.used||value->length>meta.used-value->start)*value={};
             if(item.control>Control::Range)item.control=Control::None;
-            if(item.textType>TextType::Number)item.textType=TextType::Plain;
+            if(item.textType>TextType::Search)item.textType=TextType::Plain;
             if(item.objectFit>ObjectFit::Cover)item.objectFit=ObjectFit::Fill;
             if(!std::isfinite(item.objectPositionX)||std::abs(item.objectPositionX)>10)item.objectPositionX=.5f;
             if(!std::isfinite(item.objectPositionY)||std::abs(item.objectPositionY)>10)item.objectPositionY=.5f;

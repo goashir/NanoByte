@@ -2543,6 +2543,19 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
     const auto& item=doc.items[doc.focusedControl];
     if(!keyboardFocusable(item))return false;
+    if(item.control==web::Control::Text&&item.textType==web::TextType::Search&&key==VK_ESCAPE&&
+       web::formEditor&&GetFocus()==web::formEditor&&web::formEditorTab==tabs[active].uid&&
+       web::formEditorItem==int(doc.focusedControl)){
+        if(GetWindowTextLengthW(web::formEditor)>0){
+            doc.formValues[item.domNodeId]=L"";
+            web::dirtyFormEditor=true;
+            web::syncingFormEditor=true;
+            SetWindowTextW(web::formEditor,L"");
+            web::syncingFormEditor=false;
+            InvalidateRect(window,nullptr,FALSE);
+        }
+        return true;
+    }
     if(item.control==web::Control::Text&&key==VK_RETURN)
         return submitFormOnEnter(window,doc,int(doc.focusedControl));
     if(item.control==web::Control::Text&&item.textType==web::TextType::Number&&

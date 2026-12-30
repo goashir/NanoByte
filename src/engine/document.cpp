@@ -675,7 +675,8 @@ struct Tree {
                 }
             }
             else item.control=Control::Text;
-            if(type=="email"){
+            if(type=="search")item.textType=TextType::Search;
+            else if(type=="email"){
                 item.textType=TextType::Email;
                 if(lxb_dom_element_has_attribute(e,bytes("multiple"),8))item.flags|=Multiple;
             }else if(type=="url")item.textType=TextType::Url;

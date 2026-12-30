@@ -33,7 +33,7 @@ struct DomMutation {
 };
 enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
-enum class TextType : unsigned { Plain,Email,Url,Number };
+enum class TextType : unsigned { Plain,Email,Url,Number,Search };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };
 enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
 enum class BackgroundKind : unsigned { Solid,LinearGradient,RadialGradient };
