@@ -39,6 +39,7 @@ struct Item {
     float gradientAngle=180.f,gradientStartPosition=0.f,gradientEndPosition=1.f;
     Span backgroundImage{};
     bool backgroundRepeat=true;
+    float backgroundPositionX=0.f,backgroundPositionY=0.f;
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};

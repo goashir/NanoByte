@@ -172,6 +172,46 @@ std::optional<Name> cssUrl(Name raw){
     }else if(reference.find_first_of(" \t\r\n\f\"'()")!=Name::npos)return {};
     return reference;
 }
+std::optional<std::pair<float,float>> backgroundPosition(Name raw){
+    std::array<Name,2> parts{};
+    size_t count=0,pos=0;
+    while(pos<raw.size()){
+        while(pos<raw.size()&&(raw[pos]==' '||raw[pos]=='\t'||raw[pos]=='\r'||raw[pos]=='\n'||raw[pos]=='\f'))++pos;
+        if(pos==raw.size())break;
+        if(count==parts.size())return {};
+        auto start=pos;
+        while(pos<raw.size()&&raw[pos]!=' '&&raw[pos]!='\t'&&raw[pos]!='\r'&&raw[pos]!='\n'&&raw[pos]!='\f')++pos;
+        parts[count++]=raw.substr(start,pos-start);
+    }
+    if(!count)return {};
+    enum class Axis {Any,Horizontal,Vertical};
+    auto value=[](Name token)->std::optional<std::pair<float,Axis>>{
+        if(token=="left"||token=="top")return std::pair{0.f,token=="left"?Axis::Horizontal:Axis::Vertical};
+        if(token=="right"||token=="bottom")return std::pair{1.f,token=="right"?Axis::Horizontal:Axis::Vertical};
+        if(token=="center")return std::pair{.5f,Axis::Any};
+        if(!token.ends_with('%'))return {};
+        auto number=token.substr(0,token.size()-1);
+        double percent=0;
+        auto parsed=std::from_chars(number.data(),number.data()+number.size(),percent);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(percent))return {};
+        return std::pair{float(std::clamp(percent/100.,-10.,10.)),Axis::Any};
+    };
+    auto first=value(parts[0]);
+    if(!first)return {};
+    if(count==1){
+        if(first->second==Axis::Vertical)return std::pair{.5f,first->first};
+        return std::pair{first->first,.5f};
+    }
+    auto second=value(parts[1]);
+    if(!second)return {};
+    if(first->second==Axis::Vertical&&second->second!=Axis::Vertical)
+        return std::pair{second->first,first->first};
+    if(first->second!=Axis::Vertical&&second->second==Axis::Horizontal&&first->second==Axis::Any)
+        return std::pair{second->first,first->first};
+    if(first->second!=Axis::Vertical&&second->second!=Axis::Horizontal)
+        return std::pair{first->first,second->first};
+    return {};
+}
 struct Rule {
     std::string name,value;
     lxb_css_selector_specificity_t priority;
@@ -464,17 +504,36 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             }
         }
         else if(key=="background"&&value.starts_with("linear-gradient(")){
-            if(linearGradient(rule.value,item,true))item.backgroundRepeat=true;
+            if(linearGradient(rule.value,item,true)){
+                item.backgroundRepeat=true;
+                item.backgroundPositionX=item.backgroundPositionY=0.f;
+            }
         }
         else if(key=="background"&&value.starts_with("url(")){
             if(auto reference=cssUrl(rule.value)){
                 auto image=writer.putUrlReference(*reference);
-                if(image.length){item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;item.backgroundRepeat=true;}
+                if(image.length){
+                    item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;
+                    item.backgroundRepeat=true;item.backgroundPositionX=item.backgroundPositionY=0.f;
+                }
             }
         }
         else if(key=="background-repeat"){
             if(value=="repeat")item.backgroundRepeat=true;
             else if(value=="no-repeat")item.backgroundRepeat=false;
+            else if(value=="inherit")item.backgroundRepeat=parent.backgroundRepeat;
+            else if(value=="initial"||value=="unset"||value=="revert")item.backgroundRepeat=true;
+        }
+        else if(key=="background-position"){
+            if(value=="inherit"){
+                item.backgroundPositionX=parent.backgroundPositionX;
+                item.backgroundPositionY=parent.backgroundPositionY;
+            }else if(value=="initial"||value=="unset"||value=="revert")
+                item.backgroundPositionX=item.backgroundPositionY=0.f;
+            else if(auto position=backgroundPosition(value)){
+                item.backgroundPositionX=position->first;
+                item.backgroundPositionY=position->second;
+            }
         }
         else if(key=="background-color")item.background=color(value,item.background);
         else if(key=="background"&&value=="none"){
@@ -482,12 +541,14 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.background=0;
             item.backgroundImage={};
             item.backgroundRepeat=true;
+            item.backgroundPositionX=item.backgroundPositionY=0.f;
         }
         else if(key=="background"){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=color(value,item.background);
             item.backgroundImage={};
             item.backgroundRepeat=true;
+            item.backgroundPositionX=item.backgroundPositionY=0.f;
         }
         else if(key=="object-fit"){
             if(value=="contain")item.objectFit=ObjectFit::Contain;

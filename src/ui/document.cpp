@@ -335,14 +335,19 @@ struct Layout {
         if(auto fragment=url.find(L'#');fragment!=url.npos)url.resize(fragment);
         auto bitmap=imageBitmaps.find(url);
         if(bitmap==imageBitmaps.end())return;
+        auto size=bitmap->second->GetSize();
+        float x=rect.left+(rect.right-rect.left-size.width)*style.backgroundPositionX;
+        float y=rect.top+(rect.bottom-rect.top-size.height)*style.backgroundPositionY;
         if(style.backgroundRepeat){
-            if(auto tiled=backgroundBrush(url))graphics.target->FillRectangle(rect,tiled);
+            if(auto tiled=backgroundBrush(url)){
+                tiled->SetTransform(D2D1::Matrix3x2F::Translation(x,y));
+                graphics.target->FillRectangle(rect,tiled);
+            }
             return;
         }
         auto target=graphics.target.Get();
-        auto size=bitmap->second->GetSize();
         target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
-        target->DrawBitmap(bitmap->second.Get(),D2D1::RectF(rect.left,rect.top,rect.left+size.width,rect.top+size.height),
+        target->DrawBitmap(bitmap->second.Get(),D2D1::RectF(x,y,x+size.width,y+size.height),
                            1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         target->PopAxisAlignedClip();
     }
