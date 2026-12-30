@@ -258,7 +258,8 @@ std::optional<std::pair<LineHeightKind,float>> lineHeightValue(Name raw,int em){
     return std::pair{LineHeightKind::Length,float(std::min(amount,8192.))};
 }
 unsigned color(Name raw,unsigned fallback){
-    auto s=trim(raw);
+    const auto normalized=lower(trim(raw));
+    Name s=normalized;
     if(s.starts_with('#')){
         s.remove_prefix(1);
         unsigned value=0;
@@ -271,6 +272,73 @@ unsigned color(Name raw,unsigned fallback){
         }
         if(s.size()==3||s.size()==6)return 0xff000000|value;
         if(s.size()==4||s.size()==8)return (value>>8)|(value<<24);
+    }
+    if(s.starts_with("hsl(")||s.starts_with("hsla(")){
+        auto open=s.find('('),close=s.find(')',open+1);
+        if(close==s.npos||!trim(s.substr(close+1)).empty())return fallback;
+        auto body=s.substr(open+1,close-open-1);
+        std::vector<Name> parts;
+        unsigned commas=0,slashes=0;
+        for(size_t at=0;at<body.size();){
+            if(body[at]==' '||body[at]=='\t'||body[at]=='\r'||body[at]=='\n'||body[at]=='\f'){++at;continue;}
+            if(body[at]==','){++commas;++at;continue;}
+            if(body[at]=='/'){++slashes;++at;continue;}
+            auto start=at;
+            while(at<body.size()&&body[at]!=' '&&body[at]!='\t'&&body[at]!='\r'&&body[at]!='\n'&&
+                  body[at]!='\f'&&body[at]!=','&&body[at]!='/')++at;
+            parts.push_back(body.substr(start,at-start));
+        }
+        if(parts.size()<3||parts.size()>4||slashes>1||(commas&&slashes)||
+           (commas&&commas!=parts.size()-1)||(parts.size()==4&&!commas&&!slashes))return fallback;
+        double hue=0,saturation=0,lightness=0,alpha=1;
+        if(parts[0]!="none"){
+            std::string input(parts[0]);
+            char* end=nullptr;
+            hue=std::strtod(input.c_str(),&end);
+            if(end==input.c_str()||!std::isfinite(hue))return fallback;
+            Name unit=trim(end);
+            if(unit=="rad")hue*=180./3.14159265358979323846;
+            else if(unit=="grad")hue*=.9;
+            else if(unit=="turn")hue*=360.;
+            else if(unit!="deg"&&!unit.empty())return fallback;
+        }
+        auto percentOrNumber=[](Name raw,double& result){
+            if(raw=="none"){result=0;return true;}
+            std::string input(raw);
+            char* end=nullptr;
+            double value=std::strtod(input.c_str(),&end);
+            if(end==input.c_str()||!std::isfinite(value))return false;
+            Name unit=trim(end);
+            if(unit!="%"&&!unit.empty())return false;
+            result=std::clamp(value,0.,100.);
+            return true;
+        };
+        if(!percentOrNumber(parts[1],saturation)||!percentOrNumber(parts[2],lightness))return fallback;
+        if(parts.size()==4&&parts[3]!="none"){
+            std::string input(parts[3]);
+            char* end=nullptr;
+            double value=std::strtod(input.c_str(),&end);
+            if(end==input.c_str()||!std::isfinite(value))return fallback;
+            Name unit=trim(end);
+            if(unit=="%")value/=100.;
+            else if(!unit.empty())return fallback;
+            alpha=std::clamp(value,0.,1.);
+        }else if(parts.size()==4)alpha=0;
+        hue=std::fmod(hue,360.);
+        if(hue<0)hue+=360.;
+        const double h=hue/60.,saturationUnit=saturation/100.,lightnessUnit=lightness/100.;
+        const double chroma=(1.-std::abs(2.*lightnessUnit-1.))*saturationUnit;
+        const double x=chroma*(1.-std::abs(std::fmod(h,2.)-1.));
+        double red=0,green=0,blue=0;
+        if(h<1.){red=chroma;green=x;}
+        else if(h<2.){red=x;green=chroma;}
+        else if(h<3.){green=chroma;blue=x;}
+        else if(h<4.){green=x;blue=chroma;}
+        else if(h<5.){red=x;blue=chroma;}
+        else{red=chroma;blue=x;}
+        const double match=lightnessUnit-chroma/2.;
+        auto channel=[&](double value){return unsigned(std::round(std::clamp(value+match,0.,1.)*255.));};
+        return (unsigned(std::round(alpha*255.))<<24)|(channel(red)<<16)|(channel(green)<<8)|channel(blue);
     }
     if(s.starts_with("rgb(")||s.starts_with("rgba(")){
         std::string input(s.substr(s.find('(')+1));
@@ -823,6 +891,9 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(colon==condition.npos)return false;
     auto property=lower(trim(condition.substr(0,colon)));
     auto value=lower(trim(condition.substr(colon+1)));
+    if(property=="color"||property=="background-color"||property=="border-color")
+        return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+            color(value,0x01020304u)!=0x01020304u;
     if(property=="text-align")return value=="left"||value=="right"||value=="center"||value=="justify"||
         value=="start"||value=="end"||value=="inherit"||value=="initial"||value=="unset"||value=="revert";
     if(property=="font-weight")return value=="normal"||value=="bold"||value=="bolder"||value=="lighter"||
