@@ -290,6 +290,12 @@ struct Tree {
                 item.textType=TextType::Email;
                 if(lxb_dom_element_has_attribute(e,bytes("multiple"),8))item.flags|=Multiple;
             }else if(type=="url")item.textType=TextType::Url;
+            else if(type=="number"){
+                item.textType=TextType::Number;
+                item.minValue=writer.put(wide(attr(e,"min")));
+                item.maxValue=writer.put(wide(attr(e,"max")));
+                item.stepValue=writer.put(wide(attr(e,"step")));
+            }
             if(type=="password")item.flags|=Password;
             inputValue=attr(e,"value");
             inputPlaceholder=attr(e,"placeholder");
@@ -340,9 +346,9 @@ struct Tree {
                     else item.flags&=~FormNewContext;
                 }
             }
-            if((item.control==Control::Text||item.control==Control::TextArea)&&
+            if(((item.control==Control::Text&&item.textType!=TextType::Number)||item.control==Control::TextArea)&&
                lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
-            if(item.control==Control::Text||item.control==Control::TextArea){
+            if((item.control==Control::Text&&item.textType!=TextType::Number)||item.control==Control::TextArea){
                 auto minimum=attr(e,"minlength"),maximum=attr(e,"maxlength");
                 if(!minimum.empty()){
                     auto length=listInteger(minimum,-1);

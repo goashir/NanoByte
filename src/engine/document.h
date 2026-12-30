@@ -16,7 +16,7 @@ constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 struct Span { unsigned start=0,length=0; };
 enum class Kind : unsigned { Open,Close,Text,Break };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden };
-enum class TextType : unsigned { Plain,Email,Url };
+enum class TextType : unsigned { Plain,Email,Url,Number };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
     AutoLeft=512,AutoRight=1024,AlignEnd=2048,AutoDirection=4096,Table=8192,TableRow=16384,TableCell=32768,
@@ -34,7 +34,7 @@ struct Item {
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
-    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{};
+    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1,linkId=0,implicitLabel=0;
     Control control=Control::None;

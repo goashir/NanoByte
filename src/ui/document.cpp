@@ -4,6 +4,8 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
+#include <charconv>
+#include <cmath>
 #include <unordered_map>
 #include <unordered_set>
 #include <limits>
@@ -1505,6 +1507,58 @@ bool normalizeUrlValue(std::wstring_view value,std::wstring& normalized){
     for(wchar_t c:normalized)if(c<=0x20||c==0x7f)return false;
     return net::valid(normalized);
 }
+bool parseFiniteNumber(std::wstring_view value,double& number){
+    if(value.empty())return false;
+    size_t i=0;
+    if(value[i]==L'+'||value[i]==L'-')++i;
+    size_t digits=0;
+    while(i<value.size()&&value[i]>=L'0'&&value[i]<=L'9'){++i;++digits;}
+    if(i<value.size()&&value[i]==L'.'){
+        ++i;
+        while(i<value.size()&&value[i]>=L'0'&&value[i]<=L'9'){++i;++digits;}
+    }
+    if(!digits)return false;
+    if(i<value.size()&&(value[i]==L'e'||value[i]==L'E')){
+        ++i;
+        if(i<value.size()&&(value[i]==L'+'||value[i]==L'-'))++i;
+        size_t exponentDigits=0;
+        while(i<value.size()&&value[i]>=L'0'&&value[i]<=L'9'){++i;++exponentDigits;}
+        if(!exponentDigits)return false;
+    }
+    if(i!=value.size())return false;
+    std::string ascii;
+    ascii.reserve(value.size());
+    for(wchar_t c:value){if(c>127)return false;ascii+=char(c);}
+    auto* begin=ascii.data();
+    auto* end=begin+ascii.size();
+    if(*begin=='+')++begin;
+    auto parsed=std::from_chars(begin,end,number,std::chars_format::general);
+    return parsed.ec==std::errc{}&&parsed.ptr==end&&std::isfinite(number);
+}
+bool normalizeNumberValue(std::wstring_view value,std::wstring& normalized,double& number){
+    normalized.assign(trimInputSpace(value));
+    if(normalized.empty()){number=0;return true;}
+    return parseFiniteNumber(normalized,number);
+}
+bool numberWithinConstraints(const web::Document& doc,const web::Item& field,double value){
+    double minimum=0,maximum=0;
+    bool hasMinimum=parseFiniteNumber(doc.read(field.minValue),minimum);
+    bool hasMaximum=parseFiniteNumber(doc.read(field.maxValue),maximum);
+    if(hasMinimum&&value<minimum)return false;
+    if(hasMaximum&&value>maximum)return false;
+    auto stepText=doc.read(field.stepValue);
+    bool stepAny=stepText.size()==3&&
+        (stepText[0]==L'a'||stepText[0]==L'A')&&(stepText[1]==L'n'||stepText[1]==L'N')&&(stepText[2]==L'y'||stepText[2]==L'Y');
+    if(stepAny)return true;
+    double step=1;
+    double customStep=0;
+    if(parseFiniteNumber(stepText,customStep)&&customStep>0)step=customStep;
+    long double quotient=(static_cast<long double>(value)-static_cast<long double>(hasMinimum?minimum:0.0))/step;
+    if(!std::isfinite(quotient))return false;
+    auto nearest=std::round(quotient);
+    auto tolerance=1e-9L*std::max(1.0L,std::abs(quotient));
+    return std::abs(quotient-nearest)<=tolerance;
+}
 std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
     if(field.control==web::Control::Text){
         if(auto value=doc.formValues.find(field.controlId);value!=doc.formValues.end())return value->second;
@@ -1573,6 +1627,11 @@ int invalidFormField(const web::Document& doc,unsigned formId){
                 std::wstring normalized;
                 if(!normalizeUrlValue(value,normalized))return int(i);
                 value=std::move(normalized);
+            }else if(field.control==web::Control::Text&&field.textType==web::TextType::Number){
+                std::wstring normalized;
+                double number=0;
+                if(!normalizeNumberValue(value,normalized,number)||(!normalized.empty()&&!numberWithinConstraints(doc,field,number)))return int(i);
+                value=std::move(normalized);
             }
             if((field.flags&web::Required)&&value.empty())return int(i);
             if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.controlId))return int(i);
@@ -1637,6 +1696,10 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         }else if(field.control==web::Control::Text&&field.textType==web::TextType::Url){
             std::wstring normalized;
             if(normalizeUrlValue(value,normalized))value=std::move(normalized);
+        }else if(field.control==web::Control::Text&&field.textType==web::TextType::Number){
+            std::wstring normalized;
+            double number=0;
+            if(normalizeNumberValue(value,normalized,number))value=std::move(normalized);
         }
         if(field.control==web::Control::TextArea)value=normalizeFormText(value);
         if(!appendPair(doc.read(field.name),value))return false;
@@ -1671,7 +1734,9 @@ bool submitForm(HWND window,int submitIndex){
                     ?(field.flags&web::Multiple?L"Enter valid email addresses.":L"Enter a valid email address.")
                     :field.control==web::Control::Text&&field.textType==web::TextType::Url&&!value.empty()
                         ?L"Enter a valid HTTP or HTTPS URL."
-                        :L"Please complete the required field before submitting this form.";
+                        :field.control==web::Control::Text&&field.textType==web::TextType::Number&&!value.empty()
+                            ?L"Enter a valid number within the allowed range."
+                            :L"Please complete the required field before submitting this form.";
             MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
             focusFormControl(window,invalid);
             return true;

@@ -132,8 +132,10 @@ struct Process final : Worker {
             if(item.linkId>50000)item.linkId=0;
             if(item.elementId.start>meta.used||item.elementId.length>meta.used-item.elementId.start)item.elementId={};
             if(item.labelFor.start>meta.used||item.labelFor.length>meta.used-item.labelFor.start)item.labelFor={};
+            for(auto* value:{&item.minValue,&item.maxValue,&item.stepValue})
+                if(value->start>meta.used||value->length>meta.used-value->start)*value={};
             if(item.control>Control::Hidden)item.control=Control::None;
-            if(item.textType>TextType::Url)item.textType=TextType::Plain;
+            if(item.textType>TextType::Number)item.textType=TextType::Plain;
             if(item.controlId>=itemLimit)item.controlId=0;
             item.minLength=std::min(item.minLength,4096u);
             item.maxLength=std::min(item.maxLength,4096u);
