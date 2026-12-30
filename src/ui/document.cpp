@@ -953,6 +953,20 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(result==HRESULT(D2DERR_RECREATE_TARGET))gfx.target.Reset();
     return SUCCEEDED(result);
 }
+std::vector<unsigned> visibleLazyImages(const web::Document& doc,float offset,float viewport,float scale){
+    std::vector<unsigned> result;
+    if(!doc.layout||!std::isfinite(offset)||!std::isfinite(viewport)||!std::isfinite(scale)||scale<=0)return result;
+    const float preload=800.f*scale;
+    const float first=std::max(0.f,(offset-preload)/scale);
+    const float last=(offset+std::max(0.f,viewport)+preload)/scale;
+    for(const auto& box:doc.layout->boxes){
+        const auto& item=*box.style;
+        if(!item.lazyImage||!item.image.length||box.y+box.height<first||box.y>last)continue;
+        auto index=unsigned(&item-doc.items.data());
+        if(std::find(result.begin(),result.end(),index)==result.end())result.push_back(index);
+    }
+    return result;
+}
 namespace {
 bool before(web::TextPoint a,web::TextPoint b){
     return a.item<b.item||(a.item==b.item&&a.offset<b.offset);

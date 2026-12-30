@@ -436,6 +436,7 @@ struct Tree {
         if(name=="img"){
             item.image=writer.putUrl(urls.target(attr(e,"src")));
             item.imageAlt=writer.put(wide(attr(e,"alt")));
+            item.lazyImage=lower(attr(e,"loading"))=="lazy";
         }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){

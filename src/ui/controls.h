@@ -31,6 +31,7 @@ bool copyDocumentSelection(HWND);
 std::wstring documentFindQuery();
 bool findDocumentText(HWND,std::wstring,bool backwards=false,bool restart=false);
 int formControlAt(int,int);
+std::vector<unsigned> visibleLazyImages(const web::Document&,float,float,float);
 bool beginRangeInput(HWND,int,int);
 bool moveRangeInput(HWND,int,int);
 bool endRangeInput(HWND,int,int);

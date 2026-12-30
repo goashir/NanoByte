@@ -77,7 +77,6 @@ struct Page {
     std::mutex imageGuard;
     std::vector<ImageResource> images;
     size_t imageBytes=0;
-    bool imagesRequested=false;
     std::stop_source stylesCancel;
     std::shared_ptr<StylesheetBatch> styles;
     unsigned long long stylesDeadline=0,generation=0;
@@ -98,7 +97,7 @@ void shutdown();
 std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={},
                             std::wstring method=L"GET",std::string body={});
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
-void requestImages(const std::shared_ptr<Page>&,bool);
+void requestImages(const std::shared_ptr<Page>&,bool,const std::vector<unsigned>&);
 void requestStyles(const std::shared_ptr<Page>&,bool);
 void finishStyles(Page&);
 }

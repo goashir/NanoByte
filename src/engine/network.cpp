@@ -11,7 +11,6 @@
 #include "../storage/lru.h"
 #include <optional>
 #include <cwctype>
-#include <unordered_set>
 namespace net {
 struct StylesheetBatch {
     std::mutex guard;
@@ -553,23 +552,21 @@ bool requestIcon(const std::shared_ptr<Page>& page,std::wstring url,bool priv){
     enqueue(s,{page,std::move(url),priv,page->generation,Work::Kind::Icon});
     return true;
 }
-void requestImages(const std::shared_ptr<Page>& page,bool priv){
+void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector<unsigned>& items){
     if(!page||!page->document)return;
-    std::vector<std::wstring> urls;
-    std::unordered_set<std::wstring> seen;
-    for(const auto& item:page->document->items){
-        if(item.kind!=web::Kind::Open||!item.image.length)continue;
-        auto raw=page->document->read(item.image);
-        if(raw.empty()||raw.size()>4096||urls.size()>=8)continue;
-        std::wstring url(raw.substr(0,raw.find(L'#')));
-        if(external(url)&&seen.insert(url).second)urls.push_back(std::move(url));
-    }
     std::vector<Work> requests;
     {
         std::lock_guard lock(page->imageGuard);
-        if(page->imagesRequested)return;
-        page->imagesRequested=true;
-        for(auto& url:urls){
+        for(auto index:items){
+            if(index>=page->document->items.size())continue;
+            const auto& item=page->document->items[index];
+            if(item.kind!=web::Kind::Open||!item.image.length)continue;
+            auto raw=page->document->read(item.image);
+            if(raw.empty()||raw.size()>4096)continue;
+            std::wstring url(raw.substr(0,raw.find(L'#')));
+            if(!external(url))continue;
+            if(std::any_of(page->images.begin(),page->images.end(),[&](const auto& image){return image.url==url;}))continue;
+            if(page->images.size()>=8)break;
             unsigned slot=unsigned(page->images.size());
             page->images.push_back({url,{},false,false});
             requests.emplace_back(page,url,priv,page->generation,Work::Kind::Image,0,L"GET",std::string{},slot);

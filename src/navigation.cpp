@@ -4,6 +4,7 @@
 #include <tuple>
 #include "engine/network.h"
 #include "engine/document.h"
+#include "ui/controls.h"
 
 namespace {
 void release(Tab& t){
@@ -138,6 +139,11 @@ void maintainEngines(HWND w){
             doc.layout.reset();
             if(t.uid==tabs[active].uid)InvalidateRect(w,nullptr,FALSE);
         }
+        RECT client{};GetClientRect(w,&client);
+        int contentTop=full?0:header?px(bookmarksBar?128:96):0;
+        float scale=(dpi/96.f)*(t.zoom/100.f);
+        auto lazy=visibleLazyImages(doc,float(t.viewport.offset),float(std::max(0L,client.bottom-contentTop)),scale);
+        net::requestImages(t.response,t.privateMode,lazy);
     }
     for(auto& t:tabs) if(t.worker&&!t.worker->alive()){
         release(t);
@@ -186,7 +192,10 @@ void tickLoads(HWND w,web::Time now){
                     if(doc.meta.html){
                         doc.meta.limited|=p.truncated;
                         if(!doc.icon.empty())p.waitingIcon=net::requestIcon(t.response,doc.icon,t.privateMode);
-                        if(!p.imagesRequested)net::requestImages(t.response,t.privateMode);
+                        std::vector<unsigned> eagerImages;
+                        for(unsigned index=0;index<doc.items.size();++index)
+                            if(doc.items[index].image.length&&!doc.items[index].lazyImage)eagerImages.push_back(index);
+                        net::requestImages(t.response,t.privateMode,eagerImages);
                     }else if(!doc.items.empty()){
                         p.body=doc.read(doc.items.front().text);
                         if(p.truncated)p.body+=L"\n\n[Preview limited to 64 KiB]";

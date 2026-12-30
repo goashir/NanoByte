@@ -40,7 +40,7 @@ struct Item {
     Control control=Control::None;
     TextType textType=TextType::Plain;
     unsigned controlId=0,formId=0,minLength=0,maxLength=4096;
-    bool formPost=false,formValid=true;
+    bool formPost=false,formValid=true,lazyImage=false;
 };
 struct Meta {
     unsigned html=0,complete=0,limited=0,count=0,used=0;
