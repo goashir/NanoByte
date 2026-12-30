@@ -18,6 +18,17 @@ bool imageReferenced(const web::Document& doc,const std::wstring& url){
 }
 void adoptDocument(net::Page& page,web::Document update){
     if(auto old=page.document){
+        update.domMutations.clear();
+        update.domMutations.reserve(update.domNodes.size()+old->domNodes.size());
+        for(const auto& node:update.domNodes){
+            auto previous=old->domParents.find(node.id);
+            if(previous==old->domParents.end())
+                update.domMutations.push_back({web::DomMutationKind::Inserted,node.id,0,node.parent});
+            else if(previous->second!=node.parent)
+                update.domMutations.push_back({web::DomMutationKind::Reparented,node.id,previous->second,node.parent});
+        }
+        for(const auto& node:old->domNodes)if(!update.domParents.contains(node.id))
+            update.domMutations.push_back({web::DomMutationKind::Removed,node.id,node.parent,0});
         update.previousLayout=old->layout?old:old->previousLayout;
         update.focusedLink=old->focusedLink;
         update.findQuery=old->findQuery;

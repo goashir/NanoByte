@@ -18,6 +18,8 @@ constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
 struct Span { unsigned start=0,length=0; };
 struct DomNodeRecord { DomNodeId id=0,parent=0; };
+enum class DomMutationKind : unsigned { Inserted,Removed,Reparented };
+struct DomMutation { DomMutationKind kind=DomMutationKind::Inserted;DomNodeId node=0,oldParent=0,newParent=0; };
 enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number };
@@ -93,6 +95,7 @@ struct Document {
     Meta meta;
     std::wstring text,title,icon;
     std::vector<DomNodeRecord> domNodes;
+    std::vector<DomMutation> domMutations;
     std::vector<Item> items;
     std::unordered_map<DomNodeId,DomNodeId> domParents;
     std::unordered_map<DomNodeId,unsigned> linkItemsByNode;
