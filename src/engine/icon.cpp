@@ -8,7 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <cwctype>
 #include <cstring>
+#include <mutex>
+#include <unordered_set>
 
 namespace web {
 // The broker receives exactly one small premultiplied BGRA image. Encoded
@@ -81,6 +84,49 @@ bool decodeImage(const char* bytes,unsigned size,ImageData& output){
         return false;
     }
     return true;
+}
+bool supportsImageMime(std::wstring_view mime){
+    static std::once_flag loaded;
+    static std::unordered_set<std::wstring> supported;
+    std::call_once(loaded,[]{
+        auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        if(FAILED(init))return;
+        struct Cleanup {~Cleanup(){CoUninitialize();}} cleanup;
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IEnumUnknown> codecs;
+        if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))||
+           FAILED(factory->CreateComponentEnumerator(WICDecoder,WICComponentEnumerateDefault,&codecs)))return;
+        for(;;){
+            IUnknown* raw=nullptr;
+            ULONG fetched=0;
+            if(codecs->Next(1,&raw,&fetched)!=S_OK||!raw)break;
+            ComPtr<IUnknown> unknown;unknown.Attach(raw);
+            ComPtr<IWICBitmapCodecInfo> codec;
+            if(FAILED(unknown.As(&codec)))continue;
+            UINT chars=0;
+            codec->GetMimeTypes(0,nullptr,&chars);
+            if(!chars||chars>16384)continue;
+            std::wstring values(chars,L'\0');
+            if(FAILED(codec->GetMimeTypes(chars,values.data(),&chars)))continue;
+            if(auto terminator=values.find(L'\0');terminator!=values.npos)values.resize(terminator);
+            size_t start=0;
+            while(start<values.size()){
+                auto end=values.find_first_of(L";,",start);
+                auto value=std::wstring_view(values).substr(start,end==values.npos?values.size()-start:end-start);
+                while(!value.empty()&&iswspace(value.front()))value.remove_prefix(1);
+                while(!value.empty()&&iswspace(value.back()))value.remove_suffix(1);
+                std::wstring key(value);
+                for(auto& c:key)c=towlower(c);
+                if(!key.empty())supported.insert(std::move(key));
+                if(end==values.npos)break;
+                start=end+1;
+            }
+        }
+    });
+    std::wstring key(mime);
+    for(auto& c:key)c=towlower(c);
+    return supported.contains(key);
 }
 namespace {
 using Microsoft::WRL::ComPtr;

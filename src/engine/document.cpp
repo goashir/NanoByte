@@ -203,6 +203,81 @@ struct Tree {
         if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(value)||value<=0)return 0;
         return std::clamp(value*multiplier,1.,32768.);
     }
+    bool mediaMatches(Name raw) const{
+        raw=trimSize(raw);
+        if(raw.empty())return true;
+        auto conditionMatches=[&](Name condition){
+            auto normalized=lower(trimSize(condition));
+            Name value=normalized;
+            bool minimum=false;
+            if(value.starts_with("min-width:")){minimum=true;value.remove_prefix(10);}
+            else if(value.starts_with("max-width:"))value.remove_prefix(10);
+            else return false;
+            value=trimSize(value);
+            double multiplier=1;
+            if(value.ends_with("px"))value.remove_suffix(2);
+            else if(value.ends_with("em")||value.ends_with("rem")){value.remove_suffix(value.ends_with("rem")?3:2);multiplier=16;}
+            else return false;
+            double threshold=0;
+            auto parsed=std::from_chars(value.data(),value.data()+value.size(),threshold);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(threshold)||threshold<0)return false;
+            threshold=std::min(32768.,threshold*multiplier);
+            return minimum?viewportWidth>=threshold:viewportWidth<=threshold;
+        };
+        size_t start=0;
+        while(start<raw.size()){
+            auto end=raw.find(',',start);
+            auto query=trimSize(raw.substr(start,end==raw.npos?raw.size()-start:end-start));
+            bool valid=!query.empty(),first=true;
+            size_t pos=0;
+            while(valid&&pos<query.size()){
+                while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
+                if(pos==query.size())break;
+                if(!first){
+                    if(query.substr(pos,3)!="and"||(pos+3<query.size()&&query[pos+3]!=' '&&query[pos+3]!='\t'&&query[pos+3]!='\r'&&query[pos+3]!='\n'&&query[pos+3]!='\f')){valid=false;break;}
+                    pos+=3;
+                    while(pos<query.size()&&(query[pos]==' '||query[pos]=='\t'||query[pos]=='\r'||query[pos]=='\n'||query[pos]=='\f'))++pos;
+                }
+                if(first&&(query.substr(pos,6)=="screen"||query.substr(pos,3)=="all")){
+                    auto length=query.substr(pos,6)=="screen"?6u:3u;
+                    if(pos+length<query.size()&&query[pos+length]!=' '&&query[pos+length]!='\t'&&query[pos+length]!='\r'&&query[pos+length]!='\n'&&query[pos+length]!='\f'){valid=false;break;}
+                    pos+=length;
+                }else if(pos<query.size()&&query[pos]=='('){
+                    auto close=query.find(')',pos+1);
+                    if(close==query.npos||!conditionMatches(query.substr(pos+1,close-pos-1))){valid=false;break;}
+                    pos=close+1;
+                }else{valid=false;break;}
+                first=false;
+            }
+            if(valid&&!first)return true;
+            if(end==raw.npos)break;
+            start=end+1;
+        }
+        return false;
+    }
+    bool supportedImageType(Name raw) const{
+        auto type=lower(trimSize(raw));
+        if(auto parameter=type.find(';');parameter!=type.npos)type.resize(parameter);
+        auto mime=trimSize(type);
+        if(mime=="image/svg+xml")return true;
+        if(mime!="image/png"&&mime!="image/jpeg"&&mime!="image/gif"&&mime!="image/webp"&&mime!="image/avif")return false;
+        return supportsImageMime(wide(mime));
+    }
+    std::pair<Name,Name> pictureSource(lxb_dom_node_t* image) const{
+        auto picture=image?image->parent:nullptr;
+        if(!picture||picture->type!=LXB_DOM_NODE_TYPE_ELEMENT||picture->ns!=LXB_NS_HTML||picture->local_name!=LXB_TAG_PICTURE)return {};
+        for(auto node=picture->first_child;node&&node!=image;node=node->next){
+            if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT||node->ns!=LXB_NS_HTML||node->local_name!=LXB_TAG_SOURCE)continue;
+            auto source=lxb_dom_interface_element(node);
+            if(!mediaMatches(attr(source,"media")))continue;
+            auto type=trimSize(attr(source,"type"));
+            if(!type.empty()&&!supportedImageType(type))continue;
+            auto set=attr(source,"srcset");
+            if(trimSize(set).empty())continue;
+            return {set,attr(source,"sizes")};
+        }
+        return {};
+    }
     double sourceSize(Name sizes) const{
         if(trimSize(sizes).empty())return viewportWidth;
         size_t start=0;
@@ -540,7 +615,10 @@ struct Tree {
         }
         if(name=="img"){
             auto fallback=urls.target(attr(e,"src"));
-            auto source=densityImage(attr(e,"srcset"),attr(e,"sizes"));
+            auto candidates=attr(e,"srcset"),sizes=attr(e,"sizes");
+            auto picture=pictureSource(node);
+            if(!picture.first.empty()){candidates=picture.first;sizes=picture.second;}
+            auto source=densityImage(candidates,sizes);
             if(source.empty())source=std::move(fallback);
             item.image=writer.putUrl(source);
             item.imageAlt=writer.put(wide(attr(e,"alt")));

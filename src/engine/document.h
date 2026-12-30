@@ -93,4 +93,5 @@ public:
 bool decodeIcon(const char*,unsigned,std::uint32_t*);
 bool decodeImage(const char*,unsigned,ImageData&);
 bool decodeSvgImage(const char*,unsigned,ImageData&);
+bool supportsImageMime(std::wstring_view);
 }
