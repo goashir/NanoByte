@@ -87,6 +87,7 @@ public:
     ~Parser();
     bool feed(std::string_view chunk,bool last);
     void apply(const Sheets&);
+    void setViewport(float density,float viewportWidth);
     void snapshot(Packet& output);
 };
 bool decodeIcon(const char*,unsigned,std::uint32_t*);

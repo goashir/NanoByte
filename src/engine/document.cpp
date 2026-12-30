@@ -793,6 +793,10 @@ Parser::Parser(std::wstring_view url,std::wstring_view mime,float density,float 
 Parser::~Parser()=default;
 bool Parser::feed(std::string_view chunk,bool last){return state->feed(chunk,last);}
 void Parser::apply(const Sheets& sheets){if(!state->links.empty())state->cascade(sheets);}
+void Parser::setViewport(float density,float viewportWidth){
+    state->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
+    state->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
+}
 void Parser::snapshot(Packet& output){
     output.meta={};
     output.meta.html=state->html;

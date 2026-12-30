@@ -442,7 +442,8 @@ void receiveImage(Page& page,const Work& work){
         if(cost<=(8u<<20)-std::min(page.imageBytes,size_t(8u<<20))){
             image.decoded=std::move(decoded);
             page.imageBytes+=cost;
-        }
+            image.decodedBytes=cost;
+        }else image.decodedBytes=0;
         image.ready=true;
     }
 }
@@ -573,9 +574,25 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
             std::wstring url(raw.substr(0,raw.find(L'#')));
             if(!external(url))continue;
             if(std::any_of(page->images.begin(),page->images.end(),[&](const auto& image){return image.url==url;}))continue;
-            if(page->images.size()>=8)break;
             unsigned slot=unsigned(page->images.size());
-            page->images.push_back({url,{},false,false});
+            if(page->images.size()>=8){
+                auto stale=std::find_if(page->images.begin(),page->images.end(),[&](const auto& image){
+                    return image.ready&&!std::any_of(page->document->items.begin(),page->document->items.end(),[&](const auto& current){
+                        if(!current.image.length)return false;
+                        auto ref=page->document->read(current.image);
+                        ref=ref.substr(0,ref.find(L'#'));
+                        return ref==image.url;
+                    });
+                });
+                if(stale==page->images.end())break;
+                slot=unsigned(stale-page->images.begin());
+                page->imageBytes-=std::min(page->imageBytes,stale->decodedBytes);
+                stale->url=url;
+                stale->decoded.reset();
+                stale->ready=false;
+                stale->consumed=false;
+                stale->decodedBytes=0;
+            }else page->images.push_back({url,{},false,false,0});
             requests.emplace_back(page,url,priv,page->generation,Work::Kind::Image,0,L"GET",std::string{},slot);
         }
     }

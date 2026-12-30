@@ -58,6 +58,7 @@ struct ImageResource {
     std::wstring url;
     std::shared_ptr<web::ImageData> decoded;
     bool ready=false,consumed=false;
+    size_t decodedBytes=0;
 };
 struct Page {
     std::atomic<bool> done=false;

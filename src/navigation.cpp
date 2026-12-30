@@ -7,6 +7,32 @@
 #include "ui/controls.h"
 
 namespace {
+bool imageReferenced(const web::Document& doc,const std::wstring& url){
+    for(const auto& item:doc.items)if(item.image.length){
+        auto raw=doc.read(item.image);
+        raw=raw.substr(0,raw.find(L'#'));
+        if(raw==url)return true;
+    }
+    return false;
+}
+void adoptDocument(net::Page& page,web::Document update){
+    if(auto old=page.document){
+        update.previousLayout=old->layout?old:old->previousLayout;
+        update.formValues=old->formValues;
+        update.formSelections=old->formSelections;
+        update.focusedControl=old->focusedControl;
+        update.focusedLink=old->focusedLink;
+        update.selectionAnchor=old->selectionAnchor;
+        update.selectionFocus=old->selectionFocus;
+        update.hasSelection=old->hasSelection;
+        update.findQuery=old->findQuery;
+        update.findActive=old->findActive;
+        for(auto& [url,image]:old->images)
+            if(imageReferenced(update,url))update.images.emplace(url,image);
+        old->images.clear();
+    }
+    page.document=std::make_shared<web::Document>(std::move(update));
+}
 void release(Tab& t){
     if(t.response)t.response->cancel.request_stop();
     t.response.reset();
@@ -123,6 +149,13 @@ void maintainEngines(HWND w){
         t.response->waitingIcon=false;
         refresh(w);
     }
+    for(auto& t:tabs)if(t.worker&&t.response&&t.response->document){
+        web::Document update;
+        if(t.worker->collect(update)){
+            adoptDocument(*t.response,std::move(update));
+            if(t.uid==tabs[active].uid)InvalidateRect(w,nullptr,FALSE);
+        }
+    }
     for(auto& t:tabs)if(t.response&&t.response->document){
         auto& response=*t.response;
         auto& doc=*response.document;
@@ -131,7 +164,7 @@ void maintainEngines(HWND w){
             std::lock_guard lock(response.imageGuard);
             for(auto& image:response.images)if(image.ready&&!image.consumed){
                 image.consumed=true;
-                if(image.decoded&&image.decoded->width&&image.decoded->height){
+                if(imageReferenced(doc,image.url)&&image.decoded&&image.decoded->width&&image.decoded->height){
                     doc.images[image.url]=std::move(image.decoded);
                     changed=true;
                 }
@@ -145,7 +178,11 @@ void maintainEngines(HWND w){
         int contentTop=full?0:header?px(bookmarksBar?128:96):0;
         float scale=(dpi/96.f)*(t.zoom/100.f);
         auto lazy=visibleLazyImages(doc,float(t.viewport.offset),float(std::max(0L,client.bottom-contentTop)),scale);
-        net::requestImages(t.response,t.privateMode,lazy);
+        std::vector<unsigned> needed;
+        for(unsigned index=0;index<doc.items.size();++index)
+            if(doc.items[index].image.length&&!doc.items[index].lazyImage)needed.push_back(index);
+        needed.insert(needed.end(),lazy.begin(),lazy.end());
+        net::requestImages(t.response,t.privateMode,needed);
     }
     for(auto& t:tabs) if(t.worker&&!t.worker->alive()){
         release(t);
@@ -175,9 +212,7 @@ void tickLoads(HWND w,web::Time now){
             load.fraction=done?1.f:std::max(.04f,p.percent/100.f);
             web::Document update;
             if(t.worker->collect(update)){
-                if(p.document)
-                    update.previousLayout=p.document->layout?p.document:p.document->previousLayout;
-                p.document=std::make_shared<web::Document>(std::move(update));
+                adoptDocument(p,std::move(update));
                 if(i==active)InvalidateRect(w,nullptr,FALSE);
             }
             if(done&&!p.bytes.empty()){

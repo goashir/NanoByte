@@ -15,6 +15,7 @@ public:
     virtual void answer(int kind,bool allow)=0;
     virtual bool granted(int kind) const=0;
     virtual void background(bool enabled)=0;
+    virtual void setViewport(float density,float viewportWidth)=0;
     // The network producer publishes a growing prefix. Only the UI collects.
     virtual bool submit(std::string_view,std::wstring_view url,std::wstring_view mime,bool final)=0;
     virtual bool collect(Document&)=0;

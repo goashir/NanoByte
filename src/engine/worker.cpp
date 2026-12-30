@@ -22,6 +22,7 @@ struct Channel {
     bool network;
     float density;
     float viewportWidth;
+    LONG viewportSequence;
     // The renderer receives bytes, never a network or storage handle.
     wchar_t mime[512];
     LONG inputSize,ready,iconSize,iconReady;
@@ -77,6 +78,16 @@ struct Process final : Worker {
         if(data) UnmapViewOfFile(data);
     }
     bool inBackground=false;
+    void setViewport(float density,float viewportWidth) override {
+        if(!parsesDocuments||!data)return;
+        density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
+        viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
+        if(std::abs(data->density-density)<.001f&&std::abs(data->viewportWidth-viewportWidth)<.25f)return;
+        data->density=density;
+        data->viewportWidth=viewportWidth;
+        InterlockedIncrement(&data->viewportSequence);
+        SetEvent(changed);
+    }
     void background(bool enabled) override {
         if(enabled==inBackground)return;
         inBackground=enabled;
@@ -221,7 +232,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=16;
+    p->data->version=18;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
@@ -272,12 +283,13 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=16||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=18||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;
         size_t consumed=0;
         bool complete=false,pending=false;
+        LONG viewportApplied=0;
         ULONGLONG published=0;
         for(;;){
             bool deferred=pending&&!InterlockedCompareExchange(&c->ready,0,0);
@@ -303,6 +315,12 @@ int runWorker(const wchar_t* args){
                     sheets[i].assign(c->input+i*sheetBytes,n);
                 }
                 parser->apply(sheets);
+                pending=true;
+            }
+            auto viewportSequence=InterlockedCompareExchange(&c->viewportSequence,0,0);
+            if(parser&&viewportSequence!=viewportApplied){
+                parser->setViewport(c->density,c->viewportWidth);
+                viewportApplied=viewportSequence;
                 pending=true;
             }
             if(pending&&!InterlockedCompareExchange(&c->ready,0,0)&&

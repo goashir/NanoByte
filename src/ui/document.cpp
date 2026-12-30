@@ -1,6 +1,7 @@
 #include "controls.h"
 #include "../navigation.h"
 #include "../engine/network.h"
+#include "../engine/worker.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
@@ -922,6 +923,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     auto& layout=doc.layout;
     if(!layout||layout->width!=available||layout->viewportHeight!=viewportHeight||
        layout->scale!=scale||layout->generation!=gfx.generation){
+        if(tab.worker)tab.worker->setViewport(scale,available);
         layout=std::make_shared<web::Layout>();
         auto previous=std::move(doc.previousLayout);
         if(previous&&previous->layout->generation!=gfx.generation)previous.reset();
