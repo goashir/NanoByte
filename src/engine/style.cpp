@@ -162,15 +162,35 @@ void expandFont(const Rule& rule,std::vector<Rule>& out){
 void flag(Item& item,unsigned bit,bool active){
     if(active)item.flags|=bit;else item.flags&=~bit;
 }
-void sides(Item& item,Name property,Name value,bool margin){
+void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
     int* result=margin?item.margin:item.padding;
     auto put=[&](int side,Name part){
-        result[side]=length(part,item.size);
-        if(margin&&(side==1||side==3))flag(item,side==1?AutoRight:AutoLeft,part=="auto");
+        const bool inherit=part=="inherit";
+        result[side]=inherit?(margin?parent.margin[side]:parent.padding[side]):length(part,item.size);
+        if(margin&&(side==1||side==3)){
+            const unsigned bit=side==1?AutoRight:AutoLeft;
+            flag(item,bit,inherit?bool(parent.flags&bit):part=="auto");
+        }
     };
     if(auto p=property.find('-');p!=property.npos){
-        Name names[]={"top","right","bottom","left"};
-        for(int i=0;i<4;i++)if(property.substr(p+1)==names[i])put(i,value);
+        const auto axis=property.substr(p+1);
+        const int start=item.flags&Rtl?1:3;
+        const int end=4-start;
+        if(axis=="inline-start")put(start,value);
+        else if(axis=="inline-end")put(end,value);
+        else if(axis=="block-start")put(0,value);
+        else if(axis=="block-end")put(2,value);
+        else if(axis=="inline"||axis=="block"){
+            auto space=value.find_first_of(" \t");
+            auto first=value.substr(0,space);
+            auto second=space==value.npos?first:trim(value.substr(space));
+            if(second.find_first_of(" \t")!=second.npos)return;
+            put(axis=="inline"?start:0,first);
+            put(axis=="inline"?end:2,second);
+        }else{
+            constexpr Name names[]={"top","right","bottom","left"};
+            for(int i=0;i<4;++i)if(axis==names[i])put(i,value);
+        }
         return;
     }
     Name values[4]{};
@@ -202,7 +222,7 @@ void Writer::indexSheets(lxb_html_document_t* doc){
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
-    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection);
+    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd);
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;
     auto dir=lower(attr(e,"dir"));
     if(dir=="rtl"||dir=="ltr"){
@@ -244,6 +264,18 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     std::stable_sort(rules.begin(),rules.end(),[](auto& a,auto& b){
         return std::tie(a.priority,a.order,a.position)<std::tie(b.priority,b.order,b.position);
     });
+    // Resolve direction before applying logical properties in cascade order.
+    for(const auto& rule:rules)if(rule.name=="direction"){
+        const auto value=lower(trim(rule.value));
+        if(value=="rtl"||value=="ltr"){
+            item.flags&=~AutoDirection;
+            flag(item,Rtl,value=="rtl");
+        }else if(value=="inherit"||value=="unset"){
+            item.flags=(item.flags&~(Rtl|AutoDirection))|(parent.flags&(Rtl|AutoDirection));
+        }else if(value=="initial"){
+            item.flags&=~(Rtl|AutoDirection);
+        }
+    }
     for(auto& rule:rules)if(rule.name=="font-size")
         item.size=std::clamp(length(lower(rule.value),parent.size,item.size),6,128);
     for(auto& rule:rules){
@@ -266,30 +298,30 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(name=="monospace")name="Consolas";
             item.font=writer.put(wide(name.substr(0,80)));
         }else if(key=="text-decoration"||key=="text-decoration-line")flag(item,Underline,value.find("underline")!=value.npos);
-        else if(key=="direction"&&(value=="rtl"||value=="ltr")){
-            item.flags&=~AutoDirection;
-            flag(item,Rtl,value=="rtl");
-        }
         else if(key=="text-align"){
-            item.flags&=~(Left|Right|Center);
+            constexpr unsigned align=Left|Right|Center|AlignEnd;
+            item.flags&=~align;
+            if(value=="inherit"||value=="unset")item.flags|=parent.flags&align;
+            if(value=="end")item.flags|=AlignEnd;
             if(value=="right")item.flags|=Right;
             if(value=="left")item.flags|=Left;
             if(value=="center")item.flags|=Center;
         }else if(key=="white-space")flag(item,Pre,value.starts_with("pre"));
         else if(key=="box-sizing")flag(item,BorderBox,value=="border-box");
         else if(key=="width"||key=="height"||key=="min-width"||key=="max-width"||
-                key=="min-height"||key=="max-height"){
+                key=="min-height"||key=="max-height"||key=="inline-size"||key=="block-size"||
+                key=="min-inline-size"||key=="max-inline-size"||key=="min-block-size"||key=="max-block-size"){
             BoxLength Item::* member=&Item::width;
-            if(key=="height")member=&Item::height;
-            else if(key=="min-width")member=&Item::minWidth;
-            else if(key=="max-width")member=&Item::maxWidth;
-            else if(key=="min-height")member=&Item::minHeight;
-            else if(key=="max-height")member=&Item::maxHeight;
+            if(key=="height"||key=="block-size")member=&Item::height;
+            else if(key=="min-width"||key=="min-inline-size")member=&Item::minWidth;
+            else if(key=="max-width"||key=="max-inline-size")member=&Item::maxWidth;
+            else if(key=="min-height"||key=="min-block-size")member=&Item::minHeight;
+            else if(key=="max-height"||key=="max-block-size")member=&Item::maxHeight;
             if(value=="inherit")item.*member=parent.*member;
             else if(auto size=boxLength(value,item.size))item.*member=*size;
         }
-        else if(key=="margin"||key.starts_with("margin-"))sides(item,key,value,true);
-        else if(key=="padding"||key.starts_with("padding-"))sides(item,key,value,false);
+        else if(key=="margin"||key.starts_with("margin-"))sides(item,parent,key,value,true);
+        else if(key=="padding"||key.starts_with("padding-"))sides(item,parent,key,value,false);
         else if(key=="border-color")item.borderColor=color(value,item.color);
         else if(key=="border-width")item.border=length(value,item.size);
         else if(key=="border"){

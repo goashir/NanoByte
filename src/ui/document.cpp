@@ -102,7 +102,7 @@ struct Layout {
         auto flush=[&]{
             if(text.empty())return;
             auto& frame=stack.back();
-            constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right;
+            constexpr unsigned alignment=Rtl|AutoDirection|Center|Left|Right|AlignEnd;
             auto flags=(frame.style?frame.style->flags:spans.front().item->flags)&alignment;
             Line line{frame.x,y,0,frame.width,flags,{},{}};
             // Reuse shaping even when preceding content moves this paragraph.
@@ -129,7 +129,7 @@ struct Layout {
                 if(flags&AutoDirection)rtl=firstStrongRtl(text,rtl);
                 layout->SetReadingDirection(rtl?DWRITE_READING_DIRECTION_RIGHT_TO_LEFT:DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
                 if(flags&Center)layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                else if((rtl&&(flags&Left))||(!rtl&&(flags&Right)))layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                else if((flags&AlignEnd)||(rtl&&(flags&Left))||(!rtl&&(flags&Right)))layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
                 for(auto& run:spans){
                     auto& style=*run.item;
                     auto range=run.range;
@@ -202,7 +202,12 @@ struct Layout {
             float contentHeight=bound(s.height,parent.contentHeight,-1.f);
             if(contentHeight>=0)contentHeight=std::clamp(contentHeight-heightEdges,minHeight,maxHeight);
             float x=parent.x+s.margin[3];
-            if(s.flags&AutoLeft)x+=(outer-boxWidth)*((s.flags&AutoRight)?.5f:1.f);
+            float remaining=outer-boxWidth;
+            if(remaining>=0.f&&(s.flags&(AutoLeft|AutoRight))){
+                if(s.flags&AutoLeft)x+=remaining*((s.flags&AutoRight)?.5f:1.f);
+            }else if(s.flags&Rtl){
+                x+=remaining;
+            }
             y+=s.margin[0];
             boxes.push_back({x,y,boxWidth,0,&s});
             y+=s.border+s.padding[0];

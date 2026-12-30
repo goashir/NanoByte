@@ -67,6 +67,15 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/missing':
             self.send_error(404)
             return
+        elif self.path == '/logical':
+            body = ('<style>'
+                    '.sample {margin-inline:12px 26px;padding-inline-start:19px;'
+                    'padding-block:3px 7px;inline-size:60%;max-inline-size:300px;'
+                    'block-size:40px;text-align:end}'
+                    '#right {margin-right:32px;direction:rtl}'
+                    '#left {direction:ltr;margin-left:9px!important}'
+                    '</style><div class=sample id=right>نمونه</div>'
+                    '<div class=sample id=left lang=en>Sample</div>').encode()
         elif self.path == '/sizing':
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'

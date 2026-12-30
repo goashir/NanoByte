@@ -124,6 +124,18 @@ if(options.starts_with(L"--markup=")){
     auto sizing=wait();
     extern bool checkViewportSizing(const web::Document&);
     if(!sizing||!checkViewportSizing(*sizing))return 136;
+    navigate(w,base+L"/logical");
+    auto logical=wait();
+    auto checkLogical=[&](std::wstring_view label,bool rtl,int right,int left){
+        return logical&&std::any_of(logical->items.begin(),logical->items.end(),[&](const auto& item){
+            return item.kind==web::Kind::Text&&logical->read(item.text)==label&&bool(item.flags&web::Rtl)==rtl&&
+                   (item.flags&web::AlignEnd)&&item.margin[1]==right&&item.margin[3]==left&&
+                   item.padding[rtl?1:3]==19&&item.padding[0]==3&&item.padding[2]==7&&
+                   item.width.unit==web::SizeUnit::Percent&&item.width.value==60&&
+                   item.maxWidth.value==300&&item.height.value==40;
+        });
+    };
+    if(!checkLogical(L"نمونه",true,32,26)||!checkLogical(L"Sample",false,26,9))return 142;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;
