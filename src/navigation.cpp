@@ -77,9 +77,14 @@ void adoptDocument(net::Page& page,web::Document update){
         update.findQuery=old->findQuery;
         update.findActive=old->findActive;
         std::unordered_map<std::uint32_t,unsigned> controlItems,textItems;
+        web::DomNodeId focusedDetails=0;
+        if(old->focusedControl<old->items.size()&&old->items[old->focusedControl].summaryElement)
+            focusedDetails=old->items[old->focusedControl].parentDomNodeId;
         std::unordered_map<std::uint32_t,bool> valueNodes,selectNodes,optionNodes;
-        std::unordered_map<std::uint32_t,bool> checked;
+        std::unordered_map<std::uint32_t,bool> checked,detailsOpen;
         for(const auto& item:old->items){
+            if(item.kind==web::Kind::Open&&item.detailsElement&&item.domNodeId)
+                detailsOpen.try_emplace(item.domNodeId,item.detailsOpen);
             if(!item.domNodeId)continue;
             if((item.kind==web::Kind::Open&&
                 (item.control==web::Control::Checkbox||item.control==web::Control::Radio))||
@@ -88,6 +93,8 @@ void adoptDocument(net::Page& page,web::Document update){
         }
         for(unsigned i=0;i<update.items.size();++i){
             const auto& item=update.items[i];
+            if(focusedDetails&&item.kind==web::Kind::Open&&item.summaryElement&&item.parentDomNodeId==focusedDetails)
+                update.focusedControl=i;
             if(!item.domNodeId)continue;
             if(item.control!=web::Control::None){
                 controlItems.try_emplace(item.domNodeId,i);
@@ -102,6 +109,8 @@ void adoptDocument(net::Page& page,web::Document update){
             if(item.linkId==old->focusedLink&&item.link.length)update.focusedLink=item.linkId;
         }
         for(auto& item:update.items){
+            if(item.kind==web::Kind::Open&&item.detailsElement)
+                if(auto found=detailsOpen.find(item.domNodeId);found!=detailsOpen.end())item.detailsOpen=found->second;
             if(!item.domNodeId)continue;
             if((item.kind==web::Kind::Open&&
                 (item.control==web::Control::Checkbox||item.control==web::Control::Radio))||
@@ -117,8 +126,7 @@ void adoptDocument(net::Page& page,web::Document update){
         for(const auto& [select,option]:old->formSelections)
             if(select&&option&&selectNodes.contains(select)&&optionNodes.contains(option))
                 update.formSelections.emplace(select,option);
-        update.focusedControl=~0u;
-        if(old->focusedControl<old->items.size()){
+        if(!focusedDetails&&old->focusedControl<old->items.size()){
             auto node=old->items[old->focusedControl].domNodeId;
             if(auto found=controlItems.find(node);node&&found!=controlItems.end())update.focusedControl=found->second;
         }

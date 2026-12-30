@@ -115,6 +115,33 @@ struct Line {
 struct Box {
     float x,y,width,height;
     const Item* style;
+    bool expanded=false;
+};
+// Process the same stream for layout and tab order, including before first paint.
+struct DisclosureVisibility {
+    struct Scope {DomNodeId id;bool parentVisible,open;};
+    std::vector<Scope> stack;
+    bool visible=true;
+    bool visit(const Item& item){
+        if(item.detailsElement&&item.kind==Kind::Open){
+            stack.push_back({item.domNodeId,visible,item.detailsOpen});
+            visible=visible&&item.detailsOpen;
+            return stack.back().parentVisible;
+        }
+        if(stack.empty())return visible;
+        const auto& scope=stack.back();
+        if(item.detailsElement&&item.kind==Kind::Close&&item.domNodeId==scope.id){
+            visible=scope.parentVisible;
+            stack.pop_back();
+        }else if(item.summaryElement&&item.parentDomNodeId==scope.id){
+            if(item.kind==Kind::Open)visible=scope.parentVisible;
+            if(item.kind==Kind::Close){
+                visible=scope.parentVisible&&scope.open;
+                return scope.parentVisible;
+            }
+        }
+        return visible;
+    }
 };
 struct Frame {
     float x,width;
@@ -876,10 +903,12 @@ struct Layout {
             if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow))
                 parent.rowBottom=std::max(parent.rowBottom,y);
         };
+        DisclosureVisibility disclosure;
         size_t used=0;
         std::unordered_set<unsigned> replacedTextareas;
         for(size_t index=0;index<doc.items.size();++index){
             const auto& s=doc.items[index];
+            if(!disclosure.visit(s))continue;
             const bool imageElement=s.image.length||s.imageAlt.length;
             if(s.kind==Kind::Image){
                 if(used>=charLimit)break;
@@ -995,12 +1024,15 @@ struct Layout {
                 parent.cells.push_back(boxes.size());
             }
             y+=s.margin[0];
-            boxes.push_back({x,y,boxWidth,0,&s});
+            boxes.push_back({x,y,boxWidth,0,&s,s.summaryElement&&parent.style&&parent.style->detailsOpen});
             if((s.flags&Table)&&columnsByItem.empty())columnsByItem=tableColumns(doc);
             const unsigned tracks=s.flags&Table?columnsByItem[index]:parent.columns;
             const bool rtl=s.flags&Table?bool(s.flags&Rtl):parent.tableRtl;
             y+=s.border+s.padding[0];
-            stack.push_back({x+s.border+s.padding[3],std::max(0.f,boxWidth-edges),boxes.size()-1,&s,
+            const float markerSpace=s.summaryElement?s.size+4.f:0.f;
+            if(s.summaryElement)minHeight=std::min(maxHeight,std::max(minHeight,s.size*1.25f));
+            stack.push_back({x+s.border+s.padding[3]+((s.flags&Rtl)?0.f:markerSpace),
+                             std::max(0.f,boxWidth-edges-markerSpace),boxes.size()-1,&s,
                              contentHeight,minHeight,maxHeight,verticalEdges,tracks,0,rtl,y,y});
         }
         flush();
@@ -1147,6 +1179,19 @@ struct Layout {
                     target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b);
                 if(auto b=brush(fillColor))
                     target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b,1.5f);
+            }else if(s.summaryElement){
+                if(auto b=brush(s.color)){
+                    const bool rtl=s.flags&Rtl;
+                    const float x=rtl?box.x+box.width-s.border-s.padding[1]-s.size*.5f:
+                                      box.x+s.border+s.padding[3]+s.size*.5f;
+                    const float y=box.y+s.border+s.padding[0]+s.size*.62f;
+                    const float d=s.size*.24f,dx=rtl?-d:d;
+                    auto tip=box.expanded?D2D1::Point2F(x,y+d*.5f):D2D1::Point2F(x+dx*.5f,y);
+                    for(float side:{-1.f,1.f}){
+                        auto end=box.expanded?D2D1::Point2F(x+side*d,y-d*.5f):D2D1::Point2F(x-dx*.5f,y+side*d);
+                        target->DrawLine(end,tip,b,std::max(1.f,s.size*.1f));
+                    }
+                }
             }else if(s.control==Control::Select){
                 if(auto b=brush(0xff5b5662)){
                     auto right=(s.flags&Rtl)?box.x+12:box.x+box.width-12;
@@ -1156,7 +1201,7 @@ struct Layout {
                 }
             }
             if(rounded)target->PopLayer();
-            if(doc.focusedControl==unsigned(&s-doc.items.data())&&s.control!=Control::None){
+            if(doc.focusedControl==unsigned(&s-doc.items.data())&&(s.control!=Control::None||s.summaryElement)){
                 if(auto b=brush(0xff9b6bff))
                     target->DrawRectangle(D2D1::RectF(box.x-2,box.y-2,box.x+box.width+2,box.y+box.height+2),b,2);
             }
@@ -2185,16 +2230,21 @@ int formControlAt(int x,int y){
     auto& view=*doc->layout;
     float position=(y-top+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
     float horizontal=x/view.scale;
+    int summary=-1;
     for(const auto& box:view.boxes){
         auto control=box.style->control;
         if(!(box.style->flags&web::Disabled)&&
            (control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea||
             control==web::Control::Range||
+            box.style->summaryElement||
             (control==web::Control::Button&&(box.style->flags&(web::Submit|web::Reset))))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height&&
-           view.pointVisible(*doc,box.style->domNodeId,horizontal,position,false))
-            return int(box.style-doc->items.data());
+           view.pointVisible(*doc,box.style->domNodeId,horizontal,position,false)){
+            int index=int(box.style-doc->items.data());
+            if(!box.style->summaryElement)return index;
+            summary=index;
+        }
     }
     for(const auto& line:view.lines){
         if(view.orderedLines&&line.y>position)break;
@@ -2207,10 +2257,11 @@ int formControlAt(int x,int y){
                !view.pointVisible(*doc,run.item->domNodeId,horizontal,position,true))continue;
             auto target=doc->read(run.item->labelFor);
             auto implicitLabel=run.item->implicitLabel;
-            if(target.empty()&&!implicitLabel)return -1;
+            if(target.empty()&&!implicitLabel)return summary;
+            web::DisclosureVisibility disclosure;
             for(size_t i=0;i<doc->items.size();++i){
                 const auto& item=doc->items[i];
-                if(item.kind!=web::Kind::Open)continue;
+                if(!disclosure.visit(item)||item.kind!=web::Kind::Open)continue;
                 bool associated=target.empty()?implicitLabel&&item.implicitLabel==implicitLabel:doc->read(item.elementId)==target;
                 if(!associated)continue;
                 auto control=item.control;
@@ -2224,7 +2275,7 @@ int formControlAt(int x,int y){
             return -1;
         }
     }
-    return -1;
+    return summary;
 }
 int tabIndexElementAt(int x,int y){
     auto& tab=tabs[active];
@@ -2239,7 +2290,7 @@ int tabIndexElementAt(int x,int y){
     float targetArea=std::numeric_limits<float>::max();
     for(const auto& box:view.boxes){
         const auto& item=*box.style;
-        if(item.kind!=web::Kind::Open||item.control!=web::Control::None||item.linkId||!item.hasTabIndex||
+        if(item.kind!=web::Kind::Open||item.control!=web::Control::None||item.summaryElement||item.linkId||!item.hasTabIndex||
            !item.domNodeId||horizontal<box.x||horizontal>box.x+box.width||position<box.y||position>box.y+box.height||
            !view.pointVisible(*doc,item.domNodeId,horizontal,position,false))continue;
         const float area=std::max(0.f,box.width)*std::max(0.f,box.height);
@@ -2299,6 +2350,7 @@ void cancelRangeInput(){rangeDragItem=-1;rangeDragTab=0;}
 namespace {
 bool keyboardFocusable(const web::Item& item){
     if(item.kind!=web::Kind::Open||(item.flags&web::Disabled))return false;
+    if(item.summaryElement)return true;
     return item.control==web::Control::Text||item.control==web::Control::TextArea||
            item.control==web::Control::Checkbox||item.control==web::Control::Radio||
            item.control==web::Control::Select||item.control==web::Control::Range||
@@ -2319,8 +2371,10 @@ std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
     std::unordered_map<std::wstring,size_t> radioGroups;
     std::unordered_map<unsigned,size_t> links;
     std::vector<bool> selected;
+    web::DisclosureVisibility disclosure;
     for(unsigned i=0;i<doc.items.size();++i){
         const auto& item=doc.items[i];
+        if(!disclosure.visit(item))continue;
         if((item.kind==web::Kind::Open||item.kind==web::Kind::Text||item.kind==web::Kind::Image)&&
            item.control==web::Control::None&&item.linkId&&item.link.length&&!links.contains(item.linkId)){
             links.emplace(item.linkId,targets.size());
@@ -2329,7 +2383,7 @@ std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
                 selected.push_back(false);
             }
         }
-        if(item.kind==web::Kind::Open&&item.control==web::Control::None&&!item.linkId&&
+        if(item.kind==web::Kind::Open&&item.control==web::Control::None&&!item.summaryElement&&!item.linkId&&
            item.hasTabIndex&&item.tabIndex>=0){
             targets.push_back({false,true,item.domNodeId,i,item.tabIndex});
             selected.push_back(false);
@@ -2559,6 +2613,10 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
     const auto& item=doc.items[doc.focusedControl];
     if(!keyboardFocusable(item))return false;
+    if(item.summaryElement&&(key==VK_SPACE||key==VK_RETURN)){
+        if(activateFormControl(int(doc.focusedControl)))InvalidateRect(window,nullptr,FALSE);
+        return true;
+    }
     if(item.control==web::Control::Text&&item.textType==web::TextType::Search&&key==VK_ESCAPE&&
        web::formEditor&&GetFocus()==web::formEditor&&web::formEditorTab==tabs[active].uid&&
        web::formEditorItem==int(doc.focusedControl)){
@@ -2584,8 +2642,10 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(item.control==web::Control::Radio&&
        (key==VK_LEFT||key==VK_RIGHT||key==VK_UP||key==VK_DOWN)&&!doc.read(item.name).empty()){
         std::vector<unsigned> group;
+        web::DisclosureVisibility disclosure;
         for(unsigned i=0;i<doc.items.size();++i)
-            if(keyboardFocusable(doc.items[i])&&sameRadioGroup(doc,doc.focusedControl,i))group.push_back(i);
+            if(disclosure.visit(doc.items[i])&&keyboardFocusable(doc.items[i])&&sameRadioGroup(doc,doc.focusedControl,i))
+                group.push_back(i);
         if(group.empty())return false;
         bool previous=key==VK_LEFT||key==VK_UP;
         if((key==VK_LEFT||key==VK_RIGHT)&&(item.flags&web::Rtl))previous=!previous;
@@ -3173,6 +3233,18 @@ bool activateFormControl(int index){
     if(!doc||index<0||size_t(index)>=doc->items.size())return false;
     auto& control=doc->items[index];
     if(control.kind!=web::Kind::Open||(control.flags&web::Disabled))return false;
+    if(control.summaryElement){
+        for(int i=index-1;i>=0;--i){
+            auto& owner=doc->items[i];
+            if(!owner.detailsElement||owner.kind!=web::Kind::Open||owner.domNodeId!=control.parentDomNodeId)continue;
+            owner.detailsOpen=!owner.detailsOpen;
+            doc->hasSelection=doc->findActive=false;
+            doc->layout.reset();
+            doc->previousLayout.reset();
+            return true;
+        }
+        return false;
+    }
     if(control.control==web::Control::Checkbox){
         control.flags^=web::Checked;
         return true;

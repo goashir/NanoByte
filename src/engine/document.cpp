@@ -545,7 +545,7 @@ struct Tree {
         }
         return false;
     }
-    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr){
+    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
         if(depth>domDepthLimit||++nodes>domNodeLimit||!domId(node)){m.limited=1;return;}
@@ -624,6 +624,12 @@ struct Tree {
         }
         auto elementId=attr(e,"id");
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
+        if(name=="details"){
+            item.detailsElement=true;
+            item.detailsOpen=lxb_dom_element_has_attribute(e,bytes("open"),4);
+        }
+        item.summaryElement=summary;
+        if(item.detailsElement||item.summaryElement)style.block=true;
         if(name=="label"){
             auto target=attr(e,"for");
             bool explicitTarget=lxb_dom_element_has_attribute(e,bytes("for"),3);
@@ -880,7 +886,35 @@ struct Tree {
                 writer.emit(visible);
                 atStart=false;space=false;
             }
-        }else for(auto child=node->first_child;child&&!m.limited;child=child->next)walk(child,item,depth+1,list);
+        }else{
+            lxb_dom_node_t* firstSummary=nullptr;
+            if(item.detailsElement&&!m.limited){
+                for(auto child=node->first_child;child;child=child->next)
+                    if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="summary"){
+                        firstSummary=child;
+                        break;
+                    }
+                if(!firstSummary){
+                    Item label{};
+                    label.kind=Kind::Open;
+                    label.parentDomNodeId=item.domNodeId;
+                    label.summaryElement=true;
+                    label.size=item.size;
+                    label.color=item.color;
+                    label.font=item.font;
+                    label.flags=item.flags&Rtl;
+                    if(!writer.emit(label))return;
+                    Item text=label;
+                    text.kind=Kind::Text;
+                    text.text=writer.put(L"Details");
+                    if(!writer.emit(text))return;
+                    label.kind=Kind::Close;
+                    if(!writer.emit(label))return;
+                }
+            }
+            for(auto child=node->first_child;child&&!m.limited;child=child->next)
+                walk(child,item,depth+1,list,child==firstSummary);
+        }
         if(name=="textarea"&&!m.limited){
             bool hasText=false;
             auto firstChild=item.controlId+(style.block?1u:0u);
