@@ -24,8 +24,13 @@ void adoptDocument(net::Page& page,web::Document update){
             auto previous=old->domParents.find(node.id);
             if(previous==old->domParents.end())
                 update.domMutations.push_back({web::DomMutationKind::Inserted,node.id,0,node.parent});
-            else if(previous->second!=node.parent)
-                update.domMutations.push_back({web::DomMutationKind::Reparented,node.id,previous->second,node.parent});
+            else{
+                if(previous->second!=node.parent)
+                    update.domMutations.push_back({web::DomMutationKind::Reparented,node.id,previous->second,node.parent});
+                auto previousFingerprint=old->domFingerprints.find(node.id);
+                if(previousFingerprint!=old->domFingerprints.end()&&previousFingerprint->second!=node.fingerprint)
+                    update.domMutations.push_back({web::DomMutationKind::Updated,node.id,node.parent,node.parent});
+            }
         }
         for(const auto& node:old->domNodes)if(!update.domParents.contains(node.id))
             update.domMutations.push_back({web::DomMutationKind::Removed,node.id,node.parent,0});

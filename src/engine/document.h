@@ -17,8 +17,8 @@ using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
 struct Span { unsigned start=0,length=0; };
-struct DomNodeRecord { DomNodeId id=0,parent=0; };
-enum class DomMutationKind : unsigned { Inserted,Removed,Reparented };
+struct DomNodeRecord { DomNodeId id=0,parent=0;std::uint64_t fingerprint=0; };
+enum class DomMutationKind : unsigned { Inserted,Removed,Reparented,Updated };
 struct DomMutation { DomMutationKind kind=DomMutationKind::Inserted;DomNodeId node=0,oldParent=0,newParent=0; };
 enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
@@ -98,6 +98,7 @@ struct Document {
     std::vector<DomMutation> domMutations;
     std::vector<Item> items;
     std::unordered_map<DomNodeId,DomNodeId> domParents;
+    std::unordered_map<DomNodeId,std::uint64_t> domFingerprints;
     std::unordered_map<DomNodeId,unsigned> linkItemsByNode;
     std::unordered_map<DomNodeId,std::wstring> formValues;
     // Both the select key and selected option value use stable DOM node IDs.

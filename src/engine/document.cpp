@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -253,6 +254,32 @@ struct Tree {
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
+    static void hashBytes(std::uint64_t& hash,const lxb_char_t* value,size_t length){
+        for(size_t i=0;i<length;++i){hash^=value[i];hash*=1099511628211ull;}
+        hash^=0xff;hash*=1099511628211ull;
+    }
+    static void hashNumber(std::uint64_t& hash,std::uint64_t value){
+        for(unsigned i=0;i<8;++i){hash^=std::uint8_t(value>>(i*8));hash*=1099511628211ull;}
+    }
+    static std::uint64_t domFingerprint(const lxb_dom_node_t* node){
+        std::uint64_t hash=14695981039346656037ull;
+        hashNumber(hash,node->type);
+        if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
+            hashNumber(hash,node->ns);hashNumber(hash,node->local_name);
+            for(auto attribute=lxb_dom_element_first_attribute(lxb_dom_interface_element(const_cast<lxb_dom_node_t*>(node)));
+                attribute;attribute=lxb_dom_element_next_attribute(attribute)){
+                size_t nameLength=0,valueLength=0;
+                auto name=lxb_dom_attr_qualified_name(attribute,&nameLength);
+                auto value=lxb_dom_attr_value(attribute,&valueLength);
+                hashBytes(hash,name,nameLength);
+                hashBytes(hash,value,valueLength);
+            }
+        }else if(node->type==LXB_DOM_NODE_TYPE_TEXT){
+            const auto& data=lxb_dom_interface_character_data(const_cast<lxb_dom_node_t*>(node))->data;
+            hashBytes(hash,data.data,data.length);
+        }
+        return hash;
+    }
     Tree(Packet& packet,Name url,float density,float width,
          std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& ids,std::uint32_t& nextId):
         writer{packet},urls(url),domIds(ids),nextDomId(nextId),domRecorded(domNodeLimit+1),
@@ -278,7 +305,7 @@ struct Tree {
             domIds.emplace(node,id);
         }
         if(id<domRecorded.size()&&!domRecorded[id]&&writer.out.meta.domCount<domNodeLimit){
-            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId};
+            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId,domFingerprint(node)};
             domRecorded[id]=1;
         }
         return id;
