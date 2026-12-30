@@ -68,6 +68,7 @@ bool firstFrameReady=false;
 std::wstring pendingDocumentLink;
 bool pendingLinkContext=false;
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
+    static std::wstring linkStatus;
     switch(msg){
     case WM_CHAR:
         if(settingsTyping&&internal()==2){
@@ -331,7 +332,24 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             if(row!=chosen){ chosen=row; invalidateResults(w); }
             if(row>=0) return 0;
         }
-        if(!documentLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)).empty())SetCursor(LoadCursor(nullptr,IDC_HAND));
+        if(msg==WM_MOUSEMOVE){
+            auto link=documentStatusLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            if(link!=linkStatus){
+                linkStatus=std::move(link);
+                RECT client{};GetClientRect(w,&client);
+                RECT area{0,client.bottom-px(24),client.right,client.bottom};
+                InvalidateRect(w,&area,FALSE);
+            }
+            if(!documentLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)).empty())SetCursor(LoadCursor(nullptr,IDC_HAND));
+        }else{
+            auto link=focusedDocumentLink();
+            if(link!=linkStatus){
+                linkStatus=std::move(link);
+                RECT client{};GetClientRect(w,&client);
+                RECT area{0,client.bottom-px(24),client.right,client.bottom};
+                InvalidateRect(w,&area,FALSE);
+            }
+        }
         if(full&&!dropdown&&!permissions::visible()&&pressed<0){
             int y=GET_Y_LPARAM(lp);
             RECT area=noticeBounds();

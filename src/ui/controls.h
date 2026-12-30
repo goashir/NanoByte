@@ -19,6 +19,7 @@ void paintContent(HWND,HDC,RECT);
 bool paintDocument(HWND,HDC,RECT,web::Document&);
 std::wstring documentLink(int,int,bool* newContext=nullptr);
 std::wstring focusedDocumentLink(POINT* clientPoint=nullptr);
+std::wstring documentStatusLink(int,int);
 bool beginDocumentSelection(int,int);
 bool updateDocumentSelection(HWND,int,int);
 bool documentSelectionActive();

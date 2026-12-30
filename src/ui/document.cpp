@@ -1118,6 +1118,10 @@ std::wstring focusedDocumentLink(POINT* clientPoint){
     }
     return {};
 }
+std::wstring documentStatusLink(int x,int y){
+    auto hovered=documentLink(x,y);
+    return hovered.empty()?focusedDocumentLink():hovered;
+}
 int formControlAt(int x,int y){
     auto& tab=tabs[active];
     int top=full?0:(header?px(bookmarksBar?128:96):0);

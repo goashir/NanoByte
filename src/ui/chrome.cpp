@@ -470,8 +470,16 @@ void paintContent(HWND w,HDC dc,RECT dirty){
     if(list) ExcludeClipRect(dc,next.left,next.top,next.right,next.bottom);
     if(RectVisible(dc,&dirty)) paintPage(w,dc,dirty);
     const auto& tab=tabs[active];
-    if(tab.load){
-        const wchar_t* status=L"Preparing page…";
+    std::wstring status;
+    auto capture=GetCapture();
+    if(!capture||capture==w){
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        ScreenToClient(w,&cursor);
+        status=documentStatusLink(cursor.x,cursor.y);
+    }else status=focusedDocumentLink();
+    if(status.empty()&&tab.load){
+        status=L"Preparing page…";
         if(const auto& response=tab.response){
             if(response->done){
                 status=response->stylesDeadline&&(!response->document||!response->document->meta.complete)
@@ -487,19 +495,21 @@ void paintContent(HWND w,HDC dc,RECT dirty){
                 }
             }
         }
+    }
+    if(!status.empty()){
         RECT client{};
         GetClientRect(w,&client);
-        RECT badge{0,client.bottom-px(24),std::min<LONG>(client.right,px(240)),client.bottom};
+        RECT badge{0,client.bottom-px(24),std::min<LONG>(client.right,px(720)),client.bottom};
         if(RectVisible(dc,&badge)){
             SelectObject(dc,ui);
             SetBkMode(dc,TRANSPARENT);
             SetTextColor(dc,appearance::color(RGB(238,232,248)));
             SIZE size{};
-            GetTextExtentPoint32(dc,status,int(wcslen(status)),&size);
-            badge.right=std::min<LONG>(badge.right,size.cx+px(16));
+            GetTextExtentPoint32(dc,status.c_str(),int(status.size()),&size);
+            badge.right=std::min<LONG>(badge.right,std::max<LONG>(px(180),size.cx+px(16)));
             FillRect(dc,&badge,fieldBrush);
             badge.left+=px(8);
-            DrawText(dc,status,-1,&badge,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
+            DrawText(dc,status.c_str(),int(status.size()),&badge,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         }
     }
     RestoreDC(dc,saved);
