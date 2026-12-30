@@ -120,6 +120,29 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '#left {direction:ltr;margin-left:9px!important;padding-right:5%;margin-bottom:-4px}'
                     '</style><div class=sample id=right>نمونه</div>'
                     '<div class=sample id=left lang=en>Sample</div>').encode()
+        elif self.path == '/flex':
+            body = (
+                '<style>'
+                '#row {display:flex;width:300px;height:80px;gap:20px;align-items:center}'
+                '#a {flex:1 1 80px;max-width:100px;height:20px;order:1}'
+                '#b {flex:2 1 80px;height:30px;order:-1}'
+                '#wrap {display:flex;width:150px;height:130px;flex-flow:row wrap;'
+                'gap:10px 15px;align-content:space-between;align-items:flex-start}'
+                '#wrap span {flex:0 0 65px;height:20px}'
+                '#wrap #w3 {height:30px}'
+                '#column {display:flex;flex-direction:column-reverse;width:120px;height:120px;'
+                'row-gap:10px;align-items:flex-start;direction:rtl}'
+                '#column span {width:40px;flex:0 0 30px}'
+                '#inline {display:inline-flex;gap:5px;align-items:center}'
+                '#inline span {width:30px;height:20px;flex:none}'
+                '#anonymous {display:flex;width:240px;gap:8px}'
+                '#fixed {flex:none;width:40px}'
+                '</style><div id=row><span id=a>A</span><span id=b>B</span></div>'
+                '<div id=wrap><span id=w1>1</span><span id=w2>2</span><span id=w3>3</span></div>'
+                '<div id=column><span id=c1>X</span><span id=c2>Y</span></div>'
+                '<div id=paragraph>Before <span id=inline><span id=i1>I</span><span id=i2>II</span></span> after</div>'
+                '<div id=anonymous>Left <span id=fixed>Fixed</span> Right</div>'
+            ).encode()
         elif self.path == '/sizing':
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'

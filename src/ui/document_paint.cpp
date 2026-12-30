@@ -318,7 +318,8 @@ void Layout::paint(const Document& doc,float first,float last){
         target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry.Get()),layer.Get());
         return true;
     };
-    for(auto& box:boxes){
+    for(size_t i=0;i<boxes.size();++i){
+        const auto& box=boxes[boxPaintOrder.empty()?i:boxPaintOrder[i]];
         if(box.y+box.height<first||box.y>last)continue;
         auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
         auto& s=*box.style;
@@ -425,7 +426,8 @@ void Layout::paint(const Document& doc,float first,float last){
                 target->DrawRectangle(D2D1::RectF(box.x-3,box.y-3,box.x+box.width+3,box.y+box.height+3),b,1.5f);
         }
     }
-    for(auto& box:boxes){
+    for(size_t i=0;i<boxes.size();++i){
+        const auto& box=boxes[boxPaintOrder.empty()?i:boxPaintOrder[i]];
         auto& style=*box.style;
         auto marker=doc.read(style.marker);
         float top=box.y+style.border+box.padding[0];
@@ -478,36 +480,43 @@ void Layout::paint(const Document& doc,float first,float last){
     }
     auto ink=brush(0xff202124);
     if(!ink)return;
-    auto visible=lines.begin();
-    if(orderedLines)visible=std::lower_bound(visible,lines.end(),first,
-        [](const Line& line,float y){return line.y+line.height<y;});
-    for(;visible!=lines.end();++visible){
-        if(orderedLines&&visible->y>last)break;
-        if(visible->y<=last&&visible->y+visible->height>=first){
-            PaintClip ancestorClip(target,lineClip(*visible));
-            target->DrawTextLayout(D2D1::Point2F(visible->x,visible->y),visible->layout.Get(),ink);
-            for(const auto& run:visible->runs){
-                if(!run.item->overline||run.item->kind==Kind::Image||!run.range.length)continue;
-                UINT32 count=0;
-                visible->layout->HitTestTextRange(run.range.startPosition,run.range.length,
-                    visible->x,visible->y,nullptr,0,&count);
-                if(!count)continue;
-                std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
-                if(FAILED(visible->layout->HitTestTextRange(run.range.startPosition,run.range.length,
-                    visible->x,visible->y,metrics.data(),count,&count)))continue;
-                auto decoration=brush(run.item->color);
-                if(!decoration)continue;
-                const float thickness=std::max(1.f,float(run.item->size)/16.f);
-                for(UINT32 i=0;i<count;++i){
-                    const auto& hit=metrics[i];
-                    const float top=hit.top+1.f+std::max(0.f,(hit.height-float(run.item->size))*.5f);
-                    target->DrawLine(D2D1::Point2F(hit.left,top),D2D1::Point2F(hit.left+hit.width,top),
-                        decoration,thickness);
-                }
+    auto paintLine=[&](const Line& line){
+        if(line.y>last||line.y+line.height<first)return;
+        PaintClip ancestorClip(target,lineClip(line));
+        target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
+        for(const auto& run:line.runs){
+            if(!run.item->overline||run.object()||!run.range.length)continue;
+            UINT32 count=0;
+            line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                line.x,line.y,nullptr,0,&count);
+            if(!count)continue;
+            std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+            if(FAILED(line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                line.x,line.y,metrics.data(),count,&count)))continue;
+            auto decoration=brush(run.item->color);
+            if(!decoration)continue;
+            const float thickness=std::max(1.f,float(run.item->size)/16.f);
+            for(UINT32 i=0;i<count;++i){
+                const auto& hit=metrics[i];
+                const float top=hit.top+1.f+std::max(0.f,(hit.height-float(run.item->size))*.5f);
+                target->DrawLine(D2D1::Point2F(hit.left,top),D2D1::Point2F(hit.left+hit.width,top),
+                    decoration,thickness);
             }
         }
+    };
+    if(!linePaintOrder.empty()){
+        for(auto index:linePaintOrder)paintLine(lines[index]);
+    }else{
+        auto visible=lines.begin();
+        if(orderedLines)visible=std::lower_bound(visible,lines.end(),first,
+            [](const Line& line,float y){return line.y+line.height<y;});
+        for(;visible!=lines.end();++visible){
+            if(orderedLines&&visible->y>last)break;
+            paintLine(*visible);
+        }
     }
-    for(const auto& line:lines){
+    for(size_t i=0;i<lines.size();++i){
+        const auto& line=lines[linePaintOrder.empty()?i:linePaintOrder[i]];
         if(line.y>last||line.y+line.height<first)continue;
         PaintClip ancestorClip(target,lineClip(line));
         for(const auto& run:line.runs){

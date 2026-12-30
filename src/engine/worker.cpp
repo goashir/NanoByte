@@ -218,6 +218,17 @@ struct Process final : Worker {
                 if(!std::isfinite(size->value)||size->unit>SizeUnit::Percent)*size={};
                 else size->value=std::clamp(size->value,0.f,size->unit==SizeUnit::Percent?1000.f:8192.f);
             }
+            auto& flex=item.flex;
+            if(flex.direction>FlexDirection::ColumnReverse||flex.wrap>FlexWrap::WrapReverse||
+               flex.justify>FlexAlign::Baseline||flex.items>FlexAlign::Baseline||
+               flex.content>FlexAlign::Baseline||flex.self>FlexAlign::Baseline)flex={};
+            flex.order=std::clamp(flex.order,-100000,100000);
+            flex.grow=std::isfinite(flex.grow)?std::clamp(flex.grow,0.f,10000.f):0.f;
+            flex.shrink=std::isfinite(flex.shrink)?std::clamp(flex.shrink,0.f,10000.f):1.f;
+            for(auto* length:{&flex.basis,&flex.rowGap,&flex.colGap}){
+                if(!std::isfinite(length->value)||length->unit>SizeUnit::ViewHeight)*length={};
+                else length->value=std::clamp(length->value,0.f,8192.f);
+            }
             item.border=std::clamp(item.border,0,64);
             auto edge=[](BoxLength& length,float minimum){
                 if(!std::isfinite(length.value)||length.unit>SizeUnit::ViewHeight)length=0;

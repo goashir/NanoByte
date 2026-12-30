@@ -229,6 +229,12 @@ if(options.starts_with(L"--markup=")){
     if(!checkLogical(L"نمونه",true,32,26)||!checkLogical(L"Sample",false,26,9))return 142;
     extern bool checkBoxAndInlineLayout(const web::Document&);
     if(!checkBoxAndInlineLayout(*logical))return 176;
+    navigate(w,base+L"/flex");
+    auto flex=wait();
+    extern bool checkFlexLayout(const web::Document&);
+    if(!flex||!checkFlexLayout(*flex))return 177;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!preview(dc,L"build/native-flex.png",px(680)))return 178;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;

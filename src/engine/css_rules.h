@@ -9,5 +9,7 @@ struct Rule {
     size_t position;
     size_t order=0;
 };
+bool applyFlexProperty(Item& item,const Item& parent,Name key,Name value);
+bool isFlexProperty(Name key);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
 } // namespace web::markup

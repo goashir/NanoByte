@@ -1,5 +1,6 @@
 #include "../src/ui/controls.h"
 #include "../src/ui/document_layout.h"
+#include "../src/ui/flex_layout.h"
 #include "../src/ui/document_graphics.h"
 #include "../src/engine/network.h"
 
@@ -386,4 +387,62 @@ bool checkBoxAndInlineLayout(const web::Document& parsed){
     return run.imageWidth==80&&run.imageHeight==30&&run.baseline==50&&
         row.range.startPosition<=run.range.startPosition&&
         row.baseline+.01f>=run.baseline&&row.height+.01f>=row.baseline;
+}
+
+bool checkFlexLayout(const web::Document& doc){
+    auto closeEnough=[](float a,float b){return std::abs(a-b)<.05f;};
+    web::FlexLayout solver;
+    solver.mainSize=160;
+    solver.mainGap=10;
+    solver.slots.resize(2);
+    solver.slots[0].base=100;solver.slots[0].minimum=90;
+    solver.slots[1].base=100;
+    solver.resolveMain();
+    if(!closeEnough(solver.slots[0].main,90)||!closeEnough(solver.slots[1].main,60))return false;
+
+    solver.mainSize=200;
+    solver.mainGap=0;
+    solver.slots[0].base=40;solver.slots[0].minimum=0;
+    solver.slots[1].base=40;
+    solver.slots[1].mainMargin.autoBefore=true;
+    solver.resolveMain();
+    if(!closeEnough(solver.slots[1].mainPosition,160))return false;
+    solver.reverseMain=true;
+    solver.resolveMain();
+    if(!closeEnough(solver.slots[0].mainPosition,160)||!closeEnough(solver.slots[1].mainPosition,0))return false;
+
+    web::Layout view;
+    view.build(doc,640,800,1,nullptr);
+    auto find=[&](std::wstring_view id)->const web::Box*{
+        for(const auto& box:view.boxes)if(doc.read(box.style->elementId)==id)return &box;
+        return nullptr;
+    };
+    auto row=find(L"row"),a=find(L"a"),b=find(L"b");
+    if(!row||!a||!b||!row->style->flex.container||
+       !closeEnough(b->x-row->x,0)||!closeEnough(b->width,180)||
+       !closeEnough(a->x-row->x,200)||!closeEnough(a->width,100)||
+       !closeEnough(a->y-row->y,30)||!closeEnough(b->y-row->y,25))return false;
+    const auto first=std::find(view.boxPaintOrder.begin(),view.boxPaintOrder.end(),size_t(b-view.boxes.data()));
+    const auto second=std::find(view.boxPaintOrder.begin(),view.boxPaintOrder.end(),size_t(a-view.boxes.data()));
+    if(first==view.boxPaintOrder.end()||second==view.boxPaintOrder.end()||first>=second)return false;
+
+    auto wrap=find(L"wrap"),w1=find(L"w1"),w2=find(L"w2"),w3=find(L"w3");
+    if(!wrap||!w1||!w2||!w3||!closeEnough(w1->y,wrap->y)||!closeEnough(w2->y,w1->y)||
+       !closeEnough(w2->x-w1->x,80)||!closeEnough(w3->x,w1->x)||!closeEnough(w3->y-wrap->y,100))return false;
+
+    auto column=find(L"column"),c1=find(L"c1"),c2=find(L"c2");
+    if(!column||!c1||!c2||!closeEnough(c1->x-column->x,80)||!closeEnough(c2->x,c1->x)||
+       !closeEnough(c1->y-column->y,90)||!closeEnough(c2->y-column->y,50))return false;
+
+    auto paragraph=find(L"paragraph"),inlined=find(L"inline"),i1=find(L"i1"),i2=find(L"i2");
+    if(!paragraph||!inlined||!i1||!i2||!inlined->style->flex.inlineContainer||
+       !closeEnough(inlined->width,65)||inlined->x<=paragraph->x||!closeEnough(i1->x,inlined->x)||
+       !closeEnough(i2->x-i1->x,35))return false;
+    bool inlineObject=false;
+    for(const auto& line:view.lines)for(const auto& run:line.runs)if(run.inlineEndBox&&run.item==inlined->style){
+        auto bounds=line.objectBounds(run);
+        inlineObject=bounds&&closeEnough(bounds->left,inlined->x)&&closeEnough(bounds->top,inlined->y);
+    }
+    auto anon=find(L"anonymous"),fixed=find(L"fixed");
+    return inlineObject&&anon&&fixed&&fixed->x>anon->x&&closeEnough(fixed->width,40);
 }

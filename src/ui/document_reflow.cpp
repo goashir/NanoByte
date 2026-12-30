@@ -30,7 +30,7 @@ bool paintsBox(const Box& box,const Document& doc){
 } // namespace
 
 bool Layout::independentItem(const Item& item){
-    return item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
+    return !item.flex.container&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
         !item.detailsElement&&!item.summaryElement&&item.kind!=Kind::Image&&
         !item.image.length&&!item.imageAlt.length&&!item.backgroundImage.length;
 }
@@ -82,7 +82,7 @@ void Layout::appendSubtree(const Document& previous,const Document& doc,const La
 
 float Layout::damageStart(const Document& previous,const Document& current) const{
     const auto& old=*previous.layout;
-    if(paper!=old.paper||previous.hasSelection||current.hasSelection||
+    if(boxPaintOrder!=old.boxPaintOrder||linePaintOrder!=old.linePaintOrder||paper!=old.paper||previous.hasSelection||current.hasSelection||
        !previous.findQuery.empty()||!current.findQuery.empty()||
        previous.focusedControl!=current.focusedControl||previous.focusedLink!=current.focusedLink||
        previous.focusedNode!=current.focusedNode||previous.images!=current.images||

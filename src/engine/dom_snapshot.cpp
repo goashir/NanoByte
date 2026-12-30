@@ -333,7 +333,8 @@ struct Tree {
             item.detailsOpen=lxb_dom_element_has_attribute(e,bytes("open"),4);
         }
         item.summaryElement=summary;
-        if(item.detailsElement||item.summaryElement)style.block=true;
+        if(item.detailsElement||item.summaryElement||parent.flex.container)style.block=true;
+        if(parent.flex.container)item.flex.inlineContainer=false;
         if(name=="label"){
             auto target=attr(e,"for");
             bool explicitTarget=lxb_dom_element_has_attribute(e,bytes("for"),3);
@@ -516,6 +517,12 @@ struct Tree {
         }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
+            if(item.flex.inlineContainer&&space&&!atStart){
+                Item gap=parent;
+                gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);
+                gap.text=writer.put(L" ");
+                writer.emit(gap);
+            }
             item.kind=Kind::Open;
             if(!writer.emit(item))return;
             atStart=true;space=false;
@@ -626,7 +633,7 @@ struct Tree {
             }
             if(!hasText){Item text=item;text.kind=Kind::Text;writer.emit(text);}
         }
-        if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=true;space=false;}
+        if(style.block){item.kind=Kind::Close;writer.emit(item);atStart=!item.flex.inlineContainer;space=false;}
     }
 };
 }

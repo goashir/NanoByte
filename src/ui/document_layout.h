@@ -16,6 +16,8 @@ struct Run {
     float objectWidth=0,objectHeight=0,baseline=0;
     float imageLeft=0,imageTop=0,imageWidth=0,imageHeight=0;
     std::array<float,4> margin{};
+    size_t inlineBox=0,inlineEndBox=0,inlineFirstLine=0,inlineEndLine=0;
+    bool object() const {return item->kind==Kind::Image||inlineEndBox!=0;}
 };
 struct LineBox {
     DWRITE_TEXT_RANGE range;
@@ -103,6 +105,7 @@ public:
     std::vector<LayoutBlock> blocks;
     size_t reusedBlocks=0;
     std::vector<Line> lines;
+    std::vector<size_t> boxPaintOrder,linePaintOrder;
 
     void build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous,
                const Layout* local=nullptr);

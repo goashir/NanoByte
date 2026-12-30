@@ -12,6 +12,7 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
     BoxLength* result=margin?item.margin:item.padding;
     auto parse=[&](Name part)->std::optional<BoxLength>{
         if(part=="none"||(!margin&&part=="auto"))return {};
+        if(part=="initial"||part=="unset"||part=="revert")return BoxLength{0};
         return boxLength(part,item.size,margin);
     };
     auto put=[&](int side,Name part){
@@ -220,11 +221,17 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         Name value=normalized;
         if(key=="color")continue;
         if(key=="display"){
-            if(value=="none")result.hidden=true;
+            item.flex.container=value=="flex"||value=="inline-flex"||
+                (value=="inherit"&&parent.flex.container);
+            item.flex.inlineContainer=value=="inline-flex"||(value=="inherit"&&parent.flex.inlineContainer);
+            if(item.flex.container){result.block=true;result.listItem=false;}
+            else if(value=="none")result.hidden=true;
             else if(value=="list-item"){result.block=true;result.listItem=true;}
             else if(value=="inline"||value=="inline-block"){result.block=false;result.listItem=false;}
             else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
+        }else if(isFlexProperty(key)){
+            applyFlexProperty(item,parent,key,value);
         }else if(key=="background-image"){
             if(value=="none"){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage={};}
             else if(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||

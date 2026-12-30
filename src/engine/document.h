@@ -71,6 +71,20 @@ struct BoxLength {
     constexpr BoxLength(float amount,SizeUnit type):value(amount),unit(type){}
     bool operator==(const BoxLength&) const=default;
 };
+enum class FlexDirection : unsigned char { Row, RowReverse, Column, ColumnReverse };
+enum class FlexWrap : unsigned char { NoWrap, Wrap, WrapReverse };
+enum class FlexAlign : unsigned char { Auto, Start, End, Center, Stretch, Between, Around, Evenly, Baseline };
+struct FlexStyle {
+    bool container=false,inlineContainer=false,basisContent=false;
+    FlexDirection direction=FlexDirection::Row;
+    FlexWrap wrap=FlexWrap::NoWrap;
+    FlexAlign justify=FlexAlign::Start,items=FlexAlign::Stretch;
+    FlexAlign content=FlexAlign::Stretch,self=FlexAlign::Auto;
+    int order=0;
+    float grow=0,shrink=1;
+    BoxLength basis,rowGap,colGap;
+    bool operator==(const FlexStyle&) const=default;
+};
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 struct Item {
     Kind kind=Kind::Text;
@@ -114,6 +128,7 @@ struct Item {
     LineHeightKind lineHeightKind=LineHeightKind::Normal;
     float lineHeight=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
+    FlexStyle flex;
     InlineAlign inlineAlign=InlineAlign::Baseline;
     BoxLength inlineOffset;
     BoxLength margin[4]{0,0,0,0},padding[4]{0,0,0,0};
@@ -129,7 +144,7 @@ struct Item {
     bool detailsElement=false,detailsOpen=false,summaryElement=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
-        return std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
+        return flex==other.flex&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
                         objectPositionX,objectPositionY,objectOffsetX,objectOffsetY,objectFromRight,objectFromBottom,
                         backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
                         gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,
