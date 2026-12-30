@@ -769,7 +769,8 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(result==HRESULT(D2DERR_RECREATE_TARGET))gfx.target.Reset();
     return SUCCEEDED(result);
 }
-std::wstring documentLink(int x,int y){
+std::wstring documentLink(int x,int y,bool* newContext){
+    if(newContext)*newContext=false;
     auto& tab=tabs[active];
     int top=header?px(bookmarksBar?128:96):0;
     if(!tab.response||y<top||dropdown)return {};
@@ -788,7 +789,10 @@ std::wstring documentLink(int x,int y){
             auto link=doc->read(run.item->link);
             if(link.empty()||link.size()>4096)return {};
             std::wstring url(link);
-            if((url.starts_with(L"https://")||url.starts_with(L"http://"))&&net::valid(url))return url;
+            if((url.starts_with(L"https://")||url.starts_with(L"http://"))&&net::valid(url)){
+                if(newContext)*newContext=bool(run.item->flags&web::NewContext);
+                return url;
+            }
             return {};
         }
     }

@@ -17,7 +17,7 @@ void drawChrome(HDC,HWND);
 void paintHeader(HWND,HDC);
 void paintContent(HWND,HDC,RECT);
 bool paintDocument(HWND,HDC,RECT,web::Document&);
-std::wstring documentLink(int,int);
+std::wstring documentLink(int,int,bool* newContext=nullptr);
 int formControlAt(int,int);
 bool activateFormControl(int);
 bool openSelectMenu(HWND,int,int,int);

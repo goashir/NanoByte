@@ -358,7 +358,15 @@ struct Tree {
             }
             item.marker=writer.put(listMarker(item.listStyle,number));
         }
-        if(name=="a")item.link=writer.putUrl(urls.target(attr(e,"href")));
+        if(name=="a"){
+            item.link=writer.putUrl(urls.target(attr(e,"href")));
+            auto target=lower(attr(e,"target"));
+            auto first=target.find_first_not_of(" \t\r\n\f");
+            if(first!=target.npos){
+                target=target.substr(first,target.find_last_not_of(" \t\r\n\f")-first+1);
+                if(target=="_blank")item.flags|=NewContext;
+            }
+        }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
             item.kind=Kind::Open;

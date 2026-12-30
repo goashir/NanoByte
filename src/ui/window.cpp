@@ -402,10 +402,11 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(library::visible()) library::hide();
         int row=rowAt(w,x,y);
         if(row>=0){ chosen=row; accept(w); return 0; }
-        auto url=documentLink(x,y);
+        bool newContext=false;
+        auto url=documentLink(x,y,&newContext);
         dismiss(w);
         if(!url.empty()){
-            if(msg==WM_MBUTTONDOWN)newTab(w,false,tabs[active].privateMode);
+            if(msg==WM_MBUTTONDOWN||newContext)newTab(w,false,tabs[active].privateMode);
             navigate(w,std::move(url));
             return 0;
         }
