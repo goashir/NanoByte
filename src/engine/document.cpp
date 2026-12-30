@@ -243,6 +243,7 @@ struct Tree {
     Urls urls;
     std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& domIds;
     std::uint32_t& nextDomId;
+    std::vector<std::uint8_t> domRecorded;
     double targetDensity=1;
     double viewportWidth=1280;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
@@ -254,7 +255,7 @@ struct Tree {
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
     Tree(Packet& packet,Name url,float density,float width,
          std::unordered_map<const lxb_dom_node_t*,std::uint32_t>& ids,std::uint32_t& nextId):
-        writer{packet},urls(url),domIds(ids),nextDomId(nextId),
+        writer{packet},urls(url),domIds(ids),nextDomId(nextId),domRecorded(domNodeLimit+1),
         targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){
         writer.resolveUrl=[this](Name reference,std::wstring_view base){
             if(base.empty())return urls.target(reference);
@@ -266,10 +267,20 @@ struct Tree {
         };
     }
     std::uint32_t domId(const lxb_dom_node_t* node){
-        if(auto found=domIds.find(node);found!=domIds.end())return found->second;
-        if(!nextDomId||nextDomId>domNodeLimit)return 0;
-        auto id=nextDomId++;
-        domIds.emplace(node,id);
+        if(!node)return 0;
+        auto parent=node->parent;
+        auto parentId=parent&&parent->type==LXB_DOM_NODE_TYPE_ELEMENT?domId(parent):0;
+        std::uint32_t id=0;
+        if(auto found=domIds.find(node);found!=domIds.end())id=found->second;
+        else{
+            if(!nextDomId||nextDomId>domNodeLimit)return 0;
+            id=nextDomId++;
+            domIds.emplace(node,id);
+        }
+        if(id<domRecorded.size()&&!domRecorded[id]&&writer.out.meta.domCount<domNodeLimit){
+            writer.out.domNodes[writer.out.meta.domCount++]={id,parentId};
+            domRecorded[id]=1;
+        }
         return id;
     }
     std::uint32_t domParentId(const lxb_dom_node_t* node){
@@ -421,22 +432,24 @@ struct Tree {
         if(selected.empty())selected=bestWidthAbove.empty()?bestWidthBelow:bestWidthAbove;
         return selected.empty()?L"":urls.target(selected);
     }
-    void indexDomAndForms(lxb_dom_node_t* node,unsigned depth=0){
+    void indexDomAndForms(lxb_dom_node_t* node,unsigned depth=0,bool formsAllowed=true){
         if(!node||depth>domDepthLimit||++formScanNodes>domNodeLimit)return;
         domId(node);
+        bool childFormsAllowed=formsAllowed;
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             auto element=lxb_dom_interface_element(node);
             auto name=tag(element);
             if(name=="head"||name=="script"||name=="style"||name=="template"||name=="noscript"||
-               name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
-            if(name=="form"){
+               name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")
+                childFormsAllowed=false;
+            if(name=="form"&&formsAllowed){
                 auto id=++forms;
                 formNumbers.emplace(node,id);
                 auto name=attr(element,"id");
                 if(!name.empty())formsById.try_emplace(std::string(name),node);
             }
         }
-        for(auto child=node->first_child;child;child=child->next)indexDomAndForms(child,depth+1);
+        for(auto child=node->first_child;child;child=child->next)indexDomAndForms(child,depth+1,childFormsAllowed);
     }
     void bindForm(Item& item,lxb_dom_node_t* node,unsigned id){
         auto element=lxb_dom_interface_element(node);

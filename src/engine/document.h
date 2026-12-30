@@ -17,6 +17,7 @@ using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8;
 struct Span { unsigned start=0,length=0; };
+struct DomNodeRecord { DomNodeId id=0,parent=0; };
 enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number };
@@ -74,13 +75,14 @@ struct Item {
     bool formPost=false,formValid=true,lazyImage=false;
 };
 struct Meta {
-    unsigned html=0,complete=0,limited=0,count=0,used=0;
+    unsigned html=0,complete=0,limited=0,count=0,used=0,domCount=0;
     Span title{},icon{},encoding{};
     unsigned pendingStyles=0;
     Span sheets[sheetLimit]{};
 };
 struct Packet {
     Meta meta;
+    DomNodeRecord domNodes[domNodeLimit];
     Item items[itemLimit];
     wchar_t text[charLimit];
 };
@@ -90,7 +92,9 @@ struct TextPoint { unsigned item=0,offset=0; };
 struct Document {
     Meta meta;
     std::wstring text,title,icon;
+    std::vector<DomNodeRecord> domNodes;
     std::vector<Item> items;
+    std::unordered_map<DomNodeId,DomNodeId> domParents;
     std::unordered_map<DomNodeId,std::wstring> formValues;
     // Both the select key and selected option value use stable DOM node IDs.
     std::unordered_map<DomNodeId,DomNodeId> formSelections;
@@ -103,6 +107,17 @@ struct Document {
     bool findActive=false;
     std::shared_ptr<Layout> layout;
     std::shared_ptr<const Document> previousLayout;
+    std::vector<DomNodeId> domEventPath(DomNodeId target) const {
+        std::vector<DomNodeId> path;
+        for(unsigned depth=0;target&&depth<=domDepthLimit;++depth){
+            path.push_back(target);
+            auto parent=domParents.find(target);
+            if(parent==domParents.end()||!parent->second)break;
+            target=parent->second;
+            for(auto ancestor:path)if(ancestor==target)return path;
+        }
+        return path;
+    }
     std::wstring_view read(Span span) const {
         if(span.start>text.size()||span.length>text.size()-span.start)return {};
         return std::wstring_view(text).substr(span.start,span.length);
