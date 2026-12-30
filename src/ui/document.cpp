@@ -1317,6 +1317,84 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(result==HRESULT(D2DERR_RECREATE_TARGET))gfx.target.Reset();
     return SUCCEEDED(result);
 }
+void invalidateDocumentUpdate(HWND window,const web::Document& doc){
+    auto previous=doc.previousLayout;
+    if(!previous||!previous->layout||doc.domMutations.empty()){
+        InvalidateRect(window,nullptr,FALSE);
+        return;
+    }
+    const auto& layout=*previous->layout;
+    RECT client{};
+    GetClientRect(window,&client);
+    const int contentTop=full?0:header?px(bookmarksBar?128:96):0;
+    const auto& tab=tabs[active];
+    const float factor=(dpi/96.f)*(tab.zoom/100.f);
+    const float available=width/factor;
+    const float viewportHeight=std::max(0L,client.bottom-contentTop)/factor;
+    if(layout.width!=available||layout.viewportHeight!=viewportHeight||layout.scale!=factor||
+       layout.generation!=web::graphics.generation){
+        InvalidateRect(window,nullptr,FALSE);
+        return;
+    }
+    // A reflow can shrink the page and clamp a scrolled viewport to a new end.
+    if(tab.viewport.offset>0){
+        InvalidateRect(window,nullptr,FALSE);
+        return;
+    }
+    const float missing=std::numeric_limits<float>::infinity();
+    std::vector<float> topByNode(previous->domNodes.size(),missing);
+    std::vector<float> tableTopByNode(previous->domNodes.size(),missing);
+    auto recordTop=[&](web::DomNodeId id,float y){
+        if(id&&id<topByNode.size())topByNode[id]=std::min(topByNode[id],y);
+    };
+    for(const auto& box:layout.boxes)if(box.style){
+        recordTop(box.style->domNodeId,box.y);
+        if(box.style->flags&web::Table)
+            if(box.style->domNodeId&&box.style->domNodeId<tableTopByNode.size())
+                tableTopByNode[box.style->domNodeId]=std::min(tableTopByNode[box.style->domNodeId],box.y);
+    }
+    for(const auto& line:layout.lines)for(const auto& run:line.runs)
+        if(run.item)recordTop(run.item->domNodeId,line.y);
+    float first=missing;
+    auto consider=[&](web::DomNodeId id){
+        float local=missing;
+        for(unsigned depth=0;id&&depth<=web::domDepthLimit;++depth){
+            if(id<topByNode.size()){
+                local=std::min(local,topByNode[id]);
+                if(std::isfinite(tableTopByNode[id])){
+                    first=std::min(first,tableTopByNode[id]);
+                    return;
+                }
+            }
+            auto node=previous->domNode(id);
+            if(!node)node=doc.domNode(id);
+            if(!node)break;
+            id=node->parent;
+        }
+        if(std::isfinite(local))first=std::min(first,local);
+    };
+    for(const auto& mutation:doc.domMutations)switch(mutation.kind){
+    case web::DomMutationKind::Inserted:consider(mutation.newParent);break;
+    case web::DomMutationKind::Removed:consider(mutation.oldParent);break;
+    case web::DomMutationKind::Reparented:consider(mutation.oldParent);consider(mutation.newParent);break;
+    case web::DomMutationKind::Reordered:consider(mutation.oldParent);break;
+    case web::DomMutationKind::Updated:consider(mutation.node);break;
+    }
+    if(!std::isfinite(first)){
+        InvalidateRect(window,nullptr,FALSE);
+        return;
+    }
+    if(client.right<=0||client.bottom<=contentTop){
+        InvalidateRect(window,nullptr,FALSE);
+        return;
+    }
+    const float screenTop=contentTop+first*factor-tab.viewport.offset;
+    const int dirtyTop=std::isfinite(screenTop)
+        ?int(std::clamp(float(std::floor(screenTop)),float(contentTop),float(client.bottom-1)))
+        :int(client.bottom)-1;
+    RECT dirty{0,dirtyTop,client.right,client.bottom};
+    InvalidateRect(window,&dirty,FALSE);
+}
 std::vector<unsigned> visibleLazyImages(const web::Document& doc,float offset,float viewport,float scale){
     std::vector<unsigned> result;
     if(!doc.layout||!std::isfinite(offset)||!std::isfinite(viewport)||!std::isfinite(scale)||scale<=0)return result;

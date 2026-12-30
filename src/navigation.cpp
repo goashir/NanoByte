@@ -235,7 +235,7 @@ void maintainEngines(HWND w){
         web::Document update;
         if(t.worker->collect(update)){
             adoptDocument(*t.response,std::move(update));
-            if(t.uid==tabs[active].uid)InvalidateRect(w,nullptr,FALSE);
+            if(t.uid==tabs[active].uid)invalidateDocumentUpdate(w,*t.response->document);
         }
     }
     for(auto& t:tabs)if(t.response&&t.response->document){
@@ -296,7 +296,7 @@ void tickLoads(HWND w,web::Time now){
             web::Document update;
             if(t.worker->collect(update)){
                 adoptDocument(p,std::move(update));
-                if(i==active)InvalidateRect(w,nullptr,FALSE);
+                if(i==active)invalidateDocumentUpdate(w,*p.document);
             }
             if(done&&!p.bytes.empty()){
                 if(p.document&&p.document->meta.pendingStyles){
