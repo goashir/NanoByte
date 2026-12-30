@@ -506,6 +506,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         else if(key=="background"&&value.starts_with("linear-gradient(")){
             if(linearGradient(rule.value,item,true)){
                 item.backgroundRepeat=true;
+                item.backgroundSize=BackgroundSize::Auto;
                 item.backgroundPositionX=item.backgroundPositionY=0.f;
             }
         }
@@ -514,7 +515,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 auto image=writer.putUrlReference(*reference);
                 if(image.length){
                     item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;
-                    item.backgroundRepeat=true;item.backgroundPositionX=item.backgroundPositionY=0.f;
+                    item.backgroundRepeat=true;item.backgroundSize=BackgroundSize::Auto;
+                    item.backgroundPositionX=item.backgroundPositionY=0.f;
                 }
             }
         }
@@ -535,12 +537,19 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.backgroundPositionY=position->second;
             }
         }
+        else if(key=="background-size"){
+            if(value=="contain")item.backgroundSize=BackgroundSize::Contain;
+            else if(value=="cover")item.backgroundSize=BackgroundSize::Cover;
+            else if(value=="auto"||value=="initial"||value=="unset"||value=="revert")item.backgroundSize=BackgroundSize::Auto;
+            else if(value=="inherit")item.backgroundSize=parent.backgroundSize;
+        }
         else if(key=="background-color")item.background=color(value,item.background);
         else if(key=="background"&&value=="none"){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=0;
             item.backgroundImage={};
             item.backgroundRepeat=true;
+            item.backgroundSize=BackgroundSize::Auto;
             item.backgroundPositionX=item.backgroundPositionY=0.f;
         }
         else if(key=="background"){
@@ -548,6 +557,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.background=color(value,item.background);
             item.backgroundImage={};
             item.backgroundRepeat=true;
+            item.backgroundSize=BackgroundSize::Auto;
             item.backgroundPositionX=item.backgroundPositionY=0.f;
         }
         else if(key=="object-fit"){

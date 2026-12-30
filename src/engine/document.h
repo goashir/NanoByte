@@ -18,6 +18,7 @@ enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };
+enum class BackgroundSize : unsigned { Auto,Contain,Cover };
 enum class BackgroundKind : unsigned { Solid,LinearGradient };
 enum Flags : unsigned {
     Bold=1,Italic=2,Underline=4,Rtl=8,Center=16,Right=32,Left=64,Pre=128,BorderBox=256,
@@ -39,6 +40,7 @@ struct Item {
     float gradientAngle=180.f,gradientStartPosition=0.f,gradientEndPosition=1.f;
     Span backgroundImage{};
     bool backgroundRepeat=true;
+    BackgroundSize backgroundSize=BackgroundSize::Auto;
     float backgroundPositionX=0.f,backgroundPositionY=0.f;
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
