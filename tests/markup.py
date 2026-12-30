@@ -87,7 +87,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/forms':
             body = ('<html><form><input value="nanobyte">'
                     '<input type=password value=secret>'
-                    '<input type=checkbox checked><input type=radio>'
+                    '<input type=checkbox checked><input type=radio name=choice checked>'
+                    '<input type=radio name=choice>'
                     '<textarea>first line\nsecond line</textarea>'
                     '<select><option>Red<option selected>Blue</select>'
                     '<button>Send</button></form></html>').encode()

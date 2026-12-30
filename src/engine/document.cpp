@@ -193,6 +193,7 @@ struct Tree {
             else if(type=="radio")item.control=Control::Radio;
             else if(type=="button"||type=="submit"||type=="reset")item.control=Control::Button;
             else item.control=Control::Text;
+            if(item.control==Control::Radio)item.name=writer.put(wide(attr(e,"name")));
             if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked;
         }else if(name=="textarea")item.control=Control::TextArea;
         else if(name=="select")item.control=Control::Select;

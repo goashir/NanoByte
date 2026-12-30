@@ -450,6 +450,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             return 0;
         }
         ReleaseCapture();
+        if(msg==WM_LBUTTONUP){
+            int control=formControlAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            if(control>=0&&activateFormControl(control)){
+                InvalidateRect(w,nullptr,FALSE);
+                return 0;
+            }
+        }
         if(id<0||id!=hit(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))) return 0;
         if(id>=tabBase){
             int index=(id-tabBase)/3, part=(id-tabBase)%3;

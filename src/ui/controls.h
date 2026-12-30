@@ -18,6 +18,8 @@ void paintHeader(HWND,HDC);
 void paintContent(HWND,HDC,RECT);
 bool paintDocument(HWND,HDC,RECT,web::Document&);
 std::wstring documentLink(int,int);
+int formControlAt(int,int);
+bool activateFormControl(int);
 void drawNotice(HDC,int,int);
 
 struct MenuRow { int command; std::wstring name, shortcut; };

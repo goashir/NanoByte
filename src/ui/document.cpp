@@ -371,7 +371,7 @@ bool checkFormControls(const web::Document& doc){
     layout.build(doc,800,600,1,nullptr);
     std::vector<const web::Box*> controls;
     for(const auto& box:layout.boxes)if(box.style->control!=web::Control::None)controls.push_back(&box);
-    if(controls.size()!=7)return false;
+    if(controls.size()!=8)return false;
     auto hasText=[&](std::wstring_view value){
         return std::any_of(doc.items.begin(),doc.items.end(),[&](const auto& item){
             return item.kind==web::Kind::Text&&doc.read(item.text)==value;
@@ -380,10 +380,54 @@ bool checkFormControls(const web::Document& doc){
     return controls[0]->style->control==web::Control::Text&&controls[0]->width==220&&hasText(L"nanobyte")&&
            controls[1]->style->control==web::Control::Text&&hasText(L"••••••")&&!hasText(L"secret")&&
            controls[2]->style->control==web::Control::Checkbox&&(controls[2]->style->flags&web::Checked)&&controls[2]->width==18&&
-           controls[3]->style->control==web::Control::Radio&&!(controls[3]->style->flags&web::Checked)&&
-           controls[4]->style->control==web::Control::TextArea&&controls[4]->width==320&&hasText(L"first line\nsecond line")&&
-           controls[5]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
-           controls[6]->style->control==web::Control::Button&&hasText(L"Send");
+           controls[3]->style->control==web::Control::Radio&&(controls[3]->style->flags&web::Checked)&&
+           controls[4]->style->control==web::Control::Radio&&!(controls[4]->style->flags&web::Checked)&&
+           controls[5]->style->control==web::Control::TextArea&&controls[5]->width==320&&hasText(L"first line\nsecond line")&&
+           controls[6]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
+           controls[7]->style->control==web::Control::Button&&hasText(L"Send");
+}
+bool checkFormControlInteraction(HWND window,web::Document& doc){
+    if(!doc.layout)return false;
+    const web::Box* checkbox=nullptr;
+    const web::Box* firstRadio=nullptr;
+    const web::Box* secondRadio=nullptr;
+    for(const auto& box:doc.layout->boxes){
+        if(box.style->control==web::Control::Checkbox)checkbox=&box;
+        if(box.style->control==web::Control::Radio){
+            if(!firstRadio)firstRadio=&box;
+            else secondRadio=&box;
+        }
+    }
+    if(!checkbox||!firstRadio||!secondRadio)return false;
+    auto point=[&](const web::Box& box){
+        int top=full?0:(header?px(bookmarksBar?128:96):0);
+        return POINT{int(std::lround((box.x+box.width*.5f)*doc.layout->scale)),
+                     top+int(std::lround((box.y+box.height*.5f)*doc.layout->scale))-tabs[active].viewport.offset};
+    };
+    auto check=point(*checkbox),first=point(*firstRadio),second=point(*secondRadio);
+    auto checkboxIndex=int(checkbox->style-doc.items.data());
+    auto firstIndex=int(firstRadio->style-doc.items.data());
+    auto secondIndex=int(secondRadio->style-doc.items.data());
+    auto& firstItem=doc.items[firstIndex];
+    auto& secondItem=doc.items[secondIndex];
+    if(formControlAt(check.x,check.y)!=checkboxIndex||formControlAt(first.x,first.y)!=firstIndex||
+       formControlAt(second.x,second.y)!=secondIndex||!(firstItem.flags&web::Checked)||(secondItem.flags&web::Checked))return false;
+    auto click=[&](POINT point){
+        auto coordinates=MAKELPARAM(point.x,point.y);
+        SendMessage(window,WM_LBUTTONDOWN,0,coordinates);
+        SendMessage(window,WM_LBUTTONUP,0,coordinates);
+    };
+    bool wasChecked=doc.items[checkboxIndex].flags&web::Checked;
+    click(check);
+    if(bool(doc.items[checkboxIndex].flags&web::Checked)==wasChecked)return false;
+    click(check);
+    if(bool(doc.items[checkboxIndex].flags&web::Checked)!=wasChecked)return false;
+    click(second);
+    if(!(secondItem.flags&web::Checked)||(firstItem.flags&web::Checked))return false;
+    click(first);
+    if(!(firstItem.flags&web::Checked)||(secondItem.flags&web::Checked))return false;
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
 }
 bool checkViewportSizing(const web::Document& doc){
     if(!web::graphics.init())return false;
@@ -488,4 +532,40 @@ std::wstring documentLink(int x,int y){
         }
     }
     return {};
+}
+int formControlAt(int x,int y){
+    auto& tab=tabs[active];
+    int top=full?0:(header?px(bookmarksBar?128:96):0);
+    if(!tab.response||y<top||dropdown)return -1;
+    auto doc=tab.response->document;
+    if(!doc||!doc->layout)return -1;
+    auto& view=*doc->layout;
+    float position=(y-top+std::min(tab.viewport.offset,tab.viewport.limit))/view.scale;
+    float horizontal=x/view.scale;
+    for(const auto& box:view.boxes){
+        auto control=box.style->control;
+        if((control==web::Control::Checkbox||control==web::Control::Radio)&&
+           horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
+            return int(box.style-doc->items.data());
+    }
+    return -1;
+}
+bool activateFormControl(int index){
+    auto& tab=tabs[active];
+    if(!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||index<0||size_t(index)>=doc->items.size())return false;
+    auto& control=doc->items[index];
+    if(control.kind!=web::Kind::Open)return false;
+    if(control.control==web::Control::Checkbox){
+        control.flags^=web::Checked;
+        return true;
+    }
+    if(control.control!=web::Control::Radio)return false;
+    auto name=doc->read(control.name);
+    if(!name.empty())for(auto& item:doc->items)
+        if(item.kind==web::Kind::Open&&item.control==web::Control::Radio&&doc->read(item.name)==name)
+            item.flags&=~web::Checked;
+    control.flags|=web::Checked;
+    return true;
 }

@@ -29,7 +29,7 @@ struct Item {
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
-    Span font{},link{},text{},marker{};
+    Span font{},link{},text{},marker{},name{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1;
     Control control=Control::None;
