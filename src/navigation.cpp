@@ -23,6 +23,7 @@ void adoptDocument(net::Page& page,web::Document update){
         update.findQuery=old->findQuery;
         update.findActive=old->findActive;
         std::unordered_map<std::uint32_t,unsigned> controlItems,textItems;
+        std::unordered_map<std::uint32_t,bool> valueNodes,selectNodes,optionNodes;
         std::unordered_map<std::uint32_t,bool> checked;
         for(const auto& item:old->items){
             if(!item.domNodeId)continue;
@@ -37,6 +38,12 @@ void adoptDocument(net::Page& page,web::Document update){
             if(item.control!=web::Control::None){
                 controlItems.try_emplace(item.domNodeId,i);
             }
+            if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range)
+                valueNodes.insert_or_assign(item.domNodeId,true);
+            if(item.control==web::Control::Select){
+                if(item.flags&web::SelectOption)optionNodes.insert_or_assign(item.domNodeId,true);
+                else selectNodes.insert_or_assign(item.domNodeId,true);
+            }
             if(item.kind==web::Kind::Text)textItems.try_emplace(item.domNodeId,i);
         }
         for(auto& item:update.items){
@@ -50,8 +57,11 @@ void adoptDocument(net::Page& page,web::Document update){
                 }
             }
         }
-        update.formValues=old->formValues;
-        update.formSelections=old->formSelections;
+        for(const auto& [node,value]:old->formValues)
+            if(node&&valueNodes.contains(node))update.formValues.emplace(node,value);
+        for(const auto& [select,option]:old->formSelections)
+            if(select&&option&&selectNodes.contains(select)&&optionNodes.contains(option))
+                update.formSelections.emplace(select,option);
         update.focusedControl=~0u;
         if(old->focusedControl<old->items.size()){
             auto node=old->items[old->focusedControl].domNodeId;
