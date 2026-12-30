@@ -25,6 +25,16 @@ void runLoop(HWND w){
         if(m.message==WM_KEYDOWN){
             bool ctrl=GetKeyState(VK_CONTROL)&0x8000,shift=GetKeyState(VK_SHIFT)&0x8000;
             if(ctrl&&!shift&&m.wParam=='C'&&m.hwnd==w&&copyDocumentSelection(w))continue;
+            if(m.hwnd==w&&!ctrl&&!(GetKeyState(VK_MENU)&0x8000)&&!library::visible()&&
+               (m.wParam==VK_APPS||(shift&&m.wParam==VK_F10))){
+                POINT anchor{};
+                auto url=focusedDocumentLink(&anchor);
+                if(url.empty())GetCursorPos(&anchor);
+                else ClientToScreen(w,&anchor);
+                if(url.empty())pageMenu(w,anchor);
+                else linkMenu(w,anchor,std::move(url));
+                continue;
+            }
             if(internal()==2&&!library::visible()){
                 if(ctrl&&m.wParam=='F'){pageClick(w,65,L"");continue;}
                 if(settingsTyping&&m.hwnd==w&&m.wParam==VK_ESCAPE){

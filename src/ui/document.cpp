@@ -1084,6 +1084,40 @@ std::wstring documentLink(int x,int y,bool* newContext){
     }
     return {};
 }
+std::wstring focusedDocumentLink(POINT* clientPoint){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document)return {};
+    auto& doc=*tab.response->document;
+    if(!doc.focusedLink)return {};
+    for(const auto& item:doc.items){
+        if(item.linkId!=doc.focusedLink||!item.link.length)continue;
+        auto value=doc.read(item.link);
+        if(value.empty()||value.size()>4096)return {};
+        std::wstring url(value);
+        if((!url.starts_with(L"https://")&&!url.starts_with(L"http://"))||!net::valid(url))return {};
+        if(clientPoint&&doc.layout){
+            auto& view=*doc.layout;
+            for(const auto& line:view.lines){
+                for(const auto& run:line.runs){
+                    if(run.item->linkId!=doc.focusedLink||!run.range.length)continue;
+                    UINT32 count=0;
+                    if(FAILED(line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                        line.x,line.y,nullptr,0,&count))||!count)continue;
+                    std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+                    if(FAILED(line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
+                        line.x,line.y,metrics.data(),count,&count))||!count)continue;
+                    const auto& hit=metrics.front();
+                    int top=full?0:(header?px(bookmarksBar?128:96):0);
+                    clientPoint->x=int(std::lround((hit.left+hit.width*.5f)*view.scale));
+                    clientPoint->y=top+int(std::lround((hit.top+hit.height*.5f)*view.scale))-tab.viewport.offset;
+                    return url;
+                }
+            }
+        }
+        return url;
+    }
+    return {};
+}
 int formControlAt(int x,int y){
     auto& tab=tabs[active];
     int top=full?0:(header?px(bookmarksBar?128:96):0);
