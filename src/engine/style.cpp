@@ -222,7 +222,7 @@ void Writer::indexSheets(lxb_html_document_t* doc){
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
-    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd);
+    item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|Disabled);
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;
     auto dir=lower(attr(e,"dir"));
     if(dir=="rtl"||dir=="ltr"){
@@ -231,7 +231,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     }else if(dir=="auto")item.flags|=AutoDirection;
     if(lxb_dom_element_has_attribute(e,bytes("hidden"),6))result.hidden=true;
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
-        "div","p","pre","ul","ol","li","blockquote","form","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address"};
+        "div","p","pre","ul","ol","li","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
     item.listStyle=parent.listStyle;
     result.listItem=tag=="li";

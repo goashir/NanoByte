@@ -214,6 +214,7 @@ struct Tree {
         item.formAction=parent.formAction;
         item.formPost=parent.formPost;
         item.formValid=parent.formValid;
+        if(name=="fieldset"&&lxb_dom_element_has_attribute(e,bytes("disabled"),8))item.flags|=Disabled;
         if(name=="form"){
             item.formId=++forms;
             auto action=attr(e,"action");
