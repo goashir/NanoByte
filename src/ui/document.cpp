@@ -326,6 +326,22 @@ struct Layout {
         if(!b)graphics.target->CreateSolidColorBrush(rgba(value),b.GetAddressOf());
         return b.Get();
     }
+    ComPtr<ID2D1GradientStopCollection> gradientStops(const Item& style){
+        GradientKey key;
+        key.count=std::clamp(style.gradientStopCount,2u,gradientStopLimit);
+        key.repeating=style.backgroundKind==BackgroundKind::LinearGradient&&style.gradientRepeating;
+        std::copy_n(style.gradientColors.begin(),key.count,key.colors.begin());
+        std::copy_n(style.gradientPositions.begin(),key.count,key.positions.begin());
+        if(auto cached=gradients.find(key);cached!=gradients.end())return cached->second;
+        std::array<D2D1_GRADIENT_STOP,gradientStopLimit> values{};
+        for(unsigned i=0;i<key.count;++i)values[i]={key.positions[i],rgba(key.colors[i])};
+        ComPtr<ID2D1GradientStopCollection> stops;
+        auto extend=key.repeating?D2D1_EXTEND_MODE_WRAP:D2D1_EXTEND_MODE_CLAMP;
+        if(SUCCEEDED(graphics.target->CreateGradientStopCollection(values.data(),key.count,D2D1_GAMMA_2_2,extend,
+                                                                   stops.GetAddressOf()))&&gradients.size()<256)
+            gradients.emplace(key,stops);
+        return stops;
+    }
     ID2D1BitmapBrush* backgroundBrush(const std::wstring& url,BackgroundRepeat repeat){
         auto bitmap=imageBitmaps.find(url);
         if(bitmap==imageBitmaps.end())return nullptr;
@@ -398,48 +414,51 @@ struct Layout {
     }
     void fillBackground(const Item& style,D2D1_RECT_F rect){
         auto target=graphics.target.Get();
-        if(style.backgroundKind==BackgroundKind::LinearGradient){
+        if(style.backgroundKind==BackgroundKind::LinearGradient||style.backgroundKind==BackgroundKind::RadialGradient){
             if(style.background)if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
             float width=rect.right-rect.left,height=rect.bottom-rect.top;
             if(width<=0||height<=0)return;
-            GradientKey key;
-            key.count=std::clamp(style.gradientStopCount,2u,gradientStopLimit);
-            key.repeating=style.gradientRepeating;
-            std::copy_n(style.gradientColors.begin(),key.count,key.colors.begin());
-            std::copy_n(style.gradientPositions.begin(),key.count,key.positions.begin());
-            ComPtr<ID2D1GradientStopCollection> stops;
-            if(auto cached=gradients.find(key);cached!=gradients.end())stops=cached->second;
-            else{
-                std::array<D2D1_GRADIENT_STOP,gradientStopLimit> values{};
-                for(unsigned i=0;i<key.count;++i)values[i]={key.positions[i],rgba(key.colors[i])};
-                auto extend=key.repeating?D2D1_EXTEND_MODE_WRAP:D2D1_EXTEND_MODE_CLAMP;
-                if(SUCCEEDED(target->CreateGradientStopCollection(values.data(),key.count,D2D1_GAMMA_2_2,extend,
-                                                                   stops.GetAddressOf()))&&gradients.size()<256)
-                    gradients.emplace(key,stops);
-            }
+            auto stops=gradientStops(style);
             if(!stops)return;
-            constexpr float radians=3.14159265358979323846f/180.f;
-            float angle=style.gradientAngle;
-            if(style.gradientDirection!=GradientDirection::Angle){
-                const float corner=std::atan2(width,height)/radians;
-                switch(style.gradientDirection){
-                case GradientDirection::TopRight:angle=corner;break;
-                case GradientDirection::BottomRight:angle=180.f-corner;break;
-                case GradientDirection::BottomLeft:angle=180.f+corner;break;
-                case GradientDirection::TopLeft:angle=360.f-corner;break;
-                case GradientDirection::Angle:break;
+            if(style.backgroundKind==BackgroundKind::LinearGradient){
+                constexpr float radians=3.14159265358979323846f/180.f;
+                float angle=style.gradientAngle;
+                if(style.gradientDirection!=GradientDirection::Angle){
+                    const float corner=std::atan2(width,height)/radians;
+                    switch(style.gradientDirection){
+                    case GradientDirection::TopRight:angle=corner;break;
+                    case GradientDirection::BottomRight:angle=180.f-corner;break;
+                    case GradientDirection::BottomLeft:angle=180.f+corner;break;
+                    case GradientDirection::TopLeft:angle=360.f-corner;break;
+                    case GradientDirection::Angle:break;
+                    }
                 }
+                angle*=radians;
+                float dx=std::sin(angle),dy=-std::cos(angle);
+                float radius=(std::abs(dx)*width+std::abs(dy)*height)*.5f;
+                auto center=D2D1::Point2F((rect.left+rect.right)*.5f,(rect.top+rect.bottom)*.5f);
+                auto start=D2D1::Point2F(center.x-dx*radius,center.y-dy*radius);
+                auto end=D2D1::Point2F(center.x+dx*radius,center.y+dy*radius);
+                auto properties=D2D1::LinearGradientBrushProperties(start,end);
+                ComPtr<ID2D1LinearGradientBrush> gradient;
+                if(SUCCEEDED(target->CreateLinearGradientBrush(properties,stops.Get(),gradient.GetAddressOf())))
+                    target->FillRectangle(rect,gradient.Get());
+            }else{
+                float x=style.radialFromRight?rect.right-style.radialOffsetX:
+                    rect.left+width*style.radialCenterX+style.radialOffsetX;
+                float y=style.radialFromBottom?rect.bottom-style.radialOffsetY:
+                    rect.top+height*style.radialCenterY+style.radialOffsetY;
+                float radius=style.radialRadius;
+                if(!style.radialExplicitRadius){
+                    radius=std::max({std::hypot(x-rect.left,y-rect.top),std::hypot(rect.right-x,y-rect.top),
+                                     std::hypot(x-rect.left,rect.bottom-y),std::hypot(rect.right-x,rect.bottom-y)});
+                }
+                auto center=D2D1::Point2F(x,y);
+                auto properties=D2D1::RadialGradientBrushProperties(center,D2D1::Point2F(0.f,0.f),radius,radius);
+                ComPtr<ID2D1RadialGradientBrush> gradient;
+                if(SUCCEEDED(target->CreateRadialGradientBrush(properties,stops.Get(),gradient.GetAddressOf())))
+                    target->FillRectangle(rect,gradient.Get());
             }
-            angle*=radians;
-            float dx=std::sin(angle),dy=-std::cos(angle);
-            float radius=(std::abs(dx)*width+std::abs(dy)*height)*.5f;
-            auto center=D2D1::Point2F((rect.left+rect.right)*.5f,(rect.top+rect.bottom)*.5f);
-            auto start=D2D1::Point2F(center.x-dx*radius,center.y-dy*radius);
-            auto end=D2D1::Point2F(center.x+dx*radius,center.y+dy*radius);
-            auto properties=D2D1::LinearGradientBrushProperties(start,end);
-            ComPtr<ID2D1LinearGradientBrush> gradient;
-            if(SUCCEEDED(target->CreateLinearGradientBrush(properties,stops.Get(),gradient.GetAddressOf())))
-                target->FillRectangle(rect,gradient.Get());
         }else if(style.background){
             if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
         }
@@ -684,7 +703,7 @@ struct Layout {
             if(box.y+box.height<first||box.y>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
-            if(s.backgroundKind==BackgroundKind::LinearGradient||s.background)fillBackground(s,rect);
+            if(s.backgroundKind!=BackgroundKind::Solid||s.background)fillBackground(s,rect);
             paintBackgroundImage(doc,s,rect);
             if(s.image.length||s.imageAlt.length){
                 auto url=std::wstring(doc.read(s.image));
@@ -828,7 +847,7 @@ struct Layout {
                     line.x+hit.left+hit.width,line.y+hit.top+hit.height);
                 auto borderBox=D2D1::RectF(outer.left+run.item->margin[3],outer.top+run.item->margin[0],
                     outer.right-run.item->margin[1],outer.bottom-run.item->margin[2]);
-                if(run.item->backgroundKind==BackgroundKind::LinearGradient||run.item->background)fillBackground(*run.item,borderBox);
+                if(run.item->backgroundKind!=BackgroundKind::Solid||run.item->background)fillBackground(*run.item,borderBox);
                 paintBackgroundImage(doc,*run.item,borderBox);
                 auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
                     outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);

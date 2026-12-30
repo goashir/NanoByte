@@ -20,7 +20,7 @@ enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,
 enum class TextType : unsigned { Plain,Email,Url,Number };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };
 enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
-enum class BackgroundKind : unsigned { Solid,LinearGradient };
+enum class BackgroundKind : unsigned { Solid,LinearGradient,RadialGradient };
 enum class BackgroundRepeat : unsigned { Both,Horizontal,Vertical,None };
 enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,TopLeft };
 enum Flags : unsigned {
@@ -48,6 +48,9 @@ struct Item {
     float gradientAngle=180.f;
     GradientDirection gradientDirection=GradientDirection::Angle;
     bool gradientRepeating=false;
+    float radialCenterX=.5f,radialCenterY=.5f;
+    float radialOffsetX=0.f,radialOffsetY=0.f,radialRadius=0.f;
+    bool radialFromRight=false,radialFromBottom=false,radialExplicitRadius=false;
     Span backgroundImage{};
     BackgroundRepeat backgroundRepeat=BackgroundRepeat::Both;
     BackgroundSize backgroundSize=BackgroundSize::Auto;

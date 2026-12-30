@@ -85,6 +85,64 @@ unsigned color(Name raw,unsigned fallback){
     for(auto [name,value]:named)if(s==name)return 0xff000000|value;
     return s=="transparent"?0:fallback;
 }
+struct GradientStops {
+    std::array<unsigned,gradientStopLimit> colors{};
+    std::array<float,gradientStopLimit> positions{};
+    unsigned count=0;
+};
+bool parseGradientStops(const std::vector<Name>& parts,size_t first,GradientStops& stops){
+    if(parts.size()<first+2||parts.size()>first+gradientStopLimit)return false;
+    stops.count=unsigned(parts.size()-first);
+    std::array<bool,gradientStopLimit> specified{};
+    auto stop=[&](Name part,unsigned& result,float& position,bool& hasPosition){
+        Name colorPart=part;
+        unsigned depth=0;
+        size_t split=Name::npos;
+        for(size_t i=0;i<part.size();++i){
+            if(part[i]=='(')++depth;
+            else if(part[i]==')'&&depth)--depth;
+            else if(!depth&&(part[i]==' '||part[i]=='\t'))split=i;
+        }
+        if(split!=Name::npos){
+            auto suffix=trim(part.substr(split));
+            if(suffix.ends_with('%')){
+                auto number=suffix.substr(0,suffix.size()-1);
+                double percent=0;
+                auto parsed=std::from_chars(number.data(),number.data()+number.size(),percent);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||
+                   !std::isfinite(percent)||percent<0||percent>100)return false;
+                position=float(percent/100.);
+                hasPosition=true;
+                colorPart=trim(part.substr(0,split));
+            }
+        }
+        constexpr unsigned invalid=0x01020304;
+        result=color(colorPart,invalid);
+        return result!=invalid;
+    };
+    for(size_t i=0;i<stops.count;++i)
+        if(!stop(parts[first+i],stops.colors[i],stops.positions[i],specified[i]))return false;
+    if(!specified[0]){stops.positions[0]=0.f;specified[0]=true;}
+    if(!specified[stops.count-1]){stops.positions[stops.count-1]=1.f;specified[stops.count-1]=true;}
+    for(size_t i=1;i<stops.count;){
+        if(specified[i]){
+            stops.positions[i]=std::max(stops.positions[i],stops.positions[i-1]);
+            ++i;
+            continue;
+        }
+        const size_t start=i-1;
+        size_t end=i;
+        while(end<stops.count&&!specified[end])++end;
+        if(end==stops.count)return false;
+        stops.positions[end]=std::max(stops.positions[end],stops.positions[start]);
+        const float span=stops.positions[end]-stops.positions[start];
+        const auto gaps=float(end-start);
+        for(size_t j=i;j<end;++j)
+            stops.positions[j]=stops.positions[start]+span*float(j-start)/gaps;
+        i=end+1;
+    }
+    return true;
+}
 bool linearGradient(Name raw,Item& item,bool clearColor){
     auto normalized=lower(trim(raw));
     Name expression=normalized;
@@ -141,64 +199,14 @@ bool linearGradient(Name raw,Item& item,bool clearColor){
             }
         }
     }
-    if(parts.size()<first+2||parts.size()>first+gradientStopLimit)return false;
-    const auto count=parts.size()-first;
-    std::array<unsigned,gradientStopLimit> colors{};
-    std::array<float,gradientStopLimit> positions{};
-    std::array<bool,gradientStopLimit> specified{};
-    auto stop=[&](Name part,unsigned& result,float& position,bool& hasPosition){
-        Name colorPart=part;
-        unsigned depth=0;
-        size_t split=Name::npos;
-        for(size_t i=0;i<part.size();++i){
-            if(part[i]=='(')++depth;
-            else if(part[i]==')'&&depth)--depth;
-            else if(!depth&&(part[i]==' '||part[i]=='\t'))split=i;
-        }
-        if(split!=Name::npos){
-            auto suffix=trim(part.substr(split));
-            if(suffix.ends_with('%')){
-                auto number=suffix.substr(0,suffix.size()-1);
-                double percent=0;
-                auto parsed=std::from_chars(number.data(),number.data()+number.size(),percent);
-                if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||
-                   !std::isfinite(percent)||percent<0||percent>100)return false;
-                position=float(percent/100.);
-                hasPosition=true;
-                colorPart=trim(part.substr(0,split));
-            }
-        }
-        constexpr unsigned invalid=0x01020304;
-        result=color(colorPart,invalid);
-        return result!=invalid;
-    };
-    for(size_t i=0;i<count;++i)
-        if(!stop(parts[first+i],colors[i],positions[i],specified[i]))return false;
-    if(!specified[0]){positions[0]=0.f;specified[0]=true;}
-    if(!specified[count-1]){positions[count-1]=1.f;specified[count-1]=true;}
-    for(size_t i=1;i<count;){
-        if(specified[i]){
-            positions[i]=std::max(positions[i],positions[i-1]);
-            ++i;
-            continue;
-        }
-        const size_t start=i-1;
-        size_t end=i;
-        while(end<count&&!specified[end])++end;
-        if(end==count)return false;
-        positions[end]=std::max(positions[end],positions[start]);
-        const float span=positions[end]-positions[start];
-        const auto gaps=float(end-start);
-        for(size_t j=i;j<end;++j)
-            positions[j]=positions[start]+span*float(j-start)/gaps;
-        i=end+1;
-    }
-    if(repeating&&(positions[0]!=0.f||positions[count-1]!=1.f))return false;
+    GradientStops stops;
+    if(!parseGradientStops(parts,first,stops))return false;
+    if(repeating&&(stops.positions[0]!=0.f||stops.positions[stops.count-1]!=1.f))return false;
     item.backgroundKind=BackgroundKind::LinearGradient;
     if(clearColor)item.background=0;
-    item.gradientColors=colors;
-    item.gradientPositions=positions;
-    item.gradientStopCount=unsigned(count);
+    item.gradientColors=stops.colors;
+    item.gradientPositions=stops.positions;
+    item.gradientStopCount=stops.count;
     item.gradientAngle=angle;
     item.gradientDirection=direction;
     item.gradientRepeating=repeating;
@@ -304,6 +312,76 @@ std::optional<BackgroundPosition> backgroundPosition(Name raw){
     if(firstAxis!=Axis::Vertical&&secondAxis!=Axis::Horizontal)
         return secondValue({},firstPosition,firstOffset,secondPosition,secondOffset);
     return {};
+}
+bool radialGradient(Name raw,Item& item,bool clearColor){
+    auto expression=lower(trim(raw));
+    constexpr Name prefix="radial-gradient(";
+    if(!expression.starts_with(prefix)||!expression.ends_with(')'))return false;
+    auto body=expression.substr(prefix.size(),expression.size()-prefix.size()-1);
+    std::vector<Name> parts;
+    size_t start=0;
+    unsigned depth=0;
+    for(size_t i=0;i<body.size();++i){
+        if(body[i]=='(')++depth;
+        else if(body[i]==')'&&depth)--depth;
+        else if(body[i]==','&&!depth){parts.push_back(trim(body.substr(start,i-start)));start=i+1;}
+    }
+    parts.push_back(trim(body.substr(start)));
+    if(parts.size()<3||!parts[0].starts_with("circle"))return false;
+    Name options=trim(parts[0].substr(6));
+    float radius=0.f;
+    bool explicitRadius=false;
+    BackgroundPosition center{};
+    auto parseRadius=[](Name value)->std::optional<float>{
+        if(value.ends_with("px"))value.remove_suffix(2);
+        else if(value!="0")return {};
+        double pixels=0;
+        auto parsed=std::from_chars(value.data(),value.data()+value.size(),pixels);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!std::isfinite(pixels)||pixels<=0||pixels>8192)return {};
+        return float(pixels);
+    };
+    if(!options.empty()){
+        Name radiusToken,positionToken;
+        if(options.starts_with("at "))positionToken=trim(options.substr(3));
+        else if(auto at=options.find(" at ");at!=Name::npos){
+            radiusToken=trim(options.substr(0,at));
+            positionToken=trim(options.substr(at+4));
+        }else radiusToken=options;
+        if(!radiusToken.empty()){
+            auto parsed=parseRadius(radiusToken);
+            if(!parsed)return false;
+            radius=*parsed;
+            explicitRadius=true;
+        }
+        if(!positionToken.empty()){
+            auto parsed=backgroundPosition(positionToken);
+            if(!parsed)return false;
+            center=*parsed;
+        }
+    }
+    GradientStops stops;
+    if(!parseGradientStops(parts,1,stops))return false;
+    item.backgroundKind=BackgroundKind::RadialGradient;
+    if(clearColor)item.background=0;
+    item.gradientColors=stops.colors;
+    item.gradientPositions=stops.positions;
+    item.gradientStopCount=stops.count;
+    item.gradientRepeating=false;
+    item.radialCenterX=center.x;
+    item.radialCenterY=center.y;
+    item.radialOffsetX=center.offsetX;
+    item.radialOffsetY=center.offsetY;
+    item.radialFromRight=center.fromRight;
+    item.radialFromBottom=center.fromBottom;
+    item.radialRadius=radius;
+    item.radialExplicitRadius=explicitRadius;
+    item.backgroundImage={};
+    return true;
+}
+bool gradient(Name raw,Item& item,bool clearColor){
+    auto expression=lower(trim(raw));
+    if(expression.starts_with("radial-gradient("))return radialGradient(raw,item,clearColor);
+    return linearGradient(raw,item,clearColor);
 }
 std::optional<std::pair<BoxLength,BoxLength>> backgroundSize(Name raw){
     std::array<Name,2> parts{};
@@ -648,15 +726,16 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }else if(key=="color")item.color=color(value,parent.color);
         else if(key=="background-image"){
             if(value=="none"){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage={};}
-            else if(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient("))
-                linearGradient(rule.value,item,false);
+            else if(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||
+                    value.starts_with("radial-gradient("))gradient(rule.value,item,false);
             else if(auto reference=cssUrl(rule.value)){
                 auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}
             }
         }
-        else if(key=="background"&&(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient("))){
-            if(linearGradient(rule.value,item,true)){
+        else if(key=="background"&&(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||
+                                     value.starts_with("radial-gradient("))){
+            if(gradient(rule.value,item,true)){
                 item.backgroundRepeat=BackgroundRepeat::Both;
                 item.backgroundSize=BackgroundSize::Auto;
                 item.backgroundWidth=item.backgroundHeight={};
