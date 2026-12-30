@@ -25,6 +25,6 @@ public:
     virtual unsigned pid() const=0;
     virtual size_t committed() const=0;
 };
-std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool network,float density=1.f);
+std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool network,float density=1.f,float viewportWidth=1280.f);
 int runWorker(const wchar_t* args);
 }

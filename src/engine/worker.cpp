@@ -21,6 +21,7 @@ struct Channel {
     LONG progress;
     bool network;
     float density;
+    float viewportWidth;
     // The renderer receives bytes, never a network or storage handle.
     wchar_t mime[512];
     LONG inputSize,ready,iconSize,iconReady;
@@ -202,7 +203,7 @@ struct Process final : Worker {
     }
 };
 }
-std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool network,float density){
+std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool network,float density,float viewportWidth){
     if(!tab||url.empty()||url.size()>=32768) return {};
     auto p=std::make_shared<Process>(network);
     p->job=CreateJobObject(nullptr,nullptr);
@@ -220,9 +221,10 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=15;
+    p->data->version=16;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
+    p->data->viewportWidth=std::isfinite(viewportWidth)?std::clamp(viewportWidth,1.f,32768.f):1280.f;
     p->data->tab=tab;
     if(!network)std::copy(url.begin(),url.end(),p->data->url);
     wchar_t exe[32768]{};
@@ -270,7 +272,8 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=15||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f) return 3;
+    if(c->version!=16||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+       !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f) return 3;
     if(c->network)try{
         std::unique_ptr<Parser> parser;
         size_t consumed=0;
@@ -285,7 +288,7 @@ int runWorker(const wchar_t* args){
                 bool final=size<0;
                 auto length=final?size_t(-1LL-size):size_t(size);
                 if(length>sizeof(c->input)||length<consumed)return 6;
-                if(!parser)parser=std::make_unique<Parser>(c->url,c->mime,c->density);
+                if(!parser)parser=std::make_unique<Parser>(c->url,c->mime,c->density,c->viewportWidth);
                 if(final||length>consumed){
                     pending=parser->feed({c->input+consumed,length-consumed},final);
                     complete=final;

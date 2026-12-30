@@ -83,7 +83,7 @@ class Parser {
     struct State;
     std::unique_ptr<State> state;
 public:
-    Parser(std::wstring_view url,std::wstring_view mime,float density=1.f);
+    Parser(std::wstring_view url,std::wstring_view mime,float density=1.f,float viewportWidth=1280.f);
     ~Parser();
     bool feed(std::string_view chunk,bool last);
     void apply(const Sheets&);

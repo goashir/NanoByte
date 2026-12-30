@@ -176,18 +176,35 @@ struct Tree {
     Writer writer;
     Urls urls;
     double targetDensity=1;
+    double viewportWidth=1280;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
     unsigned nodes=0,forms=0,linkIds=0,implicitLabels=0,formScanNodes=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
-    Tree(Packet& packet,Name url,float density):writer{packet},urls(url),targetDensity(std::clamp(double(density),.25,16.)){}
-    std::wstring densityImage(Name sourceSet,bool widthFallback){
+    Tree(Packet& packet,Name url,float density,float width):writer{packet},urls(url),
+        targetDensity(std::clamp(double(density),.25,16.)),viewportWidth(std::clamp(double(width),1.,32768.)){}
+    double sourceSize(Name sizes) const{
+        while(!sizes.empty()&&(sizes.front()==' '||sizes.front()=='\t'||sizes.front()=='\r'||sizes.front()=='\n'))sizes.remove_prefix(1);
+        while(!sizes.empty()&&(sizes.back()==' '||sizes.back()=='\t'||sizes.back()=='\r'||sizes.back()=='\n'))sizes.remove_suffix(1);
+        if(sizes.empty())return viewportWidth;
+        double value=0;
+        Name number=sizes;
+        double multiplier=1;
+        if(sizes.ends_with("vw")){number.remove_suffix(2);multiplier=viewportWidth/100.;}
+        else if(sizes.ends_with("px"))number.remove_suffix(2);
+        else return viewportWidth;
+        auto parsed=std::from_chars(number.data(),number.data()+number.size(),value);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=number.data()+number.size()||!std::isfinite(value)||value<=0)return viewportWidth;
+        return std::clamp(value*multiplier,1.,32768.);
+    }
+    std::wstring densityImage(Name sourceSet,Name sizes){
         Name bestAbove,bestBelow;
         double above=std::numeric_limits<double>::infinity(),below=0;
-        Name smallestWidth;
-        unsigned width=std::numeric_limits<unsigned>::max();
+        Name bestWidthAbove,bestWidthBelow;
+        double widthAbove=std::numeric_limits<double>::infinity(),widthBelow=0;
+        const double wantedWidth=sourceSize(sizes)*targetDensity;
         size_t pos=0;
         for(unsigned count=0;count<32&&pos<sourceSet.size();++count){
             while(pos<sourceSet.size()&&(sourceSet[pos]==','||sourceSet[pos]==' '||sourceSet[pos]=='\t'||
@@ -212,10 +229,12 @@ struct Tree {
                 if(descriptor.size()<2)continue;
                 auto number=descriptor.substr(0,descriptor.size()-1);
                 if(descriptor.back()=='w'){
-                    unsigned candidate=0;
+                    double candidate=0;
                     auto parsed=std::from_chars(number.data(),number.data()+number.size(),candidate);
-                    if(widthFallback&&parsed.ec==std::errc{}&&parsed.ptr==number.data()+number.size()&&
-                       candidate&&candidate<width){width=candidate;smallestWidth=url;}
+                    if(parsed.ec==std::errc{}&&parsed.ptr==number.data()+number.size()&&candidate>0&&candidate<=1e7){
+                        if(candidate>=wantedWidth&&candidate<widthAbove){widthAbove=candidate;bestWidthAbove=url;}
+                        else if(candidate<wantedWidth&&candidate>widthBelow){widthBelow=candidate;bestWidthBelow=url;}
+                    }
                     continue;
                 }
                 if(descriptor.back()!='x')continue;
@@ -227,7 +246,7 @@ struct Tree {
             else if(density<targetDensity&&density>below){below=density;bestBelow=url;}
         }
         auto selected=bestAbove.empty()?bestBelow:bestAbove;
-        if(selected.empty()&&widthFallback)selected=smallestWidth;
+        if(selected.empty())selected=bestWidthAbove.empty()?bestWidthBelow:bestWidthAbove;
         return selected.empty()?L"":urls.target(selected);
     }
     void indexForms(lxb_dom_node_t* node,unsigned depth=0){
@@ -485,7 +504,7 @@ struct Tree {
         }
         if(name=="img"){
             auto fallback=urls.target(attr(e,"src"));
-            auto source=densityImage(attr(e,"srcset"),fallback.empty());
+            auto source=densityImage(attr(e,"srcset"),attr(e,"sizes"));
             if(source.empty())source=std::move(fallback);
             item.image=writer.putUrl(source);
             item.imageAlt=writer.put(wide(attr(e,"alt")));
@@ -576,8 +595,8 @@ struct Tree {
     }
 };
 }
-void display(Packet& packet,lxb_html_document_t* doc,Name url,float density){
-    Tree tree(packet,url,density);
+void display(Packet& packet,lxb_html_document_t* doc,Name url,float density,float viewportWidth){
+    Tree tree(packet,url,density,viewportWidth);
     tree.writer.indexSheets(doc);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
@@ -598,6 +617,7 @@ struct Parser::State {
     std::string url,mime,preamble;
     std::wstring plain;
     float density=1.f;
+    float viewportWidth=1280.f;
     bool html=false,complete=false;
     lxb_html_document_t* doc=nullptr;
     struct SheetLink {size_t index;std::wstring href;};
@@ -605,8 +625,9 @@ struct Parser::State {
     const lxb_encoding_data_t* encoding=nullptr;
     lxb_encoding_decode_t decoder{};
     lxb_codepoint_t buffer[4096]{},replacement=0xfffd;
-    State(std::wstring_view address,std::wstring_view type,float scale):url(utf8(address)),mime(lower(utf8(type))),
-        density(std::isfinite(scale)?std::clamp(scale,.25f,16.f):1.f){
+    State(std::wstring_view address,std::wstring_view type,float scale,float width):url(utf8(address)),mime(lower(utf8(type))),
+        density(std::isfinite(scale)?std::clamp(scale,.25f,16.f):1.f),
+        viewportWidth(std::isfinite(width)?std::clamp(width,1.f,32768.f):1280.f){
         html=mime.substr(0,mime.find_first_of("; \t"))=="text/html";
     }
     ~State(){
@@ -731,7 +752,8 @@ struct Parser::State {
         return last||(doc&&doc->body);
     }
 };
-Parser::Parser(std::wstring_view url,std::wstring_view mime,float density):state(std::make_unique<State>(url,mime,density)){}
+Parser::Parser(std::wstring_view url,std::wstring_view mime,float density,float viewportWidth):
+    state(std::make_unique<State>(url,mime,density,viewportWidth)){}
 Parser::~Parser()=default;
 bool Parser::feed(std::string_view chunk,bool last){return state->feed(chunk,last);}
 void Parser::apply(const Sheets& sheets){if(!state->links.empty())state->cascade(sheets);}
@@ -743,7 +765,7 @@ void Parser::snapshot(Packet& output){
     output.meta.encoding=writer.put(wide(reinterpret_cast<const char*>(state->encoding->name)));
     output.meta.pendingStyles=unsigned(state->links.size());
     for(size_t i=0;i<state->links.size();++i)output.meta.sheets[i]=writer.putUrl(state->links[i].href);
-    if(state->html)display(output,state->doc,state->url,state->density);
+    if(state->html)display(output,state->doc,state->url,state->density,state->viewportWidth);
     else {
         Item text;
         text.text=writer.put(state->plain);

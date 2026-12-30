@@ -66,7 +66,8 @@ void startLoading(HWND w){
         t.requestMethod=L"GET";
         t.requestBody.clear();
         const float imageDensity=(dpi/96.f)*(t.zoom/100.f);
-        t.worker=web::launch(t.uid,t.location,network,imageDensity);
+        const float imageViewport=std::max(1.f,width/imageDensity);
+        t.worker=web::launch(t.uid,t.location,network,imageDensity,imageViewport);
         if(!t.worker){
             t.load={};t.crashed=true;
             browser().events.emit({EventType::Crashed,t.uid});
