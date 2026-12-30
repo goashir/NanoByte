@@ -607,6 +607,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="start"||value=="end"||value=="inherit"||value=="initial"||value=="unset"||value=="revert";
     if(property=="letter-spacing")return value=="normal"||value=="inherit"||value=="initial"||
         value=="unset"||value=="revert"||spacingLength(value,16).has_value();
+    if(property=="word-spacing")return value=="normal"||value=="inherit"||value=="initial"||
+        value=="unset"||value=="revert"||spacingLength(value,16).has_value();
     if(property=="text-decoration"||property=="text-decoration-line"){
         if(value=="none"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")return true;
         bool underline=false,strike=false;
@@ -687,6 +689,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|Pre|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext);
     item.strikeThrough=parent.strikeThrough;
     item.letterSpacing=parent.letterSpacing;
+    item.wordSpacing=parent.wordSpacing;
     item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
@@ -974,6 +977,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="inherit"||value=="unset")item.letterSpacing=parent.letterSpacing;
             else if(value=="normal"||value=="initial"||value=="revert")item.letterSpacing=0;
             else if(auto spacing=spacingLength(value,item.size))item.letterSpacing=*spacing;
+        }else if(key=="word-spacing"){
+            if(value=="inherit"||value=="unset")item.wordSpacing=parent.wordSpacing;
+            else if(value=="normal"||value=="initial"||value=="revert")item.wordSpacing=0;
+            else if(auto spacing=spacingLength(value,item.size))item.wordSpacing=*spacing;
         }else if(key=="text-decoration"||key=="text-decoration-line"){
             if(value=="inherit"){
                 flag(item,Underline,bool(parent.flags&Underline));

@@ -582,6 +582,7 @@ struct Layout {
                 mix(item.size);mix(effectiveColor(owner,item));mix(item.flags&appearance);
                 mix(item.strikeThrough);
                 mix(std::hash<float>{}(item.letterSpacing));
+                mix(std::hash<float>{}(item.wordSpacing));
                 mix(std::hash<std::wstring>{}(displayText(owner,item)));
                 mix(std::hash<std::wstring_view>{}(owner.read(item.font)));
             }
@@ -627,6 +628,7 @@ struct Layout {
                             (a.flags&appearance)==(b.flags&appearance)&&
                             a.strikeThrough==b.strikeThrough&&
                             a.letterSpacing==b.letterSpacing&&
+                            a.wordSpacing==b.wordSpacing&&
                             displayText(*previous,a)==displayText(doc,b)&&previous->read(a.font)==doc.read(b.font);
                     }
                     if(same){
@@ -661,6 +663,20 @@ struct Layout {
                     if(style.letterSpacing!=0){
                         const float half=style.letterSpacing*.5f;
                         layout->SetCharacterSpacing(half,half,0.f,range);
+                    }
+                    if(style.wordSpacing!=0){
+                        const float half=(style.wordSpacing+style.letterSpacing)*.5f;
+                        const UINT32 start=range.startPosition;
+                        const UINT32 textLength=UINT32(text.size());
+                        if(start<textLength){
+                            const UINT32 end=start+std::min(range.length,textLength-start);
+                            for(UINT32 at=start;at<end;){
+                                if(text[at]!=L' '){++at;continue;}
+                                const UINT32 spaceStart=at++;
+                                while(at<end&&text[at]==L' ')++at;
+                                layout->SetCharacterSpacing(half,half,0.f,{spaceStart,at-spaceStart});
+                            }
+                        }
                     }
                     if(style.flags&Bold)layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,range);
                     if(style.flags&Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
