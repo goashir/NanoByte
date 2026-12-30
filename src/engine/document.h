@@ -35,7 +35,7 @@ struct Item {
     int margin[4]{},padding[4]{};
     Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{};
     ListStyle listStyle=ListStyle::Disc;
-    unsigned columnSpan=1;
+    unsigned columnSpan=1,linkId=0;
     Control control=Control::None;
     unsigned controlId=0,formId=0,minLength=0,maxLength=4096;
     bool formPost=false,formValid=true;
@@ -60,6 +60,7 @@ struct Document {
     std::unordered_map<unsigned,std::wstring> formValues;
     std::unordered_map<unsigned,unsigned> formSelections;
     unsigned focusedControl=~0u;
+    unsigned focusedLink=0;
     TextPoint selectionAnchor{},selectionFocus{};
     bool hasSelection=false;
     std::wstring findQuery;

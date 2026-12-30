@@ -175,7 +175,7 @@ struct Tree {
     Urls urls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
-    unsigned nodes=0,forms=0;
+    unsigned nodes=0,forms=0,linkIds=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     lxb_dom_node_t* firstLegend(lxb_dom_node_t* fieldset){
         auto [entry,inserted]=firstLegends.try_emplace(fieldset,nullptr);
@@ -370,6 +370,7 @@ struct Tree {
         }
         if(name=="a"){
             item.link=writer.putUrl(urls.target(attr(e,"href")));
+            item.linkId=item.link.length?++linkIds:0;
             if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
         }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
@@ -464,7 +465,7 @@ struct Tree {
 };
 }
 void display(Packet& packet,lxb_html_document_t* doc,Name url){
-    Tree tree{{packet},Urls(url),false,true,false,{},0,0,{}};
+    Tree tree{{packet},Urls(url),false,true,false,{},0,0,0,{}};
     tree.writer.indexSheets(doc);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
