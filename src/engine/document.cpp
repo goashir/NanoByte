@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace web {
 namespace markup {
@@ -170,6 +171,29 @@ struct Tree {
     bool space=false,atStart=true,baseFound=false;
     Name icon;
     unsigned nodes=0,forms=0;
+    std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
+    lxb_dom_node_t* firstLegend(lxb_dom_node_t* fieldset){
+        auto [entry,inserted]=firstLegends.try_emplace(fieldset,nullptr);
+        if(inserted)for(auto child=fieldset->first_child;child;child=child->next){
+            if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="legend"){
+                entry->second=child;break;
+            }
+        }
+        return entry->second;
+    }
+    bool disabledByFieldset(lxb_dom_node_t* node){
+        for(auto ancestor=node->parent;ancestor;ancestor=ancestor->parent){
+            if(ancestor->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
+            auto fieldset=lxb_dom_interface_element(ancestor);
+            if(tag(fieldset)!="fieldset"||!lxb_dom_element_has_attribute(fieldset,bytes("disabled"),8))continue;
+            auto legend=firstLegend(ancestor);
+            bool exempt=false;
+            for(auto current=node;current&&current!=ancestor;current=current->parent)
+                if(current==legend){exempt=true;break;}
+            if(!exempt)return true;
+        }
+        return false;
+    }
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
@@ -214,7 +238,6 @@ struct Tree {
         item.formAction=parent.formAction;
         item.formPost=parent.formPost;
         item.formValid=parent.formValid;
-        if(name=="fieldset"&&lxb_dom_element_has_attribute(e,bytes("disabled"),8))item.flags|=Disabled;
         if(name=="form"){
             item.formId=++forms;
             auto action=attr(e,"action");
@@ -277,7 +300,7 @@ struct Tree {
             else if(type=="reset")item.flags|=Reset;
         }
         if(item.control!=Control::None){
-            if(lxb_dom_element_has_attribute(e,bytes("disabled"),8))item.flags|=Disabled;
+            if(lxb_dom_element_has_attribute(e,bytes("disabled"),8)||disabledByFieldset(node))item.flags|=Disabled;
             if(lxb_dom_element_has_attribute(e,bytes("required"),8))item.flags|=Required;
             if((item.control==Control::Text||item.control==Control::TextArea)&&
                lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
@@ -390,7 +413,7 @@ struct Tree {
 };
 }
 void display(Packet& packet,lxb_html_document_t* doc,Name url){
-    Tree tree{{packet},Urls(url),false,true,false,{},0};
+    Tree tree{{packet},Urls(url),false,true,false,{},0,0,{}};
     tree.writer.indexSheets(doc);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);
