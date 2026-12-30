@@ -33,7 +33,7 @@ struct Item {
     int size=16,border=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
     int margin[4]{},padding[4]{};
-    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{};
+    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1,linkId=0;
     Control control=Control::None;

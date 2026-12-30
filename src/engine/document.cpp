@@ -239,6 +239,12 @@ struct Tree {
         auto style=compute(writer,e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
+        auto elementId=attr(e,"id");
+        if(!elementId.empty())item.elementId=writer.put(wide(elementId));
+        if(name=="label"){
+            auto target=attr(e,"for");
+            item.labelFor=target.empty()?Span{}:writer.put(wide(target));
+        }
         item.formId=parent.formId;
         item.formAction=parent.formAction;
         item.formPost=parent.formPost;

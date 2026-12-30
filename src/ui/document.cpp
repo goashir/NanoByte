@@ -1140,6 +1140,28 @@ int formControlAt(int x,int y){
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height)
             return int(box.style-doc->items.data());
     }
+    for(const auto& line:view.lines){
+        if(view.orderedLines&&line.y>position)break;
+        if(line.y>position||line.y+line.height<=position)continue;
+        BOOL trailing=FALSE,inside=FALSE;
+        DWRITE_HIT_TEST_METRICS hit{};
+        if(FAILED(line.layout->HitTestPoint(horizontal-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
+        for(const auto& run:line.runs){
+            if(hit.textPosition<run.range.startPosition||hit.textPosition-run.range.startPosition>=run.range.length)continue;
+            auto target=doc->read(run.item->labelFor);
+            if(target.empty())return -1;
+            for(size_t i=0;i<doc->items.size();++i){
+                const auto& item=doc->items[i];
+                if(item.kind!=web::Kind::Open||(item.flags&web::Disabled)||doc->read(item.elementId)!=target)continue;
+                auto control=item.control;
+                if(control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
+                   control==web::Control::Text||control==web::Control::TextArea||
+                   (control==web::Control::Button&&(item.flags&(web::Submit|web::Reset))))return int(i);
+                return -1;
+            }
+            return -1;
+        }
+    }
     return -1;
 }
 namespace {
