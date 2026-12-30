@@ -39,6 +39,7 @@ bool submitForm(HWND,int);
 bool resetForm(HWND,int);
 bool openFormEditor(HWND,int);
 bool focusFormControl(HWND,int);
+bool focusDocumentBoundary(HWND,bool);
 bool handleDocumentKey(HWND,WPARAM,bool);
 void clearDocumentFocus(HWND);
 bool handleFormEditorCommand(HWND,WPARAM,LPARAM);

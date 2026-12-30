@@ -1294,6 +1294,13 @@ bool moveSelectSelection(web::Document& doc,int index,WPARAM key){
     return true;
 }
 }
+bool focusDocumentBoundary(HWND window,bool backwards){
+    if(!tabs[active].response||!tabs[active].response->document)return false;
+    auto& doc=*tabs[active].response->document;
+    auto targets=documentTabTargets(doc);
+    if(targets.empty())return false;
+    return focusDocumentTarget(window,doc,backwards?targets.back():targets.front());
+}
 bool focusFormControl(HWND window,int index){
     auto& tab=tabs[active];
     if(!tab.response||!tab.response->document||index<0||size_t(index)>=tab.response->document->items.size())return false;
@@ -1330,8 +1337,8 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
         if(!doc.focusedLink&&doc.focusedControl==~0u)
             return focusDocumentTarget(window,doc,backwards?targets.back():targets.front());
         if(current==targets.end())return false;
-        if(backwards){if(current==targets.begin())return false;--current;}
-        else {if(current+1==targets.end())return false;++current;}
+        if(backwards){if(current==targets.begin())return focusDocumentTarget(window,doc,targets.back());--current;}
+        else {if(current+1==targets.end())return focusDocumentTarget(window,doc,targets.front());++current;}
         return focusDocumentTarget(window,doc,*current);
     }
     if(doc.focusedLink){

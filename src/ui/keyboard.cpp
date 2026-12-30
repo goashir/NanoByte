@@ -50,8 +50,9 @@ void runLoop(HWND w){
                 if(prompt(w,query))findDocumentText(w,std::move(query.value),false,true);
                 continue;
             }
+            bool addressIntoPage=m.hwnd==edit&&m.wParam==VK_TAB&&!shift&&!dropdown;
             if(!ctrl&&!(GetKeyState(VK_MENU)&0x8000)&&!library::visible()&&
-               (m.hwnd==w||isFormEditor(m.hwnd))&&
+               (m.hwnd==w||isFormEditor(m.hwnd)||addressIntoPage)&&
                handleDocumentKey(w,m.wParam,shift))continue;
             if(m.wParam==VK_F5||(ctrl&&m.wParam=='R')){
                 if(!(m.lParam&(1L<<30))) reloadPage(w);
