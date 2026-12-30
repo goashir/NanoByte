@@ -36,6 +36,9 @@ bool buildFormRequest(const web::Document&,int,std::wstring&,std::wstring&,std::
 bool submitForm(HWND,int);
 bool resetForm(HWND,int);
 bool openFormEditor(HWND,int);
+bool focusFormControl(HWND,int);
+bool handleDocumentKey(HWND,WPARAM,bool);
+void clearDocumentFocus(HWND);
 bool handleFormEditorCommand(HWND,WPARAM,LPARAM);
 bool isFormEditor(HWND);
 void hideFormEditor(HWND);

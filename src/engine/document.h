@@ -59,6 +59,7 @@ struct Document {
     std::vector<Item> items;
     std::unordered_map<unsigned,std::wstring> formValues;
     std::unordered_map<unsigned,unsigned> formSelections;
+    unsigned focusedControl=~0u;
     TextPoint selectionAnchor{},selectionFocus{};
     bool hasSelection=false;
     std::wstring findQuery;

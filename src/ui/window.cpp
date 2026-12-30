@@ -8,6 +8,7 @@
 #include "../drag.h"
 
 LRESULT CALLBACK addressProc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
+    if(msg==WM_SETFOCUS)clearDocumentFocus(GetParent(w));
     if(msg==WM_ERASEBKGND&&(GetFocus()!=w||!GetWindowTextLength(w))) return 1;
     if(msg==WM_CONTEXTMENU){
         POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
@@ -411,6 +412,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_LBUTTONDOWN:{
         int x=GET_X_LPARAM(lp), y=GET_Y_LPARAM(lp);
         if(drag::state.index>=0) return 0;
+        if(header&&y<px(96))clearDocumentFocus(w);
         if(library::visible()) library::hide();
         int row=rowAt(w,x,y);
         if(row>=0){ chosen=row; accept(w); return 0; }
@@ -509,6 +511,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_LBUTTONUP){
             int control=formControlAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             if(control>=0){
+                focusFormControl(w,control);
                 if(activateFormControl(control)){
                     InvalidateRect(w,nullptr,FALSE);
                     return 0;

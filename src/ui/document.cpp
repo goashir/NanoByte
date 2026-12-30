@@ -412,6 +412,10 @@ struct Layout {
                     target->DrawLine(D2D1::Point2F(right,center+2),D2D1::Point2F(right+4,center-2),b,1.5f);
                 }
             }
+            if(doc.focusedControl==unsigned(&s-doc.items.data())&&s.control!=Control::None){
+                if(auto b=brush(0xff9b6bff))
+                    target->DrawRectangle(D2D1::RectF(box.x-2,box.y-2,box.x+box.width+2,box.y+box.height+2),b,2);
+            }
         }
         for(auto& box:boxes){
             auto& style=*box.style;
@@ -879,9 +883,19 @@ void clearDocumentSelection(HWND window){
     endDocumentSelection();
     if(tabs[active].response&&tabs[active].response->document){
         auto& doc=*tabs[active].response->document;
+        bool changed=doc.hasSelection||doc.findActive||doc.focusedControl!=~0u;
         doc.findActive=false;
-        if(doc.hasSelection){doc.hasSelection=false;InvalidateRect(window,nullptr,FALSE);}
+        doc.hasSelection=false;
+        doc.focusedControl=~0u;
+        if(changed)InvalidateRect(window,nullptr,FALSE);
     }
+}
+void clearDocumentFocus(HWND window){
+    if(!tabs[active].response||!tabs[active].response->document)return;
+    auto& doc=*tabs[active].response->document;
+    if(doc.focusedControl==~0u)return;
+    doc.focusedControl=~0u;
+    InvalidateRect(window,nullptr,FALSE);
 }
 bool selectAllDocumentText(HWND window){
     if(!tabs[active].response||!tabs[active].response->document)return false;
@@ -1062,6 +1076,101 @@ int formControlAt(int x,int y){
     return -1;
 }
 namespace {
+bool keyboardFocusable(const web::Item& item){
+    if(item.kind!=web::Kind::Open||(item.flags&web::Disabled))return false;
+    return item.control==web::Control::Text||item.control==web::Control::TextArea||
+           item.control==web::Control::Checkbox||item.control==web::Control::Radio||
+           item.control==web::Control::Select||
+           (item.control==web::Control::Button&&(item.flags&(web::Submit|web::Reset)));
+}
+bool ensureFocusedControlVisible(HWND window,web::Document& doc,int index){
+    if(!doc.layout){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
+    if(!doc.layout||index<0||size_t(index)>=doc.items.size())return false;
+    const web::Box* box=nullptr;
+    for(const auto& candidate:doc.layout->boxes)
+        if(candidate.style==&doc.items[index]){box=&candidate;break;}
+    if(!box)return false;
+    auto& tab=tabs[active];
+    RECT client{};GetClientRect(window,&client);
+    int start=full?0:(header?px(bookmarksBar?128:96):0);
+    auto top=int(std::lround(box->y*doc.layout->scale));
+    auto bottom=int(std::lround((box->y+box->height)*doc.layout->scale));
+    int next=tab.viewport.offset;
+    if(top<next)next=top;
+    else if(bottom>next+client.bottom-start)next=bottom-(client.bottom-start);
+    next=std::clamp(next,0,tab.viewport.limit);
+    if(next!=tab.viewport.offset){
+        tab.viewport.offset=next;
+        InvalidateRect(window,nullptr,FALSE);
+        UpdateWindow(window);
+    }
+    return true;
+}
+}
+bool focusFormControl(HWND window,int index){
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document||index<0||size_t(index)>=tab.response->document->items.size())return false;
+    auto& doc=*tab.response->document;
+    if(!keyboardFocusable(doc.items[index]))return false;
+    doc.focusedControl=unsigned(index);
+    if(web::formEditor&&web::formEditorTab==tab.uid&&web::formEditorItem==index&&IsWindowVisible(web::formEditor)){
+        SetFocus(web::formEditor);
+        InvalidateRect(window,nullptr,FALSE);
+        return true;
+    }
+    if(web::formEditor&&GetFocus()==web::formEditor)hideFormEditor(window);
+    ensureFocusedControlVisible(window,doc,index);
+    const auto& item=doc.items[index];
+    if((item.control==web::Control::Text||item.control==web::Control::TextArea)&&!(item.flags&web::ReadOnly)){
+        if(openFormEditor(window,index))return true;
+    }
+    SetFocus(window);
+    InvalidateRect(window,nullptr,FALSE);
+    return true;
+}
+bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
+    if(!tabs[active].response||!tabs[active].response->document)return false;
+    auto& doc=*tabs[active].response->document;
+    if(key==VK_TAB){
+        int next=-1;
+        if(backwards){
+            for(int i=int(doc.items.size())-1;i>=0;--i){
+                if(!keyboardFocusable(doc.items[size_t(i)]))continue;
+                if(doc.focusedControl==~0u||unsigned(i)<doc.focusedControl){next=i;break;}
+            }
+        }else{
+            for(size_t i=0;i<doc.items.size();++i){
+                if(!keyboardFocusable(doc.items[i]))continue;
+                if(doc.focusedControl==~0u||unsigned(i)>doc.focusedControl){next=int(i);break;}
+            }
+        }
+        return next>=0&&focusFormControl(window,next);
+    }
+    if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
+    const auto& item=doc.items[doc.focusedControl];
+    if(!keyboardFocusable(item))return false;
+    if(key==VK_SPACE&&(item.control==web::Control::Checkbox||item.control==web::Control::Radio)){
+        if(activateFormControl(int(doc.focusedControl))){InvalidateRect(window,nullptr,FALSE);return true;}
+    }
+    if((key==VK_RETURN||key==VK_SPACE)&&item.control==web::Control::Select){
+        if(!ensureFocusedControlVisible(window,doc,int(doc.focusedControl)))return true;
+        for(const auto& box:doc.layout->boxes)if(box.style==&item){
+            int top=full?0:(header?px(bookmarksBar?128:96):0);
+            int x=int(std::lround((box.x+box.width*.5f)*doc.layout->scale));
+            int y=top+int(std::lround((box.y+box.height*.5f)*doc.layout->scale))-tabs[active].viewport.offset;
+            openSelectMenu(window,int(doc.focusedControl),x,y);
+            InvalidateRect(window,nullptr,FALSE);
+            return true;
+        }
+        return true;
+    }
+    if(key==VK_RETURN&&item.control==web::Control::Button){
+        if(item.flags&web::Submit)return submitForm(window,int(doc.focusedControl));
+        if(item.flags&web::Reset)return resetForm(window,int(doc.focusedControl));
+    }
+    return false;
+}
+namespace {
 std::wstring normalizeFormText(std::wstring_view input){
     std::wstring output;
     output.reserve(input.size());
@@ -1231,8 +1340,7 @@ bool submitForm(HWND window,int submitIndex){
                 ?L"This field is shorter than its minimum length."
                 :L"Please complete the required field before submitting this form.";
             MessageBoxW(window,message,L"NanoByte",MB_OK|MB_ICONWARNING);
-            if(field.control==web::Control::Text||field.control==web::Control::TextArea)openFormEditor(window,invalid);
-            else SetFocus(window);
+            focusFormControl(window,invalid);
             return true;
         }
     }
