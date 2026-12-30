@@ -417,8 +417,9 @@ struct Tree {
         if(selected.empty())selected=bestWidthAbove.empty()?bestWidthBelow:bestWidthAbove;
         return selected.empty()?L"":urls.target(selected);
     }
-    void indexForms(lxb_dom_node_t* node,unsigned depth=0){
+    void indexDomAndForms(lxb_dom_node_t* node,unsigned depth=0){
         if(!node||depth>domDepthLimit||++formScanNodes>domNodeLimit)return;
+        domId(node);
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             auto element=lxb_dom_interface_element(node);
             auto name=tag(element);
@@ -431,7 +432,7 @@ struct Tree {
                 if(!name.empty())formsById.try_emplace(std::string(name),node);
             }
         }
-        for(auto child=node->first_child;child;child=child->next)indexForms(child,depth+1);
+        for(auto child=node->first_child;child;child=child->next)indexDomAndForms(child,depth+1);
     }
     void bindForm(Item& item,lxb_dom_node_t* node,unsigned id){
         auto element=lxb_dom_interface_element(node);
@@ -785,7 +786,7 @@ void display(Packet& packet,lxb_html_document_t* doc,Name url,float density,floa
     auto root=lxb_dom_document_element(&doc->dom_document);
     if(root){
         auto node=lxb_dom_interface_node(root);
-        tree.indexForms(node);
+        tree.indexDomAndForms(node);
         tree.walk(node,Item{},0);
     }
     auto icon=tree.urls.target(tree.icon);
