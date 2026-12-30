@@ -293,6 +293,59 @@ LinearSrgb oklabToLinearSrgb(double lightness,double a,double b){
             -.0041960863*l3-.7034186147*m3+1.7076147010*s3};
 }
 struct PolarSrgb{double hue=0.,first=0.,second=0.;bool hueMissing=false;};
+LinearSrgb linearSrgbToLab(const LinearSrgb& rgb){
+    const LinearSrgb xyzD65={506752./1228815.*rgb[0]+87881./245763.*rgb[1]+12673./70218.*rgb[2],
+                              87098./409605.*rgb[0]+175762./245763.*rgb[1]+12673./175545.*rgb[2],
+                              7918./409605.*rgb[0]+87881./737289.*rgb[1]+1001167./1053270.*rgb[2]};
+    const LinearSrgb xyzD50={1.0479297925449969*xyzD65[0]+.022946870601609652*xyzD65[1]-.05019226628920524*xyzD65[2],
+                             .02962780877005599*xyzD65[0]+.9904344267538799*xyzD65[1]-.017073799063418826*xyzD65[2],
+                             -.009243040646204504*xyzD65[0]+.015055191490298152*xyzD65[1]+.7518742814281371*xyzD65[2]};
+    constexpr double epsilon=216./24389.,kappa=24389./27.;
+    constexpr double whiteX=.3457/.3585,whiteZ=(1.-.3457-.3585)/.3585;
+    const double fxValue=xyzD50[0]/whiteX,fyValue=xyzD50[1],fzValue=xyzD50[2]/whiteZ;
+    const double fx=fxValue>epsilon?std::cbrt(fxValue):(kappa*fxValue+16.)/116.;
+    const double fy=fyValue>epsilon?std::cbrt(fyValue):(kappa*fyValue+16.)/116.;
+    const double fz=fzValue>epsilon?std::cbrt(fzValue):(kappa*fzValue+16.)/116.;
+    return {116.*fy-16.,500.*(fx-fy),200.*(fy-fz)};
+}
+LinearSrgb labToLinearSrgb(double lightness,double a,double b){
+    constexpr double epsilon=216./24389.,kappa=24389./27.;
+    const double fy=(lightness+16.)/116.,fx=fy+a/500.,fz=fy-b/200.;
+    const double fx3=fx*fx*fx,fy3=fy*fy*fy,fz3=fz*fz*fz;
+    const double x=fx3>epsilon?fx3:(116.*fx-16.)/kappa;
+    const double y=lightness>kappa*epsilon?fy3:lightness/kappa;
+    const double z=fz3>epsilon?fz3:(116.*fz-16.)/kappa;
+    constexpr double d50x=.3457/.3585,d50z=(1.-.3457-.3585)/.3585;
+    const double X=x*d50x,Y=y,Z=z*d50z;
+    const LinearSrgb xyzD65={.955473421488075*X-.02309845494876471*Y+.06325924320057072*Z,
+                             -.0283697093338637*X+1.0099953980813041*Y+.021041441191917323*Z,
+                             .012314014864481998*X-.020507649298898964*Y+1.330365926242124*Z};
+    return {(12831./3959.)*xyzD65[0]-(329./214.)*xyzD65[1]-(1974./3959.)*xyzD65[2],
+            (-851781./878810.)*xyzD65[0]+(1648619./878810.)*xyzD65[1]+(36519./878810.)*xyzD65[2],
+            (705./12673.)*xyzD65[0]-(2585./12673.)*xyzD65[1]+(705./667.)*xyzD65[2]};
+}
+PolarSrgb linearSrgbToLch(const LinearSrgb& rgb){
+    const auto lab=linearSrgbToLab(rgb);
+    const double chroma=std::hypot(lab[1],lab[2]);
+    double hue=std::atan2(lab[2],lab[1])*180./3.14159265358979323846;
+    if(hue<0.)hue+=360.;
+    return {hue,lab[0],chroma,chroma<=.0015};
+}
+LinearSrgb lchToLinearSrgb(double hue,double lightness,double chroma){
+    const double radians=hue*3.14159265358979323846/180.;
+    return labToLinearSrgb(lightness,chroma*std::cos(radians),chroma*std::sin(radians));
+}
+PolarSrgb linearSrgbToOklch(const LinearSrgb& rgb){
+    const auto lab=linearSrgbToOklab(rgb);
+    const double chroma=std::hypot(lab[1],lab[2]);
+    double hue=std::atan2(lab[2],lab[1])*180./3.14159265358979323846;
+    if(hue<0.)hue+=360.;
+    return {hue,lab[0],chroma,chroma<=.000004};
+}
+LinearSrgb oklchToLinearSrgb(double hue,double lightness,double chroma){
+    const double radians=hue*3.14159265358979323846/180.;
+    return oklabToLinearSrgb(lightness,chroma*std::cos(radians),chroma*std::sin(radians));
+}
 PolarSrgb srgbToHsl(const LinearSrgb& rgb){
     const double maximum=std::max({rgb[0],rgb[1],rgb[2]});
     const double minimum=std::min({rgb[0],rgb[1],rgb[2]});
@@ -433,7 +486,8 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
             const Name methodValue=trim(method.substr(2));
             const auto separator=methodValue.find_first_of(" \t\r\n\f");
             space=separator==Name::npos?methodValue:methodValue.substr(0,separator);
-            if(space!="srgb"&&space!="srgb-linear"&&space!="oklab"&&space!="hsl"&&space!="hwb")
+            if(space!="srgb"&&space!="srgb-linear"&&space!="oklab"&&space!="lab"&&
+               space!="hsl"&&space!="hwb"&&space!="lch"&&space!="oklch")
                 return fallback;
             if(separator!=Name::npos){
                 const Name interpolation=trim(methodValue.substr(separator));
@@ -442,7 +496,7 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
                 const Name direction=interpolation.substr(0,hueSeparator);
                 if(direction!="shorter"&&direction!="longer"&&direction!="increasing"&&direction!="decreasing")
                     return fallback;
-                if(space!="hsl"&&space!="hwb")return fallback;
+                if(space!="hsl"&&space!="hwb"&&space!="lch"&&space!="oklch")return fallback;
                 hueMethod=direction;
             }
             parts.erase(parts.begin());
@@ -510,8 +564,17 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
                 const auto polar=srgbToHsl(encoded);
                 components={polar.hue,polar.first,polar.second};
                 hueMissing=polar.hueMissing;
-            }else{
+            }else if(space=="hwb"){
                 const auto polar=srgbToHwb(encoded);
+                components={polar.hue,polar.first,polar.second};
+                hueMissing=polar.hueMissing;
+            }else if(space=="lab")components=linearSrgbToLab(linear);
+            else if(space=="lch"){
+                const auto polar=linearSrgbToLch(linear);
+                components={polar.hue,polar.first,polar.second};
+                hueMissing=polar.hueMissing;
+            }else{
+                const auto polar=linearSrgbToOklch(linear);
                 components={polar.hue,polar.first,polar.second};
                 hueMissing=polar.hueMissing;
             }
@@ -534,7 +597,7 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
         if(total<=0.){
             for(auto& entry:colors)entry.weight=1.;
         }
-        const bool polar=space=="hsl"||space=="hwb";
+        const bool polar=space=="hsl"||space=="hwb"||space=="lch"||space=="oklch";
         const auto mixPair=[&](const MixColor& first,const MixColor& second,double progress){
             MixColor mixed{};
             mixed.weight=first.weight+second.weight;
@@ -571,7 +634,9 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
             if(polar){
                 if(space=="hsl")mixed.hueMissing=mixed.hueMissing||mixed.components[1]<=1e-12||
                     mixed.components[2]<=0.||mixed.components[2]>=1.;
-                else mixed.hueMissing=mixed.hueMissing||mixed.components[1]+mixed.components[2]>=1.-1e-12;
+                else if(space=="hwb")mixed.hueMissing=mixed.hueMissing||mixed.components[1]+mixed.components[2]>=1.-1e-12;
+                else if(space=="lch")mixed.hueMissing=mixed.hueMissing||mixed.components[2]<=.0015;
+                else mixed.hueMissing=mixed.hueMissing||mixed.components[2]<=.000004;
             }
             return mixed;
         };
@@ -588,8 +653,15 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
             encoded=hslToSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
         }else if(space=="hwb"){
             encoded=hwbToSrgb(mixed.components[0],mixed.components[1],mixed.components[2]);
+        }else if(space=="lch"){
+            const auto linear=mapToSrgbGamut(lchToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]));
+            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
+        }else if(space=="oklch"){
+            const auto linear=mapToSrgbGamut(oklchToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]));
+            for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
         }else{
             LinearSrgb linear=space=="srgb-linear"?mapToSrgbGamut(mixed.components):
+                space=="lab"?mapToSrgbGamut(labToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2])):
                 mapToSrgbGamut(oklabToLinearSrgb(mixed.components[0],mixed.components[1],mixed.components[2]));
             for(size_t channel=0;channel<3;++channel)encoded[channel]=linearToSrgb(linear[channel]);
         }
@@ -976,34 +1048,22 @@ unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000,unsig
             if(!parsed)return fallback;
             alpha=std::clamp(*parsed,0.,1.);
         }
-        std::array<double,3> xyz{};
+        LinearSrgb linear{};
         if(isOklab||isOklch){
             // Oklab is D65-based, so convert its rectangular coordinates directly.
             const double l=*lightness+.3963377773761749*a+.2158037573099136*b;
             const double m=*lightness-.1055613458156586*a-.0638541728258133*b;
             const double sn=*lightness-.0894841775298119*a-1.2914855480194092*b;
             const double l3=l*l*l,m3=m*m*m,s3=sn*sn*sn;
-            xyz={1.2268798758459243*l3-.5578149944602171*m3+.2813910456659647*s3,
-                 -.0405757452148008*l3+1.1122868032803170*m3-.0717110580655164*s3,
-                 -.0763729366746601*l3-.4214933324022432*m3+1.5869240198367816*s3};
+            const LinearSrgb xyz={1.2268798758459243*l3-.5578149944602171*m3+.2813910456659647*s3,
+                                  -.0405757452148008*l3+1.1122868032803170*m3-.0717110580655164*s3,
+                                  -.0763729366746601*l3-.4214933324022432*m3+1.5869240198367816*s3};
+            linear={(12831./3959.)*xyz[0]-(329./214.)*xyz[1]-(1974./3959.)*xyz[2],
+                    (-851781./878810.)*xyz[0]+(1648619./878810.)*xyz[1]+(36519./878810.)*xyz[2],
+                    (705./12673.)*xyz[0]-(2585./12673.)*xyz[1]+(705./667.)*xyz[2]};
         }else{
-            // CIE Lab is D50-based; adapt to D65 before converting to sRGB.
-            constexpr double epsilon=216./24389.,kappa=24389./27.;
-            const double fy=(*lightness+16.)/116.,fx=fy+a/500.,fz=fy-b/200.;
-            const double fx3=fx*fx*fx,fy3=fy*fy*fy,fz3=fz*fz*fz;
-            const double x=fx3>epsilon?fx3:(116.*fx-16.)/kappa;
-            const double y=*lightness>kappa*epsilon?fy3:*lightness/kappa;
-            const double z=fz3>epsilon?fz3:(116.*fz-16.)/kappa;
-            const double d50x=.3457/.3585,d50z=(1.-.3457-.3585)/.3585;
-            const double d50X=x*d50x,d50Y=y,d50Z=z*d50z;
-            xyz={.955473421488075*d50X-.02309845494876471*d50Y+.06325924320057072*d50Z,
-                 -.0283697093338637*d50X+1.0099953980813041*d50Y+.021041441191917323*d50Z,
-                 .012314014864481998*d50X-.020507649298898964*d50Y+1.330365926242124*d50Z};
+            linear=labToLinearSrgb(*lightness,a,b);
         }
-        const std::array<double,3> linear={
-            (12831./3959.)*xyz[0]-(329./214.)*xyz[1]-(1974./3959.)*xyz[2],
-            (-851781./878810.)*xyz[0]+(1648619./878810.)*xyz[1]+(36519./878810.)*xyz[2],
-            (705./12673.)*xyz[0]-(2585./12673.)*xyz[1]+(705./667.)*xyz[2]};
         const auto mapped=mapToSrgbGamut(linear);
         auto encode=[](double value){
             return unsigned(std::round(std::clamp(linearToSrgb(value),0.,1.)*255.));
