@@ -15,6 +15,20 @@ std::optional<double> positiveNumber(Name raw){
     return value;
 }
 
+// This is the script-free desktop document environment. Browser chrome
+// colors and the isolated script fixture do not alter site preferences.
+std::optional<Name> keywordFeature(Name key){
+    if(key=="hover"||key=="any-hover")return "hover";
+    if(key=="pointer"||key=="any-pointer")return "fine";
+    if(key=="scripting")return "none";
+    if(key=="prefers-color-scheme")return "light";
+    if(key=="prefers-reduced-motion"||key=="prefers-contrast")return "no-preference";
+    if(key=="display-mode")return "browser";
+    if(key=="update")return "fast";
+    if(key=="overflow-block"||key=="overflow-inline")return "scroll";
+    return {};
+}
+
 std::optional<double> feature(Name key,MediaViewport viewport){
     if(key=="width")return viewport.width;
     if(key=="height")return viewport.height;
@@ -33,6 +47,7 @@ std::optional<double> featureValue(Name key,Name value,MediaViewport viewport){
         return numerator&&denominator&&*denominator>0?std::optional<double>(*numerator / *denominator):std::nullopt;
     }
     if(key=="resolution"){
+        if(value.ends_with("x")&&!value.ends_with("dppx"))return positiveNumber(value.substr(0,value.size()-1));
         if(value.ends_with("dppx"))return positiveNumber(value.substr(0,value.size()-4));
         if(value.ends_with("dpi")){auto n=positiveNumber(value.substr(0,value.size()-3));if(n)return *n/96.;}
         if(value.ends_with("dpcm")){auto n=positiveNumber(value.substr(0,value.size()-4));if(n)return *n*2.54/96.;}
@@ -79,8 +94,11 @@ std::optional<bool> condition(Name raw,MediaViewport viewport,unsigned depth){
         if(split==raw.npos)continue;
         auto left=condition(raw.substr(0,split),viewport,depth+1);
         auto right=condition(raw.substr(split+word.size()),viewport,depth+1);
+        // An unknown feature must not suppress a matching OR alternative.
+        if(word=="or"&&(left==true||right==true))return true;
+        if(word=="and"&&(left==false||right==false))return false;
         if(!left||!right)return {};
-        return word=="or"?*left||*right:*left&&*right;
+        return *left;
     }
     if(raw.starts_with("not ")||raw.starts_with("not(")){
         auto value=condition(raw.substr(3),viewport,depth+1);
@@ -94,6 +112,7 @@ std::optional<bool> condition(Name raw,MediaViewport viewport,unsigned depth){
     if(raw.starts_with('(')||raw.starts_with("not "))return condition(raw,viewport,depth+1);
     if(auto colon=boundary(raw,":",true);colon!=raw.npos){
         auto key=trim(raw.substr(0,colon)),value=trim(raw.substr(colon+1));
+        if(auto actual=keywordFeature(key))return value==*actual;
         if(key=="orientation"){
             if(value=="portrait")return viewport.height>=viewport.width;
             if(value=="landscape")return viewport.width>viewport.height;
@@ -124,6 +143,7 @@ std::optional<bool> condition(Name raw,MediaViewport viewport,unsigned depth){
     if(nesting)return {};
     terms[count]=trim(raw.substr(first));
     if(!count){
+        if(auto actual=keywordFeature(terms[0]))return *actual!="none"&&*actual!="no-preference";
         auto actual=feature(terms[0],viewport);
         return actual?std::optional<bool>(*actual!=0):std::nullopt;
     }

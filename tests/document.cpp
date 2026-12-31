@@ -557,6 +557,12 @@ bool checkResponsiveLayout(const web::Document& doc,bool narrow){
        markup::matchesMedia("print, (height < 600px)",viewport)||
        markup::matchesMedia("not screen and (width > 600px)",{800,600,1}))return false;
 
+    if(!markup::matchesMedia("(hover) and (pointer:fine) and (scripting:none)",viewport)||
+       !markup::matchesMedia("(resolution:2x) and (prefers-color-scheme:light)",viewport)||
+       !markup::matchesMedia("(unknown-feature:yes) or (any-hover:hover)",viewport)||
+       markup::matchesMedia("(scripting) or (pointer:coarse) or (prefers-reduced-motion)",viewport)||
+       markup::matchesMedia("(any-pointer:none) or (display-mode:standalone)",viewport))return false;
+
     GridLayout dense;
     dense.columns.explicitCount=3;dense.dense=true;
     dense.slots.resize(3);
