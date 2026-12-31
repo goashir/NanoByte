@@ -277,7 +277,7 @@ if(options==L"--runtime"){
     scheduleEngines(w,GetTickCount64()+2701000);
     if(!tabs[0].sleeping||tabs[0].worker||!tabs[1].worker)return 157;
     activate(w,0);activate(w,1);
-    for(int i=0;i<7;++i){newTab(w);navigate(w,L"https://other.test/");}
+    for(size_t i=0;i<=budget::workers;++i){newTab(w);navigate(w,L"https://other.test/");}
     if(!tabs[0].sleeping||tabs[0].worker) return 145;
     activate(w,0);
     if(!tabs[0].worker||tabs[0].uid!=firstId) return 146;

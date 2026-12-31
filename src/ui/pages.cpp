@@ -354,6 +354,7 @@ void drawPage(HWND w,HDC h){
             PROCESS_MEMORY_COUNTERS mem{};
             GetProcessMemoryInfo(GetCurrentProcess(),&mem,sizeof(mem));
             link(-1,L"Working set     /     "+std::to_wstring(mem.WorkingSetSize/1048576)+L" MB");
+            link(-1,L"Window memory target     /     "+std::to_wstring(budget::window)+L" MiB including tab workers");
             link(-1,L"Open tabs     /     "+std::to_wstring(count()));
             link(-1,L"GDI objects     /     "+std::to_wstring(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)));
             auto http=net::stats(tabs[active].privateMode);
