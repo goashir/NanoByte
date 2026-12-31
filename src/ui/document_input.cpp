@@ -22,7 +22,7 @@ int formControlAt(int x,int y){
         if(box.style->pointerTarget()&&!(box.style->flags&web::Disabled)&&
            (control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea||
-            control==web::Control::Range||
+            control==web::Control::Range||control==web::Control::Color||
             box.style->summaryElement||box.style->fileInput||
             (control==web::Control::Button&&(box.style->flags&(web::Submit|web::Reset))))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height&&
@@ -56,7 +56,7 @@ int formControlAt(int x,int y){
                 if(item.flags&web::Disabled)return -1;
                 if(item.fileInput||control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
                    control==web::Control::Text||control==web::Control::TextArea||
-                   control==web::Control::Range||
+                   control==web::Control::Range||control==web::Control::Color||
                    (control==web::Control::Button&&(item.flags&(web::Submit|web::Reset))))return int(i);
                 if(!target.empty())return -1;
             }
@@ -146,7 +146,7 @@ bool keyboardFocusable(const web::Item& item){
     if(item.summaryElement)return true;
     return item.control==web::Control::Text||item.control==web::Control::TextArea||
            item.control==web::Control::Checkbox||item.control==web::Control::Radio||
-           item.control==web::Control::Select||item.control==web::Control::Range||
+           item.control==web::Control::Select||item.control==web::Control::Range||item.control==web::Control::Color||
            item.fileInput||(item.control==web::Control::Button&&(item.flags&(web::Submit|web::Reset)));
 }
 bool sameRadioGroup(const web::Document& doc,unsigned a,unsigned b){
@@ -402,7 +402,7 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
     if(doc.focusedControl==~0u||doc.focusedControl>=doc.items.size())return false;
     const auto& item=doc.items[doc.focusedControl];
     if(!keyboardFocusable(item))return false;
-    if(item.summaryElement&&(key==VK_SPACE||key==VK_RETURN)){
+    if((item.summaryElement||item.control==web::Control::Color)&&(key==VK_SPACE||key==VK_RETURN)){
         if(activateFormControl(int(doc.focusedControl)))InvalidateRect(window,nullptr,FALSE);
         return true;
     }

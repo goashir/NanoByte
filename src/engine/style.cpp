@@ -795,6 +795,9 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.width={14,SizeUnit::Pixels};
                 item.height={14,SizeUnit::Pixels};
                 std::fill_n(item.padding,4,0);
+            }else if(type=="color"){
+                item.width={50,SizeUnit::Pixels};
+                item.height={27,SizeUnit::Pixels};
             }else if(type=="range"){
                 item.width={180,SizeUnit::Pixels};
                 item.height={24,SizeUnit::Pixels};

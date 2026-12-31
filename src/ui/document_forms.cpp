@@ -1,5 +1,6 @@
 #include "document_forms.h"
 #include "../engine/html_time.h"
+#include "../engine/html_color.h"
 #include "../navigation.h"
 #include "../engine/network.h"
 #include "document_tasks.h"
@@ -116,7 +117,7 @@ std::wstring normalizeFormText(std::wstring_view input){
     return output;
 }
 std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size_t index){
-    if(field.control==web::Control::Text){
+    if(field.control==web::Control::Text||field.control==web::Control::Color){
         if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
         return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
     }
@@ -459,7 +460,7 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         if(field.control!=web::Control::Text&&field.control!=web::Control::TextArea&&
            field.control!=web::Control::Checkbox&&field.control!=web::Control::Radio&&
            field.control!=web::Control::Button&&field.control!=web::Control::Range&&
-           field.control!=web::Control::Hidden)continue;
+           field.control!=web::Control::Color&&field.control!=web::Control::Hidden)continue;
         auto value=forms::formFieldValue(doc,field,i);
         if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
             std::wstring normalized;
@@ -599,7 +600,7 @@ bool resetForm(HWND window,int resetIndex){
     for(auto& item:doc.items){
         if(item.formId!=formId)continue;
         if(item.fileInput)doc.formFiles.erase(item.domNodeId);
-        if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range)
+        if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range||item.control==web::Control::Color)
             doc.formValues.erase(item.domNodeId);
         if(item.control==web::Control::Select&&item.kind==web::Kind::Open)
             doc.formSelections.erase(item.domNodeId);
@@ -736,6 +737,27 @@ void pickFile(HWND window,const std::shared_ptr<web::Document>& doc,web::DomNode
     InvalidateRect(window,nullptr,FALSE);
 }
 }
+static void chooseInputColor(HWND window,const std::shared_ptr<web::Document>& doc,int index){
+    const auto& item=doc->items[index];
+    auto id=item.domNodeId;
+    unsigned rgb=web::simpleColor(forms::formFieldValue(*doc,item,index));
+    COLORREF custom[16]{};
+    CHOOSECOLORW picker{};
+    picker.lStructSize=sizeof(picker);
+    picker.hwndOwner=window;
+    picker.rgbResult=RGB(rgb>>16,(rgb>>8)&255,rgb&255);
+    picker.lpCustColors=custom;
+    picker.Flags=CC_RGBINIT|CC_FULLOPEN;
+    if(!ChooseColorW(&picker)||tabs.empty()||!tabs[active].response||tabs[active].response->document!=doc)return;
+    const auto selected=picker.rgbResult;
+    unsigned next=(GetRValue(selected)<<16)|(GetGValue(selected)<<8)|GetBValue(selected);
+    if(rgb==next)return;
+    doc->formValues.insert_or_assign(id,web::colorValue(next));
+    doc->invalidateLayout();
+    doc->dispatch(id,web::DomEventType::Input);
+    doc->dispatch(id,web::DomEventType::Change);
+    InvalidateRect(window,nullptr,FALSE);
+}
 bool activateFormControl(int index){
     auto& tab=tabs[active];
     if(!tab.response)return false;
@@ -745,6 +767,10 @@ bool activateFormControl(int index){
     if(control.kind!=web::Kind::Open||(control.flags&web::Disabled))return false;
     const auto target=control.domNodeId;
     using E=web::DomEventType;
+    if(control.control==web::Control::Color){
+        if(target&&doc->dispatch(target,E::Click))chooseInputColor(GetParent(edit),doc,index);
+        return true;
+    }
     if(control.fileInput){
         if(target&&doc->dispatch(target,E::Click))pickFile(GetParent(edit),doc,target);
         return true;

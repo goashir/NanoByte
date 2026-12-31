@@ -107,7 +107,7 @@ void adoptDocument(net::Page& page,web::Document update){
             if(item.control!=web::Control::None){
                 controlItems.try_emplace(item.domNodeId,i);
             }
-            if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range)
+            if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range||item.control==web::Control::Color)
                 valueNodes.insert_or_assign(item.domNodeId,true);
             if(item.control==web::Control::Select){
                 if(item.flags&web::SelectOption)optionNodes.insert_or_assign(item.domNodeId,true);

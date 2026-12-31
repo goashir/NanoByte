@@ -2,6 +2,7 @@
 #include <unordered_set>
 #include "markup_urls.h"
 #include "html_time.h"
+#include "html_color.h"
 #include "inline_svg.h"
 #include "css_rules.h"
 #include <lexbor/dom/interface.h>
@@ -466,6 +467,7 @@ struct Tree {
                 item.flags|=HasValue;
                 item.value=writer.put(L"Choose file...");
             }else if(type=="hidden")item.control=Control::Hidden;
+            else if(type=="color")item.control=Control::Color;
             else if(type=="checkbox")item.control=Control::Checkbox;
             else if(type=="radio")item.control=Control::Radio;
             else if(type=="range"){
@@ -516,7 +518,10 @@ struct Tree {
                 inputValue=sanitized;
             }else inputPlaceholder=attr(e,"placeholder");
             item.name=writer.put(wide(attr(e,"name")));
-            if(!item.fileInput&&lxb_dom_element_has_attribute(e,bytes("value"),5)){
+            if(item.control==Control::Color){
+                item.flags|=HasValue;
+                item.value=writer.put(colorValue(simpleColor(wide(inputValue))));
+            }else if(!item.fileInput&&lxb_dom_element_has_attribute(e,bytes("value"),5)){
                 item.flags|=HasValue;
                 item.value=writer.put(wide(inputValue));
             }

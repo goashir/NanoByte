@@ -229,7 +229,7 @@ struct Process final : Worker {
                 if(value->start>meta.used||value->length>meta.used-value->start)*value={};
             for(auto* value:{&item.image,&item.imageAlt,&item.backgroundImage,&item.listStyleImage})
                 if(value->start>meta.used||value->length>meta.used-value->start)*value={};
-            if(item.control>Control::Range)item.control=Control::None;
+            if(item.control>Control::Color)item.control=Control::None;
             if(item.formEncoding>FormEncoding::Multipart)item.formEncoding=FormEncoding::Url;
             if(item.control!=Control::Button||!item.domNodeId||(item.flags&(Submit|Reset)))item.fileInput=false;
             if(item.textType>TextType::LocalDateTime)item.textType=TextType::Plain;

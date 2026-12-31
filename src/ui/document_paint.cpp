@@ -1,4 +1,5 @@
 #include "document_layout.h"
+#include "../engine/html_color.h"
 #include "document_graphics.h"
 #include <algorithm>
 #include <cmath>
@@ -818,6 +819,11 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
                     auto center=D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f);
                     target->FillEllipse(D2D1::Ellipse(center,std::max(2.f,box.width*.24f),std::max(2.f,box.height*.24f)),b);
                 }
+            }else if(s.control==Control::Color&&box.width>8&&box.height>8){
+                auto edited=doc.formValues.find(s.domNodeId);
+                auto value=edited==doc.formValues.end()?doc.read(s.value):std::wstring_view(edited->second);
+                if(auto b=brush(0xff000000|simpleColor(value)))
+                    target->FillRectangle(D2D1::RectF(box.x+4,box.y+4,box.x+box.width-4,box.y+box.height-4),b);
             }else if(s.control==Control::Range){
                 auto state=rangeState(doc,s);
                 float left=box.x+8.f,right=std::max(left+1.f,box.x+box.width-8.f);

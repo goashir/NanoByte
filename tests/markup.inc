@@ -263,6 +263,36 @@ if(options.starts_with(L"--markup=")){
     DispatchMessageW(&task);
     disclosure->events().remove(listener);
     if(toggles!=1||PeekMessageW(&task,w,WM_APP+48,WM_APP+48,PM_REMOVE))return 225;
+    navigate(w,base+L"/colors");
+    {
+        auto page=wait();
+        if(!page)return 240;
+        paintContent(w,dc,{0,px(96),width,px(680)});
+        if(!focusDocumentBoundary(w,false)||page->focusedControl>=page->items.size())return 241;
+        const auto& field=page->items[page->focusedControl];
+        if(field.control!=web::Control::Color||page->read(field.value)!=L"#ab35fe")return 242;
+        bool paintedColor=false;
+        for(const auto& box:page->layout->boxes)if(box.style==&field){
+            auto x=px(int(box.x+box.width/2)),y=px(96+int(box.y+box.height/2));
+            paintedColor=GetPixel(dc,x,y)==RGB(0xab,0x35,0xfe)&&formControlAt(x,y)==int(page->focusedControl);
+        }
+        if(!paintedColor)return 245;
+        int submit=-1,reset=-1;
+        for(int i=0;i<int(page->items.size());++i){
+            const auto& button=page->items[i];
+            if(button.kind!=web::Kind::Open||button.control!=web::Control::Button)continue;
+            if(button.flags&web::Submit)submit=i;
+            if(button.flags&web::Reset)reset=i;
+        }
+        extern bool buildFormRequest(const web::Document&,int,std::wstring&,std::wstring&,std::string&);
+        extern bool resetForm(HWND,int);
+        std::wstring url,method;
+        std::string body;
+        page->formValues[field.domNodeId]=L"#224466";
+        if(!buildFormRequest(*page,submit,url,method,body)||body!="c=%23224466&bad=%23000000")return 243;
+        if(!resetForm(w,reset)||!buildFormRequest(*page,submit,url,method,body)||
+           body!="c=%23ab35fe&bad=%23000000")return 244;
+    }
     navigate(w,base+L"/interactive");
     {
         auto page=wait();
