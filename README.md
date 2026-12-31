@@ -110,7 +110,9 @@ These figures come from one snapshot of the running offline preview using PowerS
 
 ## Script-free comparisons
 
-Build the test target with `./build.ps1 -TestBuild`. Run `python -B tests/compare.py` with Pillow, Playwright and its Firefox and Chromium browsers installed. Optional `NANOBYTE_CHROMIUM` and `NANOBYTE_FIREFOX` paths select installed test engines. The default suite uses loopback only. The flat-color control requires an exact match. Other fixtures report pixel differences for inspection.
+Build the test target with `./build.ps1 -TestBuild`. Run `python -B tests/compare.py` with Pillow, Playwright and its Firefox and Chromium browsers installed. Optional `NANOBYTE_CHROMIUM` and `NANOBYTE_FIREFOX` paths select installed test engines. The default suite uses loopback only. The flat-color control requires an exact match. The rounded overflow case checks interior and corner pixels. Other pixel differences are diagnostic.
+
+Use `--viewport narrow` (480 × 720), `--viewport standard` (960 × 584) or `--viewport wide` (1440 × 900), and `--backend curl` or `--backend winhttp`. Each combination writes a separate report under `build/comparison`. Results include a test binary fingerprint, the native layout height and timings, stylesheet bytes, the reference body box and resource counts. Word counts compare visible native layout runs with reference body text as multisets. They can differ due to word boundaries, generated text or form controls. They do not measure text order or prove visual equivalence.
 
 Use `--live wikipedia` or `--live all` to opt in to public HTTPS pages and their subresources. The reference browsers replay the HTML returned to NanoByte with scripting disabled. Subresources are fetched independently and response headers other than the content type are not replayed. Check the pending resource flag before interpreting visual differences. The ignored build directory holds the last HTML response, screenshots, differences and JSON reports. Browser profiles are isolated for each test.
 

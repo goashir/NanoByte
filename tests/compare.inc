@@ -15,6 +15,7 @@ if(options.starts_with(L"--compare=")){
     for(auto [name,address]:sites)if(port==name)url=address;
     const bool live=!url.empty();
     if(!live&&(port.empty()||port.size()>5||port.find_first_not_of(L"0123456789")!=port.npos))return 211;
+    net::setBackend(_wgetenv(L"NANOBYTE_TEST_WINHTTP")?net::Backend::WinHttp:net::Backend::Curl);
     net::configure(false,L"direct");
     int viewportWidth=960,viewportHeight=584;
     if(auto raw=_wgetenv(L"NANOBYTE_VIEWPORT")){
@@ -72,7 +73,17 @@ if(options.starts_with(L"--compare=")){
                 const auto& doc=*page->document;
                 std::ofstream metrics("build/comparison-layout.txt");
                 metrics<<"style_us "<<doc.meta.styleMicros<<" layout_us "<<doc.layoutMicros
-                       <<" paint_us "<<doc.paintMicros<<" items "<<doc.items.size()<<"\n";
+                       <<" paint_us "<<doc.paintMicros<<" items "<<doc.items.size()
+                       <<" dom_nodes "<<doc.meta.domCount<<" fonts "<<doc.webFonts.size()
+                       <<" css_bytes "<<web::stylesheetBudget-doc.meta.styleBytesLeft
+                       <<" document_height "<<(doc.layout?int(std::lround(doc.layout->height)):0)<<"\n";
+                std::ofstream words("build/comparison-text.txt",std::ios::binary);
+                if(doc.layout)for(const auto& line:doc.layout->lines)for(const auto& run:line.runs){
+                    if(!run.item||!run.item->visible||run.object()||run.textMarker)continue;
+                    if(run.range.startPosition>line.text.size())continue;
+                    words<<web::markup::utf8(std::wstring_view(line.text).substr(run.range.startPosition,run.range.length))<<" ";
+                }
+                if(!words)return 215;
                 for(const auto& [key,asset]:doc.images)if(asset)
                     metrics<<"asset "<<asset->width<<" "<<asset->height<<" "<<std::count_if(
                         asset->pixels.begin(),asset->pixels.end(),[](auto p){return p>>24;})<<"\n";

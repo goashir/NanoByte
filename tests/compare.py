@@ -4,6 +4,8 @@ Run after build.ps1 -TestBuild. Requires Pillow and Playwright with both engines
 Reports are diagnostic. Only the flat-color control must match exactly.
 """
 import argparse
+from collections import Counter
+import re
 import hashlib
 import http.server
 import json
@@ -78,7 +80,11 @@ def swatches(image):
     return bounds
 
 
-def compare(server, case, browsers, preset):
+def words(text):
+    return Counter(re.findall(r'\w+', text.casefold()))
+
+
+def compare(server, case, browsers, preset, backend, binary):
     server.case = case
     port = server.server_port
     startup = subprocess.STARTUPINFO()
@@ -88,8 +94,13 @@ def compare(server, case, browsers, preset):
     target = case if live else port
     status = Path('build/comparison-error.txt')
     status.unlink(missing_ok=True)
+    env = dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()), NANOBYTE_VIEWPORT=preset,
+               NANOBYTE_COMPARE_SOURCE='1' if live else '0')
+    env.pop('NANOBYTE_TEST_WINHTTP', None)
+    if backend == 'winhttp':
+        env['NANOBYTE_TEST_WINHTTP'] = '1'
     proc = subprocess.run(['build/test.exe', f'--compare={target}'], timeout=85 if live else 25,
-                   env=dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()), NANOBYTE_VIEWPORT=preset, NANOBYTE_COMPARE_SOURCE='1' if live else '0'), startupinfo=startup,
+                   env=env, startupinfo=startup,
                    creationflags=subprocess.CREATE_NO_WINDOW)
     if proc.returncode:
         reason = status.read_text(encoding='utf8') if status.exists() else f'native exit {proc.returncode}'
@@ -107,7 +118,11 @@ def compare(server, case, browsers, preset):
     result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)
     if case == 'rtl-grid':
         result['native_bounds'] = swatches(native)
-    result['viewport'] = preset
+    text_path = Path('build/comparison-text.txt')
+    native_words = words(text_path.read_text(encoding='utf8'))
+    text_path.unlink()
+    result.update(viewport=preset, backend=backend, binary_sha256=binary,
+                  native_words=sum(native_words.values()))
     header = (OUT / f'{case}-layout.txt').read_text().splitlines()[0].split()
     result['native_metrics'] = dict(zip(header[::2], map(int, header[1::2])))
     url = f'http://127.0.0.1:{port}/fixture'
@@ -118,6 +133,9 @@ def compare(server, case, browsers, preset):
     for name, browser in browsers.items():
         viewport = dict(width=round(width*96/dpi), height=round((bottom-top)*96/dpi))
         page = browser.new_page(java_script_enabled=False, viewport=viewport, device_scale_factor=dpi/96)
+        resources = Counter()
+        page.on('response', lambda response: resources.update([response.request.resource_type]))
+        page.on('requestfailed', lambda request: resources.update(['failed']))
         try:
             path = OUT / f'{case}-{name}.png'
             if live:
@@ -137,6 +155,12 @@ def compare(server, case, browsers, preset):
             histogram = ImageChops.lighter(red, ImageChops.lighter(green, blue)).histogram()
             result[name] = dict(version=browser.version, changed=sum(histogram[1:]),
                                 above16=sum(histogram[17:]))
+            body = page.locator('body')
+            reference_words = words(body.inner_text(timeout=3000))
+            result[name].update(resources=dict(resources), body_box=body.bounding_box(timeout=3000),
+                                words=sum(reference_words.values()),
+                                missing_words=sum((reference_words-native_words).values()),
+                                extra_words=sum((native_words-reference_words).values()))
             if case == 'rtl-grid':
                 result[name]['bounds'] = swatches(reference)
         except BrowserError as exc:
@@ -154,7 +178,11 @@ if __name__ == '__main__':
     args.add_argument('--live', choices=SITES + ('all',), action='append',
                       help='Opt in to public HTTPS test pages and their live subresources')
     args.add_argument('--viewport', choices=('standard', 'narrow', 'wide'), default='standard')
+    args.add_argument('--backend', choices=('curl', 'winhttp'), default='curl')
     options = args.parse_args()
+    if options.backend == 'winhttp':
+        OUT = OUT / options.backend
+    binary = hashlib.sha256((ROOT / 'build/test.exe').read_bytes()).hexdigest()
     if options.viewport != 'standard':
         OUT = OUT / options.viewport
     online = options.live or []
@@ -168,7 +196,7 @@ if __name__ == '__main__':
             rows = []
             for case in selected:
                 try:
-                    rows.append(compare(server, case, browsers, options.viewport))
+                    rows.append(compare(server, case, browsers, options.viewport, options.backend, binary))
                 except (RuntimeError, subprocess.TimeoutExpired) as exc:
                     if case not in SITES:
                         raise
