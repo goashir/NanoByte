@@ -255,6 +255,7 @@ bool imageMedia(std::wstring_view media){
     return media==L"image/png"||media==L"image/jpeg"||media==L"image/gif"||
            media==L"image/webp"||media==L"image/avif"||media==L"image/svg+xml";
 }
+bool sameOrigin(const std::wstring&,const std::wstring&);
 void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation,bool css=false,
              const std::wstring& method=L"GET",std::string_view requestBody={}){
     auto& s=service();
@@ -312,6 +313,13 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     page.stage=Stage::Receiving;
     page.url=r.finalUrl;
     page.httpStatus=r.status;
+    if(css&&(r.status==301||r.status==302||r.status==303||r.status==307||r.status==308)){
+        web::markup::Urls base(web::markup::utf8(url));
+        auto target=base.target(web::markup::utf8(r.header(Header::Location)));
+        if(sameOrigin(url,target))page.url=std::move(target);
+        record(CacheResult::Miss);
+        return;
+    }
     auto type=lower(r.header(Header::Type));
     page.mime=type.substr(0,511);
     page.title=(r.http3?L"HTTP/3 ":r.http2?L"HTTP/2 ":L"HTTP ")+std::to_wstring(r.status)+L"   /   "+type;
@@ -508,16 +516,25 @@ void receiveFont(Page& page,const Work& work){
 }
 void receiveStyles(Page& page,const Work& work){
     std::string bytes;
+    std::wstring finalUrl=work.url;
     std::stop_callback stop(page.cancel.get_token(),[&]{page.stylesCancel.request_stop();});
     if(!page.stylesCancel.stop_requested()){
         try{
-            Page resource;
-            resource.bypassCache=page.bypassCache;
-            resource.cancel=page.stylesCancel;
-            resource.cache=page.cache;
-            receive(resource,work.url,work.priv,work.generation,true);
-            if(!resource.truncated&&resource.mime.substr(0,resource.mime.find_first_of(L"; \t"))==L"text/css")
-                bytes=std::move(resource.bytes);
+            for(unsigned hop=0;hop<8&&!page.stylesCancel.stop_requested();++hop){
+                Page resource;
+                resource.bypassCache=page.bypassCache;
+                resource.cancel=page.stylesCancel;
+                resource.cache=page.cache;
+                receive(resource,finalUrl,work.priv,work.generation,true);
+                if(resource.failed||resource.truncated)break;
+                if(resource.url!=finalUrl){
+                    finalUrl=std::move(resource.url);
+                    continue;
+                }
+                if(resource.mime.substr(0,resource.mime.find_first_of(L"; \t"))==L"text/css")
+                    bytes=std::move(resource.bytes);
+                break;
+            }
         }catch(...){ /* A missing stylesheet must not discard the HTML. */ }
     }
     auto& batch=*page.styles;
@@ -528,13 +545,13 @@ void receiveStyles(Page& page,const Work& work){
     for(unsigned i=0;i<batch.cutoff;++i){
         auto& sheet=batch.sheets[i];
         const bool incoming=(work.sheetSlots&(1u<<i))!=0;
-        if((incoming?bytes.size():sheet.size())>remaining){
+        if((incoming?bytes.size():sheet.bytes.size())>remaining){
             batch.cutoff=i;
-            for(unsigned j=i;j<web::sheetLimit;++j)std::string{}.swap(batch.sheets[j]);
+            for(unsigned j=i;j<web::sheetLimit;++j)batch.sheets[j]={};
             break;
         }
-        if(incoming)sheet=bytes;
-        remaining-=sheet.size();
+        if(incoming)sheet={bytes,finalUrl};
+        remaining-=sheet.bytes.size();
     }
     if(--batch.pending==0)batch.publish(page);
 }

@@ -29,6 +29,7 @@ struct Channel {
     LONG inputSize,ready,iconSize,iconReady;
     LONG stylesReady;
     unsigned sheetSizes[sheetLimit];
+    wchar_t sheetUrls[sheetLimit][4097];
     char input[resourceBuffer];
     Packet output;
     std::uint32_t pixels[iconSide*iconSide];
@@ -330,9 +331,13 @@ struct Process final : Worker {
         if(stylesSent.exchange(true))return;
         size_t used=0;
         for(unsigned i=0;i<sheetLimit;++i){
-            auto size=sheets[i].size()<=sheetBytes&&sheets[i].size()<=stylesheetBudget-used?unsigned(sheets[i].size()):0;
+            const auto& sheet=sheets[i];
+            auto size=sheet.bytes.size()<=sheetBytes&&sheet.bytes.size()<=stylesheetBudget-used&&
+                      sheet.finalUrl.size()<=4096?unsigned(sheet.bytes.size()):0;
+            data->sheetUrls[i][0]=0;
+            if(size)std::copy_n(sheet.finalUrl.c_str(),sheet.finalUrl.size()+1,data->sheetUrls[i]);
             data->sheetSizes[i]=size;
-            if(size)memcpy(data->input+used,sheets[i].data(),size);
+            if(size)memcpy(data->input+used,sheet.bytes.data(),size);
             used+=size;
         }
         InterlockedExchange(&data->stylesReady,1);
@@ -476,7 +481,8 @@ int runWorker(const wchar_t* args){
                 for(unsigned i=0;i<sheetLimit;++i){
                     auto n=c->sheetSizes[i];
                     if(n>sheetBytes||n>stylesheetBudget-used)return 6;
-                    sheets[i].assign(c->input+used,n);
+                    sheets[i].bytes.assign(c->input+used,n);
+                    sheets[i].finalUrl.assign(c->sheetUrls[i],wcsnlen(c->sheetUrls[i],4096));
                     used+=n;
                 }
                 parser->apply(sheets);

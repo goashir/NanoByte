@@ -110,13 +110,13 @@ struct Parser::State {
         auto css=doc->dom_document.css;
         size_t inserted=0;
         for(size_t i=0;i<links.size();++i){
-            Name data=sheets[i];
+            Name data=sheets[i].bytes;
             if(data.starts_with("\xef\xbb\xbf"))data.remove_prefix(3);
             if(data.empty())continue;
             auto sheet=lxb_css_stylesheet_create(css->memory);
             if(!sheet)throw std::bad_alloc();
             if(lxb_css_stylesheet_parse(sheet,css->parser,bytes(data),data.size()))continue;
-            sheetInputs.emplace(sheet,SheetInput{links[i].href,links[i].media,std::string(data)});
+            sheetInputs.emplace(sheet,SheetInput{sheets[i].finalUrl.empty()?links[i].href:sheets[i].finalUrl,links[i].media,std::string(data)});
             auto position=std::min(links[i].index+inserted,lexbor_array_length(css->stylesheets));
             if(lexbor_array_insert(css->stylesheets,position,sheet))throw std::bad_alloc();
             ++inserted;
