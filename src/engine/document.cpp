@@ -1,4 +1,5 @@
 #include "markup_urls.h"
+#include "css_imports.h"
 #include <lexbor/dom/interface.h>
 #include <lexbor/html/encoding.h>
 #include <lexbor/encoding/encoding.h>
@@ -93,7 +94,21 @@ struct Parser::State {
         }
         size_t index=0;
         for(auto node=head->first_child;node&&links.size()<sheetLimit;node=node->next){
-            if(node->local_name==LXB_TAG_STYLE&&node->ns==LXB_NS_HTML&&lxb_html_interface_style(node)->stylesheet)++index;
+            if(node->local_name==LXB_TAG_STYLE&&node->ns==LXB_NS_HTML&&lxb_html_interface_style(node)->stylesheet){
+                auto owner=lower(attr(lxb_dom_interface_element(node),"media"));
+                std::string source;
+                for(auto child=node->first_child;child;child=child->next)if(child->type==LXB_DOM_NODE_TYPE_TEXT){
+                    const auto& text=lxb_dom_interface_character_data(child)->data;
+                    source.append(str(text.data,text.length));
+                }
+                leadingImports(source,[&](Name ref,Name media){
+                    auto href=urls.target(ref);
+                    if(!href.empty()&&(owner.empty()||media.empty()||matchesMedia(owner,{viewportWidth,viewportHeight,density})))
+                        links.push_back({index,std::move(href),media.empty()?owner:lower(media)});
+                    return links.size()<sheetLimit;
+                });
+                ++index;
+            }
             if(node->local_name!=LXB_TAG_LINK)continue;
             auto e=lxb_dom_interface_element(node);
             auto media=lower(attr(e,"media"));

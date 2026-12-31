@@ -217,6 +217,7 @@ if(options.starts_with(L"--markup=")){
         return item.kind==web::Kind::Open&&item.background==0xff123456&&item.width.value==240;
     });
     if(probe==compat->items.end())return 181;
+    if(probe->color!=0xff654321)return 231;
     if(probe->size!=15||probe->padding[0].value!=12||probe->margin[3].value!=-5)return 220;
     web::Layout compatLayout;
     compatLayout.build(*compat,800,600,1,nullptr);

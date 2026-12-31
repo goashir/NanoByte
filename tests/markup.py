@@ -90,10 +90,13 @@ class Site(http.server.BaseHTTPRequestHandler):
             status = 404 if self.path == '/missing' else 500
             body = f'<title>From site {status}</title><p>Site response {status}</p>'.encode()
         elif self.path == '/compat':
-            body = (b'<style>html{font-size:62.5%} .probe{font-size:1.5rem;padding:calc(1rem + 2px);'
+            body = (b'<style>/* @import "ignored.css"; */ @import url("extras/probe.css") screen;'
+                    b'html{font-size:62.5%} .probe{font-size:1.5rem;padding:calc(1rem + 2px);'
                     b'margin-left:-.5rem}</style><link rel=stylesheet href=/limit.css><link rel=stylesheet href=/after.css>'
                     b'<body><noscript><p class=probe>fallback</p><img src=/sprite.svg></noscript>'
                     b'<script>hiddenScript()</script></body>')
+        elif self.path == '/extras/probe.css':
+            mime, body = 'text/css', b'.probe{color:#654321;font-size:42px}'
         elif self.path == '/limit.css':
             rule = b'p.probe{background-color:#123456;width:111px}'
             mime, body = 'text/css', b' ' * (6 * 1024 * 1024 - len(rule)) + rule
@@ -318,6 +321,7 @@ if __name__ == '__main__':
                 assert hits['/photo.png'] == 1
                 assert hits['/missing'] == hits['/server-error'] == 1
                 assert hits['/docs/base.css'] == hits['/last.css'] == hits['/large'] == 1
+                assert hits['/extras/probe.css'] == 1 and not hits['/ignored.css']
                 assert hits['/responsive'] == hits['/responsive.css'] == 1
                 assert hits['/styles/final.css'] == 1 and not hits['/Tile.png'] and hits['/foreign.css'] == 1
                 print(backend, 'sandboxed HTML, CSS, streaming, favicon, RTL, links and cache checks passed')
