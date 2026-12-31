@@ -132,7 +132,7 @@ struct Process final : Worker {
         if(!InterlockedCompareExchange(&data->ready,0,0))return false;
         auto& packet=data->output;
         Meta meta=packet.meta;
-        if(meta.count>itemLimit||meta.used>charLimit||meta.pendingStyles>sheetLimit||meta.domCount>domNodeLimit||meta.fontCount>fontFaceLimit){
+        if(meta.count>itemLimit||meta.used>charLimit||meta.pendingStyles>sheetLimit||meta.styleRound>=sheetLimit||meta.styleBytesLeft>stylesheetBudget||meta.domCount>domNodeLimit||meta.fontCount>fontFaceLimit){
             TerminateProcess(process,6);
             return false;
         }
@@ -326,9 +326,7 @@ struct Process final : Worker {
     }
     // Reuse the input buffer after EOF. The stylesheet deadline and the
     // network producer can race, but only one may publish.
-    std::atomic<bool> stylesSent=false;
     void submitStyles(const Sheets& sheets) override {
-        if(stylesSent.exchange(true))return;
         size_t used=0;
         for(unsigned i=0;i<sheetLimit;++i){
             const auto& sheet=sheets[i];

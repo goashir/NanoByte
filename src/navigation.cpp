@@ -377,12 +377,9 @@ void tickLoads(HWND w,web::Time now){
             }
             if(done&&!p.bytes.empty()){
                 if(p.document&&p.document->meta.pendingStyles){
-                    if(!p.stylesDeadline){
-                        p.stylesDeadline=now+60000;
-                        net::requestStyles(t.response,t.privateMode);
-                    }else if(now>=p.stylesDeadline){
-                        net::finishStyles(p);
-                    }
+                    if(!p.stylesDeadline)p.stylesDeadline=now+60000;
+                    net::requestStyles(t.response,t.privateMode);
+                    if(now>=p.stylesDeadline)net::finishStyles(p);
                 }
                 if(p.document&&p.document->meta.complete){
                     auto& doc=*p.document;

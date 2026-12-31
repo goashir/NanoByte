@@ -18,7 +18,15 @@ template<class Emit> void leadingImports(Name source,Emit emit){
         auto data=lxb_css_syntax_token_string(token);
         return str(data->data,data->length);
     };
-    for(auto t=next();t&&t->type==LXB_CSS_SYNTAX_TOKEN_AT_KEYWORD;t=advance()){
+    auto t=next();
+    if(t&&t->type==LXB_CSS_SYNTAX_TOKEN_AT_KEYWORD&&lower(value(t))=="charset"){
+        t=advance();
+        if(!t||t->type!=LXB_CSS_SYNTAX_TOKEN_STRING)return;
+        t=advance();
+        if(!t||t->type!=LXB_CSS_SYNTAX_TOKEN_SEMICOLON)return;
+        t=advance();
+    }
+    for(;t&&t->type==LXB_CSS_SYNTAX_TOKEN_AT_KEYWORD;t=advance()){
         if(lower(value(t))!="import")break;
         t=advance();
         if(!t)return;
@@ -26,6 +34,7 @@ template<class Emit> void leadingImports(Name source,Emit emit){
         if(function)t=advance();
         if(!t||(t->type!=LXB_CSS_SYNTAX_TOKEN_STRING&&
            (function||t->type!=LXB_CSS_SYNTAX_TOKEN_URL)))return;
+        if(value(t).size()>4096)return;
         std::string ref(value(t));
         t=advance();
         if(function){
@@ -42,7 +51,7 @@ template<class Emit> void leadingImports(Name source,Emit emit){
         const bool end=t->type==LXB_CSS_SYNTAX_TOKEN__EOF;
         auto finish=end?bytes(source)+source.size():lxb_css_syntax_token_base(t)->begin;
         Name media=start&&start!=finish?trim(str(start,size_t(finish-start))):Name{};
-        if(!emit(ref,media)||end)return;
+        if((media.size()<=4096&&!emit(ref,media))||end)return;
     }
 }
 }

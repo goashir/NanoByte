@@ -312,7 +312,7 @@ struct Meta {
     std::uint64_t styleMicros=0;
     unsigned html=0,complete=0,limited=0,count=0,used=0,domCount=0;
     Span title{},icon{},encoding{};
-    unsigned pendingStyles=0,fontCount=0;
+    unsigned pendingStyles=0,styleRound=0,styleBytesLeft=stylesheetBudget,fontCount=0;
     Span sheets[sheetLimit]{};
 };
 struct Packet {

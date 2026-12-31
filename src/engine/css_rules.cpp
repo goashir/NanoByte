@@ -510,11 +510,13 @@ void Writer::indexSheets(lxb_html_document_t* doc,const SheetInputs& inputs){
         if(!sheet||!sheet->root||sheet->root->type!=LXB_CSS_RULE_LIST)continue;
         std::string inlineSource;
         Name source,media;
+        bool enabled=true;
         auto input=inputs.find(sheet);
         const std::wstring* base=nullptr;
         if(input!=inputs.end()){
             source=input->second.source;
-            media=input->second.media;
+            enabled=std::all_of(input->second.media.begin(),input->second.media.end(),
+                [&](const auto& condition){return matchesMedia(condition,viewport);});
             base=&input->second.url;
         }else if(sheet->element){
             auto element=static_cast<lxb_dom_node_t*>(sheet->element);
@@ -527,7 +529,7 @@ void Writer::indexSheets(lxb_html_document_t* doc,const SheetInputs& inputs){
         }
         const auto list=lxb_css_rule_list(sheet->root);
         SheetIndex index{*this,lxb_dom_interface_node(&doc->dom_document),source,base,next,budget,selectors};
-        index.scan(list,matchesMedia(media,viewport),false);
+        index.scan(list,enabled&&matchesMedia(media,viewport),false);
     }
 }
 

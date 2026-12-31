@@ -17,7 +17,8 @@ namespace net {
 struct StylesheetBatch {
     std::mutex guard;
     web::Sheets sheets;
-    size_t pending=0,cutoff=web::sheetLimit;
+    size_t pending=0,cutoff=web::sheetLimit,remainingBytes=web::stylesheetBudget;
+    unsigned round=0;
     bool published=false;
 
     void publish(Page& page){
@@ -62,6 +63,7 @@ struct Work {
     ULONGLONG fontStart=0;
     Kind kind=Kind::Document;
     unsigned sheetSlots=0;
+    std::shared_ptr<StylesheetBatch> batch;
     unsigned imageSlot=0;
     std::wstring method=L"GET";
     std::string body;
@@ -537,11 +539,11 @@ void receiveStyles(Page& page,const Work& work){
             }
         }catch(...){ /* A missing stylesheet must not discard the HTML. */ }
     }
-    auto& batch=*page.styles;
+    auto& batch=*work.batch;
     std::lock_guard lock(batch.guard);
     if(batch.published)return;
     // Keep a deterministic prefix even when responses arrive out of order.
-    size_t remaining=web::stylesheetBudget;
+    size_t remaining=batch.remainingBytes;
     for(unsigned i=0;i<batch.cutoff;++i){
         auto& sheet=batch.sheets[i];
         const bool incoming=(work.sheetSlots&(1u<<i))!=0;
@@ -718,8 +720,11 @@ void updateFonts(const std::shared_ptr<Page>& page,bool priv){
     for(auto& work:requests)enqueue(state,std::move(work));
 }
 void requestStyles(const std::shared_ptr<Page>& page,bool priv){
-    auto batch=std::make_shared<StylesheetBatch>();
     auto& doc=*page->document;
+    if(page->styles&&page->styles->round>=doc.meta.styleRound)return;
+    auto batch=std::make_shared<StylesheetBatch>();
+    batch->round=doc.meta.styleRound;
+    batch->remainingBytes=doc.meta.styleBytesLeft;
     std::vector<Work> requests;
     for(unsigned i=0;i<std::min(doc.meta.pendingStyles,web::sheetLimit);++i){
         auto ref=doc.read(doc.meta.sheets[i]);
@@ -730,6 +735,7 @@ void requestStyles(const std::shared_ptr<Page>& page,bool priv){
         if(existing!=requests.end())existing->sheetSlots|=1u<<i;
         else requests.push_back({page,std::move(url),priv,page->generation,Work::Kind::Stylesheet,1u<<i});
     }
+    for(auto& request:requests)request.batch=batch;
     batch->pending=requests.size();
     page->styles=batch;
     if(requests.empty()){

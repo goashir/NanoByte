@@ -218,11 +218,12 @@ if(options.starts_with(L"--markup=")){
     });
     if(probe==compat->items.end())return 181;
     if(probe->color!=0xff654321)return 231;
+    if(probe->border!=3||probe->margin[0].value!=19)return 232;
     if(probe->size!=15||probe->padding[0].value!=12||probe->margin[3].value!=-5)return 220;
     web::Layout compatLayout;
     compatLayout.build(*compat,800,600,1,nullptr);
     if(!std::any_of(compatLayout.boxes.begin(),compatLayout.boxes.end(),[&](const auto& box){
-        return box.style==&*probe&&box.width==264;
+        return box.style==&*probe&&box.width==240+2*(12+3);
     }))return 182;
     navigate(w,base+L"/table");
     auto table=wait();

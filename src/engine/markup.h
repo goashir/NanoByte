@@ -10,7 +10,7 @@ namespace web::markup {
 using Element=lxb_dom_element_t;
 enum class GeneratedPart : unsigned { Marker, Before, After, Count };
 struct MediaViewport {double width=1280,height=720,density=1;};
-struct SheetInput {std::wstring url;std::string media,source;};
+struct SheetInput {std::wstring url;std::vector<std::string> media;std::string source;};
 using SheetInputs=std::unordered_map<const lxb_css_stylesheet_t*,SheetInput>;
 inline const lxb_char_t* bytes(Name s){ return reinterpret_cast<const lxb_char_t*>(s.data()); }
 inline Name str(const lxb_char_t* s,size_t n){return s?Name(reinterpret_cast<const char*>(s),n):Name{};}
