@@ -50,6 +50,8 @@ struct Tab {
     struct {
         int offset=0,limit=0;
         int wheelRemainder=0;
+        int scrollFrom=0,scrollTarget=0,scrollFrame=0;
+        unsigned long long scrollStarted=0;
         int measuredWidth=0,measuredDpi=0,textHeight=0;
         struct Block { int top,first; };
         std::vector<Block> blocks;

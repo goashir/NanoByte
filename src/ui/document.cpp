@@ -39,6 +39,16 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     int top=header?px(bookmarksBar?128:96):0;
     int start=full?0:top;
     float viewportHeight=std::max(0L,client.bottom-start)/scale;
+    dirty.top=std::max<LONG>(dirty.top,top);
+    if(IsRectEmpty(&dirty))return true;
+    POINT origin{};
+    SetViewportOrgEx(dc,0,0,&origin);
+    RECT area=dirty;
+    OffsetRect(&area,origin.x,origin.y);
+    if(!gfx.bind(dc,area)){
+        SetViewportOrgEx(dc,origin.x,origin.y,nullptr);
+        return false;
+    }
     auto& layout=doc.layout;
     if(!layout||!compatible(*layout,available,viewportHeight,scale)){
         if(tab.worker)tab.worker->setViewport(scale,available,viewportHeight);
@@ -103,22 +113,16 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     layout->syncPosition(offset/scale);
     forms::syncEditor(window,tab,*layout);
     layout->prepareImages(doc);
-    dirty.top=std::max<LONG>(dirty.top,top);
-    if(IsRectEmpty(&dirty))return true;
-    POINT origin{};
-    SetViewportOrgEx(dc,0,0,&origin);
-    RECT area=dirty;
-    OffsetRect(&area,origin.x,origin.y);
     auto target=gfx.target.Get();
-    auto result=target->BindDC(dc,&area);
-    if(SUCCEEDED(result)){
-        target->BeginDraw();
-        target->SetTransform(D2D1::Matrix3x2F(scale,0,0,scale,-float(dirty.left),float(start-offset-dirty.top)));
-        layout->paint(doc,(dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale);
-        result=target->EndDraw();
-    }
+    target->BeginDraw();
+    target->SetTransform(D2D1::Matrix3x2F(scale,0,0,scale,-float(dirty.left),float(start-offset-dirty.top)));
+    layout->paint(doc,(dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale);
+    const bool usedGpu=bool(gfx.surface);
+    auto result=gfx.present(dc,area,target->EndDraw());
     SetViewportOrgEx(dc,origin.x,origin.y,nullptr);
-    if(result==HRESULT(D2DERR_RECREATE_TARGET))gfx.target.Reset();
+    if(FAILED(result)&&usedGpu){
+        InvalidateRect(window,&dirty,FALSE);
+    }
     return SUCCEEDED(result);
 }
 void invalidateDocumentUpdate(HWND window,web::Document& doc){

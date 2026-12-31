@@ -209,6 +209,28 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MOVE: permissions::dismiss();session::mark(w); break;
     case WM_TIMER:
+        if(wp==94){
+            auto& view=tabs[active].viewport;
+            if(!view.scrollStarted||view.offset!=view.scrollFrame||IsIconic(w)){
+                view.scrollStarted=0;
+                KillTimer(w,94);
+                return 0;
+            }
+            const double progress=std::min(1.0,double(GetTickCount64()-view.scrollStarted)/170.0);
+            const double remaining=1.0-progress;
+            const int target=std::clamp(view.scrollTarget,0,view.limit);
+            view.offset=view.scrollFrame=std::clamp(int(std::lround(target+
+                (view.scrollFrom-target)*remaining*remaining*remaining)),0,view.limit);
+            if(progress>=1.0||view.offset==target){
+                view.scrollStarted=0;
+                KillTimer(w,94);
+            }
+            RECT content{};
+            GetClientRect(w,&content);
+            content.top=full?0:header?px(bookmarksBar?128:96):0;
+            InvalidateRect(w,&content,FALSE);
+            return 0;
+        }
         if(wp==83){
             library::tickDownloads();
             if(!downloads::stopping()){KillTimer(w,83);PostMessage(w,WM_CLOSE,0,0);}
@@ -271,21 +293,21 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             // Precision wheels and touchpads send fractions of a detent.
             int delta=view.wheelRemainder-GET_WHEEL_DELTA_WPARAM(wp)*px(88);
             view.wheelRemainder=delta%WHEEL_DELTA;
-            int next=std::clamp(view.offset+delta/WHEEL_DELTA,0,view.limit);
-            if(next!=view.offset){
-                int shift=view.offset-next;
-                view.offset=next;
-                RECT content;GetClientRect(w,&content);
-                content.top=full?0:header?px(bookmarksBar?128:96):0;
-                auto response=tabs[active].response;
-                auto document=response?response->document:nullptr;
-                const bool movesWithViewport=document&&document->layout&&document->layout->hasScrollPositioning();
-                // Reuse the visible text pixels only when the previous frame
-                // is complete. Leave the toolbar and temporary overlays alone.
-                if(response&&!movesWithViewport&&!tabs[active].load&&!noticeStart&&
-                   abs(shift)<content.bottom-content.top&&!GetUpdateRect(w,nullptr,FALSE)&&
-                   ScrollWindowEx(w,0,shift,&content,&content,nullptr,nullptr,SW_INVALIDATE)!=ERROR)return 0;
-                InvalidateRect(w,&content,FALSE);
+            const int steps=delta/WHEEL_DELTA;
+            if(!steps)return 0;
+            const bool moving=view.scrollStarted&&GetTickCount64()-view.scrollStarted<170&&
+                view.offset==view.scrollFrame;
+            const int base=moving?view.scrollTarget:view.offset;
+            const int next=std::clamp(base+steps,0,view.limit);
+            if(next!=base){
+                view.scrollFrom=view.scrollFrame=view.offset;
+                view.scrollTarget=next;
+                view.scrollStarted=GetTickCount64();
+                if(!SetTimer(w,94,15,nullptr)){
+                    view.offset=next;
+                    view.scrollStarted=0;
+                    InvalidateRect(w,nullptr,FALSE);
+                }
             }
             return 0;
         }

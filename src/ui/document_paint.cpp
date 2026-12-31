@@ -88,15 +88,19 @@ IDWriteTypography* Graphics::typography(FontVariantCaps caps,std::uint64_t on,st
 }
 
 bool Graphics::init(){
-    if(target)return true;
+
     if(!write&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
                                          reinterpret_cast<IUnknown**>(write.GetAddressOf()))))return false;
     // A cancelled resource job can release the last page reference off the UI thread.
     if(!factory&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED,factory.GetAddressOf())))return false;
-    auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96,96);
-    ++generation;
-    return SUCCEEDED(factory->CreateDCRenderTarget(&props,&target));
+    if(!target){
+        auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96,96);
+        if(FAILED(factory->CreateDCRenderTarget(&props,&cpuTarget)))return false;
+        target=cpuTarget;
+        ++generation;
+    }
+    return true;
 }
 
 ID2D1SolidColorBrush* Layout::brush(unsigned value){

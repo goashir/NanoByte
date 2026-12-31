@@ -95,7 +95,13 @@ static int scrollChecks(HWND w){
     if(!matches(view.limit/3,content)||!matches(view.limit/2,strip))return 242;
     view.offset=0;
     for(int i=0;i<4;i++)SendMessage(w,WM_MOUSEWHEEL,MAKEWPARAM(0,WORD(-WHEEL_DELTA/4)),0);
-    if(view.offset!=px(88))return 240;
+    if(view.offset!=0||view.scrollTarget!=px(88)||!view.scrollStarted)return 240;
+    view.scrollStarted=GetTickCount64()-85;
+    SendMessage(w,WM_TIMER,94,0);
+    if(view.offset<=0||view.offset>=px(88))return 240;
+    view.scrollStarted=GetTickCount64()-200;
+    SendMessage(w,WM_TIMER,94,0);
+    if(view.offset!=px(88)||view.scrollStarted)return 240;
     return 0;
 }
 

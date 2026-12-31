@@ -88,6 +88,8 @@ if(options.starts_with(L"--markup=")){
     auto layout=large->layout;
     if(!layout||tabs[active].viewport.limit<px(680))return 117;
     SendMessage(w,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+    tabs[active].viewport.scrollStarted=GetTickCount64()-200;
+    SendMessage(w,WM_TIMER,94,0);
     paintContent(w,dc,{0,px(600),width,px(680)});
     if(tabs[active].viewport.offset<=0||layout!=large->layout)return 118;
     auto index=active,offset=tabs[active].viewport.offset,zoom=tabs[active].zoom;
