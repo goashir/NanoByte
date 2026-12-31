@@ -247,19 +247,35 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
         }
     }
     if(scaleX<=0||scaleY<=0)return;
-    float width=source.width*scaleX,height=source.height*scaleY;
+    const auto flags=unsigned(style.backgroundRepeat);
+    const auto repeat=BackgroundRepeat(flags&unsigned(BackgroundRepeat::None));
+    const bool roundX=flags&unsigned(BackgroundRepeat::RoundX),roundY=flags&unsigned(BackgroundRepeat::RoundY);
+    auto fitTiles=[](float area,float tile){
+        return area/std::max(1.f,std::round(area/tile));
+    };
+    if(roundX)scaleX=fitTiles(origin.right-origin.left,source.width*scaleX)/source.width;
+    if(roundY)scaleY=fitTiles(origin.bottom-origin.top,source.height*scaleY)/source.height;
+    if(roundX!=roundY){
+        const auto opposite=roundX?style.backgroundHeight:style.backgroundWidth;
+        if(style.backgroundSize==BackgroundSize::Auto||
+           (style.backgroundSize==BackgroundSize::Explicit&&opposite.unit==SizeUnit::Auto)){
+            if(roundX)scaleY=scaleX;
+            else scaleX=scaleY;
+        }
+    }
+    const float width=source.width*scaleX,height=source.height*scaleY;
     float x=style.backgroundFromRight?origin.right-width-style.backgroundOffsetX:
         origin.left+(origin.right-origin.left-width)*style.backgroundPositionX+style.backgroundOffsetX;
     float y=style.backgroundFromBottom?origin.bottom-height-style.backgroundOffsetY:
         origin.top+(origin.bottom-origin.top-height)*style.backgroundPositionY+style.backgroundOffsetY;
-    if(style.backgroundRepeat!=BackgroundRepeat::None){
-        if(auto tiled=backgroundBrush(url,style.backgroundRepeat)){
+    if(repeat!=BackgroundRepeat::None){
+        if(auto tiled=backgroundBrush(url,repeat)){
             tiled->SetTransform(D2D1::Matrix3x2F(scaleX,0,0,scaleY,x,y));
             auto fill=clip;
-            if(style.backgroundRepeat==BackgroundRepeat::Horizontal){
+            if(repeat==BackgroundRepeat::Horizontal){
                 fill.top=std::max(fill.top,y);
                 fill.bottom=std::min(fill.bottom,y+height);
-            }else if(style.backgroundRepeat==BackgroundRepeat::Vertical){
+            }else if(repeat==BackgroundRepeat::Vertical){
                 fill.left=std::max(fill.left,x);
                 fill.right=std::min(fill.right,x+width);
             }

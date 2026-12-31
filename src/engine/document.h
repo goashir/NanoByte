@@ -40,7 +40,9 @@ enum class BackgroundAttachment : unsigned char { Scroll, Fixed, Local };
 enum class BackgroundBox : unsigned char { Border, Padding, Content };
 enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
 enum class BackgroundKind : unsigned { Solid,LinearGradient,RadialGradient };
-enum class BackgroundRepeat : unsigned { Both,Horizontal,Vertical,None };
+enum class BackgroundRepeat : unsigned {
+    Both=0, Horizontal=1, Vertical=2, None=3, RoundX=4, RoundY=8
+};
 enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,TopLeft };
 enum class LineHeightKind : unsigned { Normal,Length,Number };
 enum class FontStyle : unsigned { Normal,Italic,Oblique };
