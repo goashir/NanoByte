@@ -50,14 +50,21 @@ if(options.starts_with(L"--markup=")){
     if(!scriptCase(fixture,"throw Error()",L"initial"))return 229;
     {
         auto worker=web::launch(778,fixture,true);
-        constexpr auto html=R"HTML(<p id=msg>before</p><script id=fixture>
+        constexpr auto html=R"HTML(<style>.hot{color:#356789;width:184px}</style><p id=msg>before</p><script id=fixture>
             const el=document.getElementById("msg");
             clearTimeout(setTimeout(()=>el.textContent="canceled",0));
             setTimeout(()=>{throw Error("independent task")},0);
             setTimeout((suffix)=>{
                 el.textContent+=suffix;
                 Promise.resolve().then(()=>el.textContent+="2");
-                setTimeout(()=>el.textContent+="3",15);
+                setTimeout(()=>{
+                    el.className="hot";
+                    if(el.className==="hot"){
+                        el.prepend("a","b");
+                        el.append("3","4");
+                        setTimeout(()=>{el.className="";el.prepend("!");},10);
+                    }
+                },15);
             },10,"1");
         </script>)HTML";
         if(!worker||!worker->submit(html,fixture,L"text/html",true))return 238;
@@ -68,7 +75,7 @@ if(options.starts_with(L"--markup=")){
         current.response=std::make_shared<net::Page>();
         current.response->document=std::make_shared<web::Document>();
         web::DomNodeId parent=0,lastText=0;
-        for(auto expected:{L"before",L"before12",L"before123"}){
+        for(auto expected:{L"before",L"before12",L"abbefore1234",L"!abbefore1234"}){
             auto previous=current.response->document;
             for(int i=0;i<400&&worker->alive()&&current.response->document==previous;++i){
                 maintainEngines(w);
@@ -81,6 +88,18 @@ if(options.starts_with(L"--markup=")){
             });
             if(run==updated->items.end()||!run->parentDomNodeId||!run->domNodeId)return 240;
             if(parent&&(run->parentDomNodeId!=parent||run->domNodeId==lastText||updated->domMutations.empty()))return 241;
+            auto layout=std::make_shared<web::Layout>();
+            layout->build(*updated,800,600,1,nullptr);
+            updated->layout=layout;
+            if(text(*updated)==L"abbefore1234"){
+                if(!updated->domNode(lastText))return 244;
+                if(run->color!=0xff356789)return 242;
+                if(!std::any_of(layout->boxes.begin(),layout->boxes.end(),[&](const auto& box){
+                    return box.style->domNodeId==parent&&box.width==184;
+                }))return 243;
+            }
+            if(text(*updated)==L"!abbefore1234"&&(run->color==0xff356789||
+                !updated->domNode(lastText)))return 245;
             parent=run->parentDomNodeId;
             lastText=run->domNodeId;
         }

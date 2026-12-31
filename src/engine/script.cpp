@@ -103,6 +103,12 @@ JSValue access(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
     auto node=lxb_dom_node_by_id(lxb_dom_interface_node(doc),id.bytes(),id.size);
     if(op=="exists")return JS_NewBool(ctx,node!=nullptr);
     if(!node)return JS_NULL;
+    if(argc==2&&op=="class"){
+        size_t length=0;
+        auto raw=lxb_dom_element_get_attribute(lxb_dom_interface_element(node),
+            reinterpret_cast<const lxb_char_t*>("class"),5,&length);
+        return JS_NewStringLen(ctx,raw?reinterpret_cast<const char*>(raw):"",length);
+    }
     if(argc==2)return textContent(ctx,node);
     String value(ctx,args[2]);
     if(!value.data)return JS_EXCEPTION;
@@ -118,10 +124,35 @@ JSValue access(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
             child=child->next;
         }
         if(lxb_dom_node_text_content_set(node,value.bytes(),value.size))return JS_ThrowInternalError(ctx,"text");
+    }else if(op=="append"||op=="prepend"){
+        auto text=lxb_dom_document_create_text_node(node->owner_document,value.bytes(),value.size);
+        if(!text)return JS_ThrowOutOfMemory(ctx);
+        auto child=lxb_dom_interface_node(text);
+        if(op=="prepend"&&node->first_child)lxb_dom_node_insert_before(node->first_child,child);
+        else lxb_dom_node_insert_child(node,child);
     }else if(op=="class"){
         if(!lxb_dom_element_set_attribute(lxb_dom_interface_element(node),
            reinterpret_cast<const lxb_char_t*>("class"),5,value.bytes(),value.size))
             return JS_ThrowInternalError(ctx,"class");
+        if(!state.ids.empty()){
+            // The Lexbor scoped search normally excludes its root. The
+            // changed element itself needs matching as well as descendants.
+            for(auto current=node;current;){
+                if(current->type==LXB_DOM_NODE_TYPE_ELEMENT&&
+                   lxb_dom_element_style_remove_non_inline(lxb_dom_interface_element(current)))
+                    return JS_ThrowInternalError(ctx,"class reset");
+                if(current->first_child){current=current->first_child;continue;}
+                while(current!=node&&!current->next)current=current->parent;
+                if(current==node)break;
+                current=current->next;
+            }
+            auto selectors=node->owner_document->css->selectors;
+            auto options=selectors->options;
+            lxb_selectors_opt_set(selectors,lxb_selectors_opt_t(options|LXB_SELECTORS_OPT_MATCH_ROOT));
+            auto status=lxb_dom_element_style_attach_exists(lxb_dom_interface_element(node));
+            lxb_selectors_opt_set(selectors,options);
+            if(status)return JS_ThrowInternalError(ctx,"class restyle");
+        }
     }
     return JS_UNDEFINED;
 }
@@ -144,7 +175,10 @@ constexpr char bootstrap[]=R"JS(
             if(!wrappers.has(id))wrappers.set(id,{
                 get textContent(){return access("text",id)},
                 set textContent(v){access("text",id,v==null?"":String(v))},
-                set className(v){access("class",id,String(v))}
+                get className(){return access("class",id)},
+                set className(v){access("class",id,String(v))},
+                append(...values){for(const value of values.map(String))access("append",id,value)},
+                prepend(...values){for(const value of values.map(String).reverse())access("prepend",id,value)}
             });
             return wrappers.get(id);
         }
