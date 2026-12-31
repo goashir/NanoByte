@@ -17,7 +17,7 @@ struct Run {
     float imageLeft=0,imageTop=0,imageWidth=0,imageHeight=0;
     std::array<float,4> margin{};
     size_t inlineBox=0,inlineEndBox=0,inlineFirstLine=0,inlineEndLine=0;
-    bool imageMarker=false;
+    bool imageMarker=false,textMarker=false;
     bool object() const {return imageMarker||item->kind==Kind::Image||inlineEndBox!=0;}
 };
 struct LineBox {

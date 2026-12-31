@@ -29,7 +29,7 @@ struct Writer {
     };
     MediaViewport viewport{};
     std::unordered_set<const lxb_css_rule_t*> blocked{};
-    std::unordered_map<Element*,std::vector<FilteredRule>> conditional{};
+    std::unordered_map<Element*,std::vector<FilteredRule>> conditional{},markerRules{};
     void indexSheets(lxb_html_document_t*,const SheetInputs&);
     std::unordered_map<std::string,Span> gridValues{};
     Span put(std::wstring_view);

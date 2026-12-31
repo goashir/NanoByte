@@ -63,7 +63,7 @@ public:
         const auto& item=*found->item;
         for(unsigned i=item.textShadowCount;i>0;--i){
             const auto& shadow=item.textShadows[i-1];
-            const unsigned color=shadow.currentColor?item.color:shadow.color;
+            const unsigned color=shadow.currentColor?(found->textMarker?item.markerInk:item.color):shadow.color;
             auto ink=rgba(color);
             if(ink.a<=0)continue;
             ComPtr<ID2D1SolidColorBrush> brush;
@@ -686,7 +686,7 @@ void Layout::paint(const Document& doc,float first,float last){
             PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
             if(drawMarkerImage(style,rtl?edge:edge-style.size,top))continue;
             if(marker.empty()||marker.size()>24)continue;
-            if(auto ink=brush(style.color)){
+            if(auto ink=brush(style.markerInk)){
                 auto format=graphics.documentFormat.Get();
                 format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
                 target->DrawText(marker.data(),UINT32(marker.size()),format,rect,ink);

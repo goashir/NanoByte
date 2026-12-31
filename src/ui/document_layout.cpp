@@ -706,8 +706,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     std::wstring text;
     std::vector<Run> spans;
     constexpr unsigned appearance=Bold|Italic|Underline|Placeholder;
-    auto effectiveColor=[](const Document& owner,const Item& item){
+    auto effectiveColor=[](const Document& owner,const Run& run){
+        const auto& item=*run.item;
         if(!item.visible)return 0u;
+        if(run.textMarker)return item.markerInk;
         unsigned color=item.color;
         if((item.flags&Placeholder)&&item.controlId<owner.items.size())
             if(auto value=owner.formValues.find(item.domNodeId);value!=owner.formValues.end()&&!value->second.empty())
@@ -723,7 +725,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         for(const auto& run:runs){
             const auto& item=*run.item;
             mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
-            mix(item.size);mix(effectiveColor(owner,item));mix(item.flags&appearance);
+            mix(item.size);mix(effectiveColor(owner,run));mix(item.flags&appearance);
             mix(item.strikeThrough);mix(item.overline);mix(item.textShadowCount!=0);
             mix(std::hash<float>{}(item.letterSpacing));
             mix(std::hash<float>{}(item.wordSpacing));
@@ -811,7 +813,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     same=oldRun.range.startPosition==currentRun.range.startPosition&&
                         oldRun.range.length==currentRun.range.length&&a.domNodeId==b.domNodeId&&
                         a.kind!=Kind::Image&&b.kind!=Kind::Image&&a.kind==b.kind&&a.size==b.size&&
-                        effectiveColor(*previous,a)==effectiveColor(doc,b)&&
+                        effectiveColor(*previous,oldRun)==effectiveColor(doc,currentRun)&&
                         (a.flags&appearance)==(b.flags&appearance)&&
                         a.strikeThrough==b.strikeThrough&&
                         a.overline==b.overline&&
@@ -911,11 +913,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 else if(style.fontStyle==FontStyle::Oblique)layout->SetFontStyle(DWRITE_FONT_STYLE_OBLIQUE,range);
                 if(style.flags&Underline)layout->SetUnderline(TRUE,range);
                 if(style.strikeThrough)layout->SetStrikethrough(TRUE,range);
-                unsigned color=style.color;
-                if((style.flags&Placeholder)&&style.controlId<doc.items.size())
-                    if(auto value=doc.formValues.find(style.domNodeId);value!=doc.formValues.end()&&!value->second.empty())
-                        color=doc.items[style.controlId].color;
-                if(auto b=brush(style.visible?color:0u)){
+                if(auto b=brush(effectiveColor(doc,run))){
                     ComPtr<ID2D1SolidColorBrush> distinct;
                     // Keep DirectWrite glyph callbacks within each shadowed style range.
                     if(style.visible&&style.textShadowCount&&
@@ -1486,7 +1484,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 text.push_back(L'￼');
                 ++used;
             }else if(!marker.empty()&&marker.size()<=24&&used+marker.size()+1<=charLimit){
-                spans.push_back({{UINT32(text.size()),UINT32(marker.size()+1)},&s});
+                Run run{{UINT32(text.size()),UINT32(marker.size()+1)},&s};
+                run.textMarker=true;
+                spans.push_back(run);
                 text.append(marker);
                 text.push_back(L'\u00a0');
                 used+=marker.size()+1;

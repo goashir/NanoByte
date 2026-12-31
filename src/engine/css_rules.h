@@ -16,5 +16,6 @@ bool supportsGridProperty(Name key,Name value);
 bool applyGridProperty(Writer& writer,Item& item,const Item& parent,Name key,Name value);
 bool isPositionProperty(Name key);
 bool applyPositionProperty(Item& item,const Item& parent,Name key,Name value);
+unsigned markerColor(const Writer& writer,Element* element,unsigned inherited);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
 } // namespace web::markup

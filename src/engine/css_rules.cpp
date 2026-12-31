@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <tuple>
 #include <lexbor/selectors/selectors.h>
+#include <lexbor/css/selectors/pseudo.h>
 #include <lexbor/dom/interfaces/character_data.h>
 #include <memory>
 
@@ -274,7 +275,7 @@ bool supportsCondition(Name condition,unsigned depth=0){
     return value=="inherit"||boxSizingLength(value,16).has_value();
 }
 struct ConditionalMatch {
-    Writer& writer;
+    std::unordered_map<Element*,std::vector<Writer::FilteredRule>>& index;
     const lxb_css_rule_declaration_list_t* declarations;
     size_t& budget;
 };
@@ -283,12 +284,16 @@ lxb_status_t collectConditional(lxb_dom_node_t* node,lxb_css_selector_specificit
     if(!match.budget)return LXB_STATUS_STOP;
     --match.budget;
     if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)return LXB_STATUS_OK;
-    auto& rules=match.writer.conditional[lxb_dom_interface_element(node)];
+    auto& rules=match.index[lxb_dom_interface_element(node)];
     if(!rules.empty()&&rules.back().declarations==match.declarations)
         rules.back().specificity=std::max(rules.back().specificity,specificity);
     else if(rules.size()<96)rules.push_back({match.declarations,specificity});
     return LXB_STATUS_OK;
 }
+
+struct SelectorDeleter {
+    void operator()(lxb_selectors_t* value) const{if(value)lxb_selectors_destroy(value,true);}
+};
 
 struct SheetIndex {
     Writer& writer;
@@ -297,7 +302,40 @@ struct SheetIndex {
     const std::wstring* base;
     size_t& order;
     size_t& budget;
-    lxb_selectors_t* selectors;
+    std::unique_ptr<lxb_selectors_t,SelectorDeleter>& selectors;
+
+    bool ensureSelectors(){
+        if(!selectors){
+            selectors.reset(lxb_selectors_create());
+            if(selectors&&lxb_selectors_init(selectors.get())!=LXB_STATUS_OK)selectors.reset();
+        }
+        return bool(selectors);
+    }
+
+    void collectMarkers(const lxb_css_selector_list_t* list,const lxb_css_rule_declaration_list_t* declarations){
+        for(;list&&budget;list=list->next){
+            const auto* marker=list->last;
+            if(!marker||marker->type!=LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT||
+               marker->u.pseudo.type!=LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER||!ensureSelectors())continue;
+
+            // Match the originating element through Lexbor without mutating its stylesheet.
+            auto host=*list;
+            host.next=host.prev=nullptr;
+            std::vector<lxb_css_selector_t> chain;
+            for(auto* node=list->first;node;node=node->next)chain.push_back(*node);
+            if(chain.empty())continue;
+            chain.back().type=LXB_CSS_SELECTOR_TYPE_ANY;
+            for(size_t i=0;i<chain.size();++i){
+                chain[i].list=&host;
+                chain[i].prev=i?&chain[i-1]:nullptr;
+                chain[i].next=i+1<chain.size()?&chain[i+1]:nullptr;
+            }
+            host.first=&chain.front();
+            host.last=&chain.back();
+            ConditionalMatch match{writer.markerRules,declarations,budget};
+            lxb_selectors_find(selectors.get(),root,&host,collectConditional,&match);
+        }
+    }
 
     void scan(lxb_css_rule_list_t* list,bool enabled,bool nested,unsigned depth=0){
         if(!list||depth>48)return;
@@ -309,9 +347,12 @@ struct SheetIndex {
                     writer.order.emplace(key,++order);
                     if(base)writer.urlBases.emplace(key,*base);
                     if(!enabled)writer.blocked.insert(key);
-                    else if(nested&&selectors&&budget){
-                        ConditionalMatch match{writer,declarations,budget};
-                        lxb_selectors_find(selectors,root,style->selector,collectConditional,&match);
+                    else{
+                        collectMarkers(style->selector,declarations);
+                        if(nested&&budget&&ensureSelectors()){
+                            ConditionalMatch match{writer.conditional,declarations,budget};
+                            lxb_selectors_find(selectors.get(),root,style->selector,collectConditional,&match);
+                        }
                     }
                 }
             }else if(rule->type==LXB_CSS_RULE_AT_RULE){
@@ -336,10 +377,6 @@ struct SheetIndex {
             }
         }
     }
-};
-
-struct SelectorDeleter {
-    void operator()(lxb_selectors_t* value) const{if(value)lxb_selectors_destroy(value,true);}
 };
 } // namespace
 
@@ -368,13 +405,40 @@ void Writer::indexSheets(lxb_html_document_t* doc,const SheetInputs& inputs){
             source=inlineSource;
         }
         const auto list=lxb_css_rule_list(sheet->root);
-        for(auto rule=list->first;!selectors&&rule;rule=rule->next)if(rule->type==LXB_CSS_RULE_AT_RULE){
-            selectors.reset(lxb_selectors_create());
-            if(selectors&&lxb_selectors_init(selectors.get())!=LXB_STATUS_OK)selectors.reset();
-        }
-        SheetIndex index{*this,lxb_dom_interface_node(&doc->dom_document),source,base,next,budget,selectors.get()};
+        SheetIndex index{*this,lxb_dom_interface_node(&doc->dom_document),source,base,next,budget,selectors};
         index.scan(list,matchesMedia(media,viewport),false);
     }
+}
+
+unsigned markerColor(const Writer& writer,Element* element,unsigned inherited){
+    const auto found=writer.markerRules.find(element);
+    if(found==writer.markerRules.end())return inherited;
+    unsigned ink=inherited;
+    std::tuple<lxb_css_selector_specificity_t,size_t,size_t> best{};
+    for(const auto& entry:found->second){
+        auto order=writer.order.find(&entry.declarations->rule);
+        for(auto* rule=entry.declarations->first;rule;rule=rule->next){
+            if(rule->type!=LXB_CSS_RULE_DECLARATION)continue;
+            const auto* declaration=lxb_css_rule_declaration(rule);
+            std::string name;
+            if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name)||name!="color")continue;
+            auto priority=entry.specificity;
+            lxb_css_selector_sp_set_i(priority,declaration->important?1:0);
+            auto rank=std::tuple{priority,order==writer.order.end()?0:order->second,declaration->offset.name_begin};
+            if(rank<best)continue;
+            std::string raw;
+            if(lxb_css_property_serialize(declaration->u.user,declaration->type,append,&raw))continue;
+            if(raw.find("var(")!=std::string::npos)raw=variable(writer,element,raw);
+            const auto value=lower(trim(raw));
+            unsigned candidate=color(value,0,inherited);
+            if(value=="inherit"||value=="unset"||value=="revert")candidate=inherited;
+            else if(value=="initial")candidate=0xff000000;
+            else if(!candidate&&color(value,1,inherited)!=0)continue;
+            ink=candidate;
+            best=rank;
+        }
+    }
+    return ink;
 }
 
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* e){

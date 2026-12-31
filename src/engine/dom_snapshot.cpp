@@ -1,5 +1,6 @@
 #include <chrono>
 #include "markup_urls.h"
+#include "css_rules.h"
 #include <lexbor/dom/interface.h>
 #include <lexbor/dom/interfaces/processing_instruction.h>
 #include <algorithm>
@@ -503,6 +504,7 @@ struct Tree {
                 list->next=number+list->step;
             }
             item.marker=writer.put(listMarker(item.listStyle,number));
+            item.markerInk=markerColor(writer,e,item.color);
         }
         if(name=="a"){
             item.link=writer.putUrl(urls.target(attr(e,"href")));
