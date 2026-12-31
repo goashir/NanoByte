@@ -17,6 +17,20 @@ foreach ($header in $headers.Keys) {
         if ($LASTEXITCODE -or (Get-FileHash $file).Hash -ne $headers[$header]) { throw "Cannot verify $header" }
     }
 }
+if ($TestBuild) {
+    $qjs = "$PSScriptRoot/build/deps/qjs.tar.gz"
+    $digest = '28BCD89AA3683FD2A946537E5CE3F11CC46B5CBF3383C7561AAEF3DF5FF9F1DD'
+    if (!(Test-Path $qjs) -or (Get-FileHash $qjs).Hash -ne $digest) {
+        & curl.exe -fsSL --proto '=https' --retry 2 -o $qjs https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v0.18.0
+        if ($LASTEXITCODE -or (Get-FileHash $qjs).Hash -ne $digest) { throw 'Cannot verify QuickJS-NG' }
+    }
+    $stamp = "$PSScriptRoot/build/deps/quickjs-0.18.0/.verified-$digest"
+    if (!(Test-Path $stamp)) {
+        & tar.exe -xf $qjs -C "$PSScriptRoot/build/deps"
+        if ($LASTEXITCODE) { throw 'Cannot unpack QuickJS-NG' }
+        New-Item -ItemType File -Path $stamp | Out-Null
+    }
+}
 $mode = if ($TestBuild) { 'test' } else { 'release' }
 foreach ($folder in 'src/ui','src/storage','src/engine') {
     New-Item -ItemType Directory -Force "build/$mode/$folder" | Out-Null

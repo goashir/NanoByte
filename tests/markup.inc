@@ -21,6 +21,33 @@ if(options.starts_with(L"--markup=")){
         for(auto& item:doc.items)if(item.kind==web::Kind::Text)result+=doc.read(item.text);
         return result;
     };
+    auto scriptCase=[&](std::wstring_view url,std::string_view code,std::wstring_view expected){
+        auto worker=web::launch(777,url,true);
+        std::string html="<title>fixture</title><p id='msg'>initial</p><script id='fixture'>";
+        html.append(code).append("</script>");
+        if(!worker||!worker->submit(html,url,L"text/html",true))return false;
+        web::Document result;
+        for(int i=0;i<400&&worker->alive();++i){
+            if(worker->collect(result))return result.meta.complete&&text(result)==expected;
+            Sleep(5);
+        }
+        return false;
+    };
+    constexpr auto fixture=L"about:nanobyte-script-test";
+    constexpr auto script=R"JS(
+        const el=document.getElementById("msg");
+        if(window!==globalThis||document.getElementById("absent")!==null||
+           el!==document.getElementById("msg"))throw Error();
+        document.title="ready";
+        el.className="active";
+        el.textContent=document.title;
+        Promise.resolve().then(()=>el.textContent+="1");
+        queueMicrotask(()=>el.textContent+="2");
+    )JS";
+    if(!scriptCase(fixture,script,L"ready12"))return 226;
+    if(!scriptCase(L"https://example.invalid/",script,L"initial"))return 227;
+    if(!scriptCase(fixture,"while(true){}",L"initial"))return 228;
+    if(!scriptCase(fixture,"throw Error()",L"initial"))return 229;
     navigate(w,base+L"/start");
     auto partial=wait(false);
     if(!partial||partial->title!=L"آزمایش & NanoByte"||text(*partial).find(L"سلام")==std::wstring::npos)return 101;

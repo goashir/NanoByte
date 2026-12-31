@@ -196,6 +196,12 @@ struct Parser::State {
             lxb_encoding_decode_finish(&decoder);flush();
             if(doc&&lxb_html_document_parse_chunk_end(doc))throw std::runtime_error("HTML completion failed");
             if(doc){
+#ifdef BROWSER_SMOKE_TEST
+                if(url=="about:nanobyte-script-test"){
+                    extern void runFixtureScript(lxb_html_document_t*);
+                    runFixtureScript(doc);
+                }
+#endif
                 discover();
                 if(links.empty())cascade({});
             }else complete=true;

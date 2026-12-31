@@ -16,10 +16,12 @@ endif
 
 SOURCES := main.cpp $(wildcard src/*.cpp src/ui/*.cpp src/storage/*.cpp src/engine/*.cpp)
 ifeq ($(MODE),test)
+    QJS := build/deps/quickjs-0.18.0
+    QJS_OBJECTS := $(addprefix build/test/,quickjs.o dtoa.o libregexp.o libunicode.o)
     SOURCES += tests/document.cpp
 endif
 OBJECTS := $(patsubst %.cpp,build/$(MODE)/%.o,$(SOURCES))
-$(OUTPUT): $(OBJECTS) build/resource.o build/libsqlite.a $(DEPS)/lib/libcurl.a $(DEPS)/lib/libzs.a $(DEPS)/lib/libnghttp2.a $(DEPS)/lib/libbrotlidec.a $(DEPS)/lib/libbrotlicommon.a $(DEPS)/lib/libzstd.a \
+$(OUTPUT): $(QJS_OBJECTS) $(OBJECTS) build/resource.o build/libsqlite.a $(DEPS)/lib/libcurl.a $(DEPS)/lib/libzs.a $(DEPS)/lib/libnghttp2.a $(DEPS)/lib/libbrotlidec.a $(DEPS)/lib/libbrotlicommon.a $(DEPS)/lib/libzstd.a \
     $(DEPS)/lib/libngtcp2_crypto_ossl.a $(DEPS)/lib/libngtcp2.a $(DEPS)/lib/libnghttp3.a \
     build/deps/openssl-3.5.10/libssl.a build/deps/openssl-3.5.10/libcrypto.a $(DEPS)/lib/liblexbor_static.a
 	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS)
@@ -37,3 +39,11 @@ build/libsqlite.a: sqlite.def
 	dlltool.exe -d sqlite.def -l $@
 
 -include $(OBJECTS:.o=.d)
+
+
+ifeq ($(MODE),test)
+build/test/src/engine/script.o: CXXFLAGS += -isystem $(QJS)
+$(QJS_OBJECTS): build/test/%.o: $(QJS)/%.c Makefile
+	gcc.exe -std=gnu11 -O2 -D_GNU_SOURCE -DWIN32_LEAN_AND_MEAN -D_WIN32_WINNT=0x0A00 -MMD -MP -c $< -o $@
+-include $(QJS_OBJECTS:.o=.d)
+endif
