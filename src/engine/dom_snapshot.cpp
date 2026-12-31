@@ -57,41 +57,6 @@ long long listInteger(Name input,long long fallback){
     auto parsed=std::from_chars(input.data(),input.data()+input.size(),number);
     return parsed.ec==std::errc{}?std::clamp(number,-2147483648LL,2147483647LL):fallback;
 }
-std::wstring listMarker(ListStyle kind,long long number){
-    switch(kind){
-    case ListStyle::None:return {};
-    case ListStyle::Disc:return L"\u2022";
-    case ListStyle::Circle:return L"\u25E6";
-    case ListStyle::Square:return L"\u25AA";
-    case ListStyle::LowerAlpha:case ListStyle::UpperAlpha:
-        if(number>0){
-            std::wstring letters;
-            auto base=kind==ListStyle::UpperAlpha?L'A':L'a';
-            while(number){
-                --number;
-                letters+=wchar_t(base+number%26);
-                number/=26;
-            }
-            std::reverse(letters.begin(),letters.end());
-            return letters+L".";
-        }
-        break;
-    case ListStyle::LowerRoman:case ListStyle::UpperRoman:
-        if(number>0&&number<4000){
-            constexpr std::pair<int,std::wstring_view> digits[]={{1000,L"M"},{900,L"CM"},{500,L"D"},
-                {400,L"CD"},{100,L"C"},{90,L"XC"},{50,L"L"},{40,L"XL"},{10,L"X"},
-                {9,L"IX"},{5,L"V"},{4,L"IV"},{1,L"I"}};
-            std::wstring roman;
-            for(auto [value,symbol]:digits)
-                while(number>=value){roman+=symbol;number-=value;}
-            if(kind==ListStyle::LowerRoman)for(auto& c:roman)c+=L'a'-L'A';
-            return roman+L".";
-        }
-        break;
-    case ListStyle::Decimal:break;
-    }
-    return std::to_wstring(number)+L".";
-}
 struct Tree {
     Writer writer;
     Urls urls;
@@ -499,11 +464,11 @@ struct Tree {
         item.listItem=style.listItem;
         if(style.listItem){
             long long number=1;
-            if(list&&list->ordered){
-                number=name=="li"?listInteger(attr(e,"value"),list->next):list->next;
+            if(list){
+                number=list->ordered&&name=="li"?listInteger(attr(e,"value"),list->next):list->next;
                 list->next=number+list->step;
             }
-            auto presentation=markerPresentation(writer,e,item.color);
+            auto presentation=markerPresentation(writer,e,item.color,number);
             item.customMarkerContent=presentation.content.has_value();
             item.marker=writer.put(presentation.content?*presentation.content:listMarker(item.listStyle,number));
             item.markerInk=presentation.color;

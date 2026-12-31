@@ -410,8 +410,55 @@ void Writer::indexSheets(lxb_html_document_t* doc,const SheetInputs& inputs){
     }
 }
 
+std::optional<ListStyle> listStyleValue(Name value){
+    constexpr std::pair<Name,ListStyle> styles[]={
+        {"disc",ListStyle::Disc},{"circle",ListStyle::Circle},{"square",ListStyle::Square},
+        {"decimal",ListStyle::Decimal},{"lower-alpha",ListStyle::LowerAlpha},
+        {"upper-alpha",ListStyle::UpperAlpha},{"lower-latin",ListStyle::LowerAlpha},
+        {"upper-latin",ListStyle::UpperAlpha},{"lower-roman",ListStyle::LowerRoman},
+        {"upper-roman",ListStyle::UpperRoman},{"none",ListStyle::None}
+    };
+    for(const auto& [name,style]:styles)if(name==value)return style;
+    return {};
+}
+
+std::wstring listMarker(ListStyle kind,long long number,bool suffix){
+    switch(kind){
+    case ListStyle::None:return {};
+    case ListStyle::Disc:return L"\u2022";
+    case ListStyle::Circle:return L"\u25E6";
+    case ListStyle::Square:return L"\u25AA";
+    case ListStyle::LowerAlpha:case ListStyle::UpperAlpha:
+        if(number>0){
+            std::wstring letters;
+            auto base=kind==ListStyle::UpperAlpha?L'A':L'a';
+            while(number){
+                --number;
+                letters+=wchar_t(base+number%26);
+                number/=26;
+            }
+            std::reverse(letters.begin(),letters.end());
+            return suffix?letters+L".":letters;
+        }
+        break;
+    case ListStyle::LowerRoman:case ListStyle::UpperRoman:
+        if(number>0&&number<4000){
+            constexpr std::pair<int,std::wstring_view> digits[]={{1000,L"M"},{900,L"CM"},{500,L"D"},
+                {400,L"CD"},{100,L"C"},{90,L"XC"},{50,L"L"},{40,L"XL"},{10,L"X"},
+                {9,L"IX"},{5,L"V"},{4,L"IV"},{1,L"I"}};
+            std::wstring roman;
+            for(auto [value,symbol]:digits)
+                while(number>=value){roman+=symbol;number-=value;}
+            if(kind==ListStyle::LowerRoman)for(auto& c:roman)c+=L'a'-L'A';
+            return suffix?roman+L".":roman;
+        }
+        break;
+    case ListStyle::Decimal:break;
+    }
+    return std::to_wstring(number)+(suffix?L".":L"");
+}
 namespace {
-std::optional<std::wstring> markerText(Name raw){
+std::optional<std::wstring> markerText(Name raw,Element* element,long long number){
     std::string text;
     auto hex=[](char c)->int{
         if(c>='0'&&c<='9')return c-'0';
@@ -424,7 +471,29 @@ std::optional<std::wstring> markerText(Name raw){
     if(raw.empty())return {};
     while(!raw.empty()){
         const char quote=raw.front();
-        if(quote!='\''&&quote!='"')return {};
+        if(quote!='\''&&quote!='"'){
+            const auto open=raw.find('('),close=raw.find(')');
+            if(open==Name::npos||close==Name::npos||open>=close)return {};
+            const auto function=lower(raw.substr(0,open));
+            const auto argument=trim(raw.substr(open+1,close-open-1));
+            if(function=="counter"){
+                const auto comma=argument.find(',');
+                if(lower(trim(argument.substr(0,comma)))!="list-item")return {};
+                const auto style=comma==Name::npos?std::optional<ListStyle>{ListStyle::Decimal}:
+                    listStyleValue(lower(trim(argument.substr(comma+1))));
+                if(!style)return {};
+                text+=utf8(listMarker(*style,number,false));
+            }else if(function=="attr"){
+                if(argument.empty()||argument.find_first_not_of(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=Name::npos)return {};
+                const auto content=attr(element,lower(argument));
+                if(content.size()>markerTextLimit*4)return {};
+                text+=content;
+            }else return {};
+            if(text.size()>markerTextLimit*4)return {};
+            raw=trim(raw.substr(close+1));
+            continue;
+        }
         size_t i=1;
         for(;i<raw.size()&&raw[i]!=quote;++i){
             char c=raw[i];
@@ -474,7 +543,7 @@ std::optional<std::wstring> markerText(Name raw){
 }
 }
 
-MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsigned inherited){
+MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsigned inherited,long long number){
     const auto found=writer.markerRules.find(element);
     MarkerPresentation result{inherited,{}};
     if(found==writer.markerRules.end())return result;
@@ -499,7 +568,7 @@ MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsi
                 if(value=="normal"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")
                     result.content.reset();
                 else if(value=="none")result.content=std::wstring{};
-                else if(auto text=markerText(raw))result.content=std::move(*text);
+                else if(auto text=markerText(raw,element,number))result.content=std::move(*text);
                 else continue;
                 best=rank;
                 continue;

@@ -21,6 +21,8 @@ struct MarkerPresentation {
     unsigned color;
     std::optional<std::wstring> content;
 };
-MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsigned inherited);
+std::optional<ListStyle> listStyleValue(Name value);
+std::wstring listMarker(ListStyle kind,long long number,bool suffix=true);
+MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsigned inherited,long long number);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
 } // namespace web::markup

@@ -869,13 +869,6 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="outside"||value=="initial"||value=="revert")item.listMarkerInside=false;
         }
         else if(key=="list-style-type"||key=="list-style"){
-            constexpr std::pair<Name,ListStyle> styles[]={
-                {"disc",ListStyle::Disc},{"circle",ListStyle::Circle},{"square",ListStyle::Square},
-                {"decimal",ListStyle::Decimal},{"lower-alpha",ListStyle::LowerAlpha},
-                {"upper-alpha",ListStyle::UpperAlpha},{"lower-latin",ListStyle::LowerAlpha},
-                {"upper-latin",ListStyle::UpperAlpha},{"lower-roman",ListStyle::LowerRoman},
-                {"upper-roman",ListStyle::UpperRoman},{"none",ListStyle::None}
-            };
             const bool shorthand=key=="list-style";
             if(value=="initial"||value=="revert"||value=="inherit"||value=="unset"){
                 const bool inherit=value=="inherit"||value=="unset";
@@ -908,10 +901,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 }else if(shorthand&&!hasPosition&&(token=="inside"||token=="outside")){
                     inside=token=="inside";
                     hasPosition=true;
-                }else if(auto found=std::find_if(std::begin(styles),std::end(styles),[&](const auto& entry){
-                    return entry.first==token;
-                });!hasType&&found!=std::end(styles)){
-                    type=found->second;
+                }else if(auto parsed=listStyleValue(token);!hasType&&parsed){
+                    type=*parsed;
                     hasType=true;
                 }else{
                     valid=false;
