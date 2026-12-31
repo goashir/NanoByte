@@ -859,6 +859,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         else if(key=="background"&&(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||
                                      value.starts_with("radial-gradient("))){
             if(gradient(rule.value,item,true,item.color)){
+                item.backgroundOrigin=BackgroundBox::Padding;
+                item.backgroundClip=BackgroundBox::Border;
                 item.backgroundRepeat=BackgroundRepeat::Both;
                 item.backgroundSize=BackgroundSize::Auto;
                 item.backgroundWidth=item.backgroundHeight={};
@@ -872,6 +874,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){
                     item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;
+                    item.backgroundOrigin=BackgroundBox::Padding;
+                    item.backgroundClip=BackgroundBox::Border;
                     item.backgroundRepeat=BackgroundRepeat::Both;item.backgroundSize=BackgroundSize::Auto;
                     item.backgroundWidth=item.backgroundHeight={};
                     item.backgroundPositionX=item.backgroundPositionY=0.f;
@@ -879,6 +883,14 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                     item.backgroundFromRight=item.backgroundFromBottom=false;
                 }
             }
+        }
+        else if(key=="background-origin"||key=="background-clip"){
+            const bool origin=key=="background-origin";
+            auto member=origin?&Item::backgroundOrigin:&Item::backgroundClip;
+            if(value=="inherit")item.*member=parent.*member;
+            else if(value=="initial"||value=="unset"||value=="revert")
+                item.*member=origin?BackgroundBox::Padding:BackgroundBox::Border;
+            else if(auto box=backgroundBoxValue(value))item.*member=*box;
         }
         else if(key=="background-repeat"){
             if(value=="repeat")item.backgroundRepeat=BackgroundRepeat::Both;
@@ -933,6 +945,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=0;
             item.backgroundImage={};
+            item.backgroundOrigin=BackgroundBox::Padding;
+            item.backgroundClip=BackgroundBox::Border;
             item.backgroundRepeat=BackgroundRepeat::Both;
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};
@@ -944,6 +958,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=color(value,item.background,item.color);
             item.backgroundImage={};
+            item.backgroundOrigin=BackgroundBox::Padding;
+            item.backgroundClip=BackgroundBox::Border;
             item.backgroundRepeat=BackgroundRepeat::Both;
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};

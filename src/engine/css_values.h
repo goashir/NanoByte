@@ -45,6 +45,7 @@ std::optional<FontVariantState> parseFontVariant(Name raw,unsigned allowed);
 unsigned color(Name raw,unsigned fallback,unsigned currentColor=0xff000000);
 struct BackgroundPosition {float x=.5f,y=.5f,offsetX=0.f,offsetY=0.f;bool fromRight=false,fromBottom=false;};
 std::optional<Name> cssUrl(Name raw);
+std::optional<BackgroundBox> backgroundBoxValue(Name raw);
 std::optional<BackgroundPosition> backgroundPosition(Name raw);
 bool gradient(Name raw,Item& item,bool clearColor,unsigned currentColor);
 std::optional<std::pair<BoxLength,BoxLength>> backgroundSize(Name raw);

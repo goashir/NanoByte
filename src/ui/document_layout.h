@@ -184,8 +184,8 @@ private:
     ID2D1SolidColorBrush* brush(unsigned value);
     ComPtr<ID2D1GradientStopCollection> gradientStops(const Item& style);
     ID2D1BitmapBrush* backgroundBrush(const std::wstring& url,BackgroundRepeat repeat);
-    void paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F rect);
-    void fillBackground(const Item& style,D2D1_RECT_F rect);
+    void paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip);
+    void fillBackground(const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip,bool paintColor);
 };
 
 std::wstring displayText(const Document& doc,const Item& item);

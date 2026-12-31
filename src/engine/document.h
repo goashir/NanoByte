@@ -36,6 +36,7 @@ enum class Kind : unsigned { Open,Close,Text,Break,Image };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number,Search };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };
+enum class BackgroundBox : unsigned char { Border, Padding, Content };
 enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
 enum class BackgroundKind : unsigned { Solid,LinearGradient,RadialGradient };
 enum class BackgroundRepeat : unsigned { Both,Horizontal,Vertical,None };
@@ -161,6 +162,7 @@ struct Item {
     Span backgroundImage{};
     BackgroundRepeat backgroundRepeat=BackgroundRepeat::Both;
     BackgroundSize backgroundSize=BackgroundSize::Auto;
+    BackgroundBox backgroundOrigin=BackgroundBox::Padding,backgroundClip=BackgroundBox::Border;
     BoxLength backgroundWidth{},backgroundHeight{};
     float backgroundPositionX=0.f,backgroundPositionY=0.f;
     float backgroundOffsetX=0.f,backgroundOffsetY=0.f;
@@ -244,7 +246,7 @@ struct Item {
                         backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
                         gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
-                        backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
+                        backgroundImage,backgroundRepeat,backgroundSize,backgroundOrigin,backgroundClip,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
                         backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,wordBreak,overflowWrap,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,cursor,accentMode,accentColor,userSelect,textSelectable,selectionGroup,opacity,textOverflowEllipsis,overflowX,overflowY,overscrollX,overscrollY,strikeThrough,overline,customDecorationColor,decorationColor,decorationThickness,underlineOffset,decorationStyle,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,scrollMarginTop,scrollPaddingTop,tabStopLength,tabSpaceCount,smoothScroll,aspectRatio,preferIntrinsicRatio,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
@@ -258,7 +260,7 @@ struct Item {
                         other.gradientDirection,other.gradientRepeating,other.radialCenterX,other.radialCenterY,
                         other.radialOffsetX,other.radialOffsetY,other.radialRadiusX,other.radialRadiusY,
                         other.radialFromRight,other.radialFromBottom,other.radialExplicitRadius,other.radialEllipse,
-                        other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
+                        other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundOrigin,other.backgroundClip,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.wordBreak,other.overflowWrap,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.visible,other.pointerEvents,other.cursor,other.accentMode,other.accentColor,other.userSelect,other.textSelectable,other.selectionGroup,other.opacity,other.textOverflowEllipsis,other.overflowX,other.overflowY,other.overscrollX,other.overscrollY,other.strikeThrough,other.overline,other.customDecorationColor,other.decorationColor,other.decorationThickness,other.underlineOffset,other.decorationStyle,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,

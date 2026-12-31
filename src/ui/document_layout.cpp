@@ -1356,7 +1356,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                           independentItem(s)&&!flexDepth&&!gridDepth&&!positionDepth&&!scrollDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
                           !(parent.style&&(parent.style->flags&TableRow))});
         if(s.visible&&s.opacity==1&&!detached&&!inlineBox&&stack.size()<=2&&paperBox==LayoutBlock::root&&
-           s.backgroundKind==BackgroundKind::Solid&&s.background){
+           s.backgroundKind==BackgroundKind::Solid&&s.background&&s.backgroundClip==BackgroundBox::Border){
             paper=s.background;
             paperBox=boxes.size();
         }

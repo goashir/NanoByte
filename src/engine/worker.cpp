@@ -239,6 +239,8 @@ struct Process final : Worker {
             if(!std::isfinite(item.radialRadiusX)||item.radialRadiusX<0||item.radialRadiusX>8192)item.radialRadiusX=0.f;
             if(!std::isfinite(item.radialRadiusY)||item.radialRadiusY<0||item.radialRadiusY>8192)item.radialRadiusY=0.f;
             if(item.backgroundSize>BackgroundSize::Explicit)item.backgroundSize=BackgroundSize::Auto;
+            if(item.backgroundOrigin>BackgroundBox::Content)item.backgroundOrigin=BackgroundBox::Padding;
+            if(item.backgroundClip>BackgroundBox::Content)item.backgroundClip=BackgroundBox::Border;
             if(item.backgroundRepeat>BackgroundRepeat::None)item.backgroundRepeat=BackgroundRepeat::Both;
             if(item.backgroundKind>BackgroundKind::RadialGradient)item.backgroundKind=BackgroundKind::Solid;
             if(item.gradientDirection>GradientDirection::TopLeft)item.gradientDirection=GradientDirection::Angle;
@@ -383,7 +385,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=69;
+    p->data->version=70;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
@@ -435,7 +437,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=69||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=70||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
        !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{

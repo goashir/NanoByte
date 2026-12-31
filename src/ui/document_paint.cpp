@@ -214,7 +214,7 @@ ID2D1BitmapBrush* Layout::backgroundBrush(const std::wstring& url,BackgroundRepe
     return value.Get();
 }
 
-void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F rect){
+void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip){
     auto& graphics=documentGraphics();
     if(!style.backgroundImage.length)return;
     auto url=std::wstring(doc.read(style.backgroundImage));
@@ -223,9 +223,10 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
     if(bitmap==imageBitmaps.end())return;
     auto source=bitmap->second->GetSize();
     if(source.width<=0||source.height<=0)return;
+    if(origin.right<=origin.left||origin.bottom<=origin.top)return;
     float scaleX=1.f,scaleY=1.f;
     if(style.backgroundSize!=BackgroundSize::Auto){
-        float width=(rect.right-rect.left)/source.width,height=(rect.bottom-rect.top)/source.height;
+        float width=(origin.right-origin.left)/source.width,height=(origin.bottom-origin.top)/source.height;
         if(style.backgroundSize==BackgroundSize::Cover||style.backgroundSize==BackgroundSize::Contain){
             float scale=style.backgroundSize==BackgroundSize::Cover?std::max(width,height):std::min(width,height);
             scaleX=scaleY=std::max(0.f,scale);
@@ -235,8 +236,8 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
                 if(length.unit==SizeUnit::Percent)return basis*length.value/100.f;
                 return length.value;
             };
-            float desiredWidth=resolve(style.backgroundWidth,rect.right-rect.left,source.width);
-            float desiredHeight=resolve(style.backgroundHeight,rect.bottom-rect.top,source.height);
+            float desiredWidth=resolve(style.backgroundWidth,origin.right-origin.left,source.width);
+            float desiredHeight=resolve(style.backgroundHeight,origin.bottom-origin.top,source.height);
             bool autoWidth=style.backgroundWidth.unit==SizeUnit::Auto;
             bool autoHeight=style.backgroundHeight.unit==SizeUnit::Auto;
             if(autoWidth&&!autoHeight)desiredWidth=desiredHeight*source.width/source.height;
@@ -245,15 +246,16 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
             scaleY=std::max(0.f,desiredHeight/source.height);
         }
     }
+    if(scaleX<=0||scaleY<=0)return;
     float width=source.width*scaleX,height=source.height*scaleY;
-    float x=style.backgroundFromRight?rect.right-width-style.backgroundOffsetX:
-        rect.left+(rect.right-rect.left-width)*style.backgroundPositionX+style.backgroundOffsetX;
-    float y=style.backgroundFromBottom?rect.bottom-height-style.backgroundOffsetY:
-        rect.top+(rect.bottom-rect.top-height)*style.backgroundPositionY+style.backgroundOffsetY;
+    float x=style.backgroundFromRight?origin.right-width-style.backgroundOffsetX:
+        origin.left+(origin.right-origin.left-width)*style.backgroundPositionX+style.backgroundOffsetX;
+    float y=style.backgroundFromBottom?origin.bottom-height-style.backgroundOffsetY:
+        origin.top+(origin.bottom-origin.top-height)*style.backgroundPositionY+style.backgroundOffsetY;
     if(style.backgroundRepeat!=BackgroundRepeat::None){
         if(auto tiled=backgroundBrush(url,style.backgroundRepeat)){
             tiled->SetTransform(D2D1::Matrix3x2F(scaleX,0,0,scaleY,x,y));
-            auto fill=rect;
+            auto fill=clip;
             if(style.backgroundRepeat==BackgroundRepeat::Horizontal){
                 fill.top=std::max(fill.top,y);
                 fill.bottom=std::min(fill.bottom,y+height);
@@ -266,18 +268,19 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
         return;
     }
     auto target=graphics.target.Get();
-    target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
+    target->PushAxisAlignedClip(clip,D2D1_ANTIALIAS_MODE_ALIASED);
     target->DrawBitmap(bitmap->second.Get(),D2D1::RectF(x,y,x+width,y+height),
                        1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     target->PopAxisAlignedClip();
 }
 
-void Layout::fillBackground(const Item& style,D2D1_RECT_F rect){
+void Layout::fillBackground(const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip,bool paintColor){
     auto& graphics=documentGraphics();
     auto target=graphics.target.Get();
+    if(paintColor&&style.background)
+        if(auto solid=brush(style.background))target->FillRectangle(clip,solid);
     if(style.backgroundKind==BackgroundKind::LinearGradient||style.backgroundKind==BackgroundKind::RadialGradient){
-        if(style.background)if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
-        float width=rect.right-rect.left,height=rect.bottom-rect.top;
+        float width=origin.right-origin.left,height=origin.bottom-origin.top;
         if(width<=0||height<=0)return;
         auto stops=gradientStops(style);
         if(!stops)return;
@@ -297,21 +300,21 @@ void Layout::fillBackground(const Item& style,D2D1_RECT_F rect){
             angle*=radians;
             float dx=std::sin(angle),dy=-std::cos(angle);
             float radius=(std::abs(dx)*width+std::abs(dy)*height)*.5f;
-            auto center=D2D1::Point2F((rect.left+rect.right)*.5f,(rect.top+rect.bottom)*.5f);
+            auto center=D2D1::Point2F((origin.left+origin.right)*.5f,(origin.top+origin.bottom)*.5f);
             auto start=D2D1::Point2F(center.x-dx*radius,center.y-dy*radius);
             auto end=D2D1::Point2F(center.x+dx*radius,center.y+dy*radius);
             auto properties=D2D1::LinearGradientBrushProperties(start,end);
             ComPtr<ID2D1LinearGradientBrush> gradient;
             if(SUCCEEDED(target->CreateLinearGradientBrush(properties,stops.Get(),gradient.GetAddressOf())))
-                target->FillRectangle(rect,gradient.Get());
+                target->FillRectangle(clip,gradient.Get());
         }else{
-            float x=style.radialFromRight?rect.right-style.radialOffsetX:
-                rect.left+width*style.radialCenterX+style.radialOffsetX;
-            float y=style.radialFromBottom?rect.bottom-style.radialOffsetY:
-                rect.top+height*style.radialCenterY+style.radialOffsetY;
+            float x=style.radialFromRight?origin.right-style.radialOffsetX:
+                origin.left+width*style.radialCenterX+style.radialOffsetX;
+            float y=style.radialFromBottom?origin.bottom-style.radialOffsetY:
+                origin.top+height*style.radialCenterY+style.radialOffsetY;
             float radiusX=style.radialRadiusX,radiusY=style.radialRadiusY;
             if(!style.radialExplicitRadius){
-                float farX=std::max(x-rect.left,rect.right-x),farY=std::max(y-rect.top,rect.bottom-y);
+                float farX=std::max(x-origin.left,origin.right-x),farY=std::max(y-origin.top,origin.bottom-y);
                 if(style.radialEllipse){
                     constexpr float sqrtTwo=1.4142135623730950488f;
                     radiusX=farX*sqrtTwo;radiusY=farY*sqrtTwo;
@@ -321,10 +324,8 @@ void Layout::fillBackground(const Item& style,D2D1_RECT_F rect){
             auto properties=D2D1::RadialGradientBrushProperties(center,D2D1::Point2F(0.f,0.f),radiusX,radiusY);
             ComPtr<ID2D1RadialGradientBrush> gradient;
             if(SUCCEEDED(target->CreateRadialGradientBrush(properties,stops.Get(),gradient.GetAddressOf())))
-                target->FillRectangle(rect,gradient.Get());
+                target->FillRectangle(clip,gradient.Get());
         }
-    }else if(style.background){
-        if(auto solid=brush(style.background))target->FillRectangle(rect,solid);
     }
 }
 
@@ -519,15 +520,39 @@ void Layout::paint(const Document& doc,float first,float last){
             drawStroke(outline.offset+stripe*2.5f,stripe);
         }else drawStroke(outline.offset+outline.width*.5f,outline.width);
     };
-    auto pushRoundedClip=[&](const Item& style,D2D1_RECT_F rect,
-                             ComPtr<ID2D1RoundedRectangleGeometry>& geometry,
+    auto pushRoundedClip=[&](D2D1_ROUNDED_RECT rounded,ComPtr<ID2D1RoundedRectangleGeometry>& geometry,
                              ComPtr<ID2D1Layer>& layer){
-        auto rounded=roundedRect(style,rect);
         if(rounded.radiusX<=0||rounded.radiusY<=0)return false;
         if(FAILED(graphics.factory->CreateRoundedRectangleGeometry(rounded,geometry.GetAddressOf()))||
            FAILED(target->CreateLayer(nullptr,layer.GetAddressOf())))return false;
         target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry.Get()),layer.Get());
         return true;
+    };
+    auto paintBackground=[&](const Item& style,D2D1_RECT_F borderBox,D2D1_RECT_F contentBox,bool paintColor){
+        if((!paintColor||!style.background)&&style.backgroundKind==BackgroundKind::Solid&&!style.backgroundImage.length)return;
+        const float edge=float(style.border);
+        const auto paddingBox=D2D1::RectF(borderBox.left+edge,borderBox.top+edge,borderBox.right-edge,borderBox.bottom-edge);
+        auto area=[&](BackgroundBox reference){
+            if(reference==BackgroundBox::Content)return contentBox;
+            if(reference==BackgroundBox::Padding)return paddingBox;
+            return borderBox;
+        };
+        const auto origin=area(style.backgroundOrigin),clip=area(style.backgroundClip);
+        if(clip.right<=clip.left||clip.bottom<=clip.top)return;
+        ComPtr<ID2D1RoundedRectangleGeometry> geometry;
+        ComPtr<ID2D1Layer> layer;
+        bool rounded=false;
+        if(style.backgroundClip!=BackgroundBox::Border&&style.borderRadius>0){
+            const auto border=roundedRect(style,borderBox);
+            const float insetX=std::max(clip.left-borderBox.left,borderBox.right-clip.right);
+            const float insetY=std::max(clip.top-borderBox.top,borderBox.bottom-clip.bottom);
+            const float radiusX=std::clamp(border.radiusX-insetX,0.f,(clip.right-clip.left)*.5f);
+            const float radiusY=std::clamp(border.radiusY-insetY,0.f,(clip.bottom-clip.top)*.5f);
+            rounded=pushRoundedClip(D2D1::RoundedRect(clip,radiusX,radiusY),geometry,layer);
+        }
+        fillBackground(style,origin,clip,paintColor);
+        paintBackgroundImage(doc,style,origin,clip);
+        if(rounded)target->PopLayer();
     };
     auto drawDecoration=[&](float left,float right,float y,float thickness,DecorationStyle style,ID2D1Brush* ink){
         const auto stroke=style==DecorationStyle::Dotted||style==DecorationStyle::Dashed?
@@ -600,15 +625,15 @@ void Layout::paint(const Document& doc,float first,float last){
             drawShadows(s,rect);
             ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
             ComPtr<ID2D1Layer> roundedLayer;
-            const bool rounded=pushRoundedClip(s,rect,roundedGeometry,roundedLayer);
-            if(boxId!=paperBox&&(s.backgroundKind!=BackgroundKind::Solid||s.background))fillBackground(s,rect);
-            paintBackgroundImage(doc,s,rect);
+            const bool rounded=pushRoundedClip(roundedRect(s,rect),roundedGeometry,roundedLayer);
+            const auto contentBox=D2D1::RectF(box.x+s.border+box.padding[3],box.y+s.border+box.padding[0],
+                std::max(box.x+s.border+box.padding[3],box.x+box.width-s.border-box.padding[1]),
+                std::max(box.y+s.border+box.padding[0],box.y+box.height-s.border-box.padding[2]));
+            paintBackground(s,rect,contentBox,boxId!=paperBox);
             drawInsetShadows(s,rect);
             if(s.image.length||s.imageAlt.length){
                 auto url=std::wstring(doc.read(s.image));
-                auto imageRect=D2D1::RectF(box.x+s.border+box.padding[3],box.y+s.border+box.padding[0],
-                    std::max(box.x+s.border+box.padding[3],box.x+box.width-s.border-box.padding[1]),
-                    std::max(box.y+s.border+box.padding[0],box.y+box.height-s.border-box.padding[2]));
+                const auto imageRect=contentBox;
                 if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end()){
                     drawFittedImage(target,image->second.Get(),imageRect,s);
                 }else{
@@ -831,12 +856,11 @@ void Layout::paint(const Document& doc,float first,float last){
                 drawShadows(*run.item,borderBox);
                 ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
                 ComPtr<ID2D1Layer> roundedLayer;
-                const bool rounded=pushRoundedClip(*run.item,borderBox,roundedGeometry,roundedLayer);
-                if(run.item->backgroundKind!=BackgroundKind::Solid||run.item->background)fillBackground(*run.item,borderBox);
-                paintBackgroundImage(doc,*run.item,borderBox);
-                drawInsetShadows(*run.item,borderBox);
-                auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
+                const bool rounded=pushRoundedClip(roundedRect(*run.item,borderBox),roundedGeometry,roundedLayer);
+                const auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
                     outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
+                paintBackground(*run.item,borderBox,imageRect,true);
+                drawInsetShadows(*run.item,borderBox);
                 auto url=std::wstring(doc.read(run.item->image));
                 if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())
                     drawFittedImage(target,image->second.Get(),imageRect,*run.item);
