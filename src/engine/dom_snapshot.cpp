@@ -289,6 +289,7 @@ struct Tree {
         auto generated=generatedPresentation(writer,element,part,host,number);
         if(!generated.content||generated.display==GeneratedDisplay::None)return;
         auto& item=generated.style;
+        item.flags|=host.flags&Inert;
         item.elementId={};
         item.namedAnchor=false;
         item.hasTabIndex=false;
@@ -305,7 +306,7 @@ struct Tree {
         box.inlineBlock=generated.display==GeneratedDisplay::InlineBlock;
         box.visible=item.visible;
         box.pointerEvents=item.pointerEvents;
-        box.flags=item.flags&(Rtl|AutoDirection|Center|Right|Left|Justify|AlignEnd|BorderBox|AutoLeft|AutoRight);
+        box.flags=item.flags&(Inert|Rtl|AutoDirection|Center|Right|Left|Justify|AlignEnd|BorderBox|AutoLeft|AutoRight);
         box.size=item.size;
         box.width=item.width;
         box.height=item.height;
@@ -393,6 +394,7 @@ struct Tree {
             part.control=Control::None;
             part.fileInput=part.summaryElement=part.detailsElement=part.dialogElement=false;
             part.position={};
+            part.flags|=host.flags&Inert;
             part.visible=part.visible&&host.visible;
         }
     }
@@ -451,6 +453,13 @@ struct Tree {
         if(item.userSelect==UserSelect::Auto)item.selectionGroup=parent.selectionGroup;
         else if(item.userSelect==UserSelect::All)
             item.selectionGroup=parent.selectionGroup?parent.selectionGroup:item.domNodeId;
+        // Inertness crosses descendant style overrides but does not disable
+        // controls for form serialization.
+        if((parent.flags&Inert)||lxb_dom_element_has_attribute(e,bytes("inert"),5)){
+            item.flags|=Inert;
+            item.textSelectable=false;
+            item.selectionGroup=0;
+        }
         item.tabIndex=0;
         item.hasTabIndex=false;
         Name tabIndex=trim(attr(e,"tabindex"));
@@ -833,7 +842,7 @@ struct Tree {
                     label.size=item.size;
                     label.color=item.color;
                     label.font=item.font;
-                    label.flags=item.flags&Rtl;
+                    label.flags=item.flags&(Rtl|Inert);
                     if(!writer.emit(label))return;
                     Item text=label;
                     text.kind=Kind::Text;

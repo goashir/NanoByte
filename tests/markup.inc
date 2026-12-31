@@ -263,6 +263,26 @@ if(options.starts_with(L"--markup=")){
     DispatchMessageW(&task);
     disclosure->events().remove(listener);
     if(toggles!=1||PeekMessageW(&task,w,WM_APP+48,WM_APP+48,PM_REMOVE))return 225;
+    navigate(w,base+L"/inert");
+    {
+        auto page=wait();
+        if(!page)return 252;
+        paintContent(w,dc,{0,px(96),width,px(680)});
+        if(!focusDocumentBoundary(w,false)||page->focusedControl>=page->items.size()||
+           page->items[page->focusedControl].control!=web::Control::Button)return 253;
+        extern bool buildFormRequest(const web::Document&,int,std::wstring&,std::wstring&,std::string&);
+        std::wstring url,method;
+        std::string body;
+        if(!buildFormRequest(*page,int(page->focusedControl),url,method,body)||body!="kept=yes")return 254;
+        extern bool findDocumentText(HWND,std::wstring,bool,bool);
+        paintContent(w,dc,{0,px(96),width,px(680)});
+        if(findDocumentText(w,L"InertText",false,true))return 255;
+        if(!findDocumentText(w,L"ActiveTarget",false,true))return 257;
+        bool seen=false;
+        for(auto& item:page->items)if(item.kind==web::Kind::Text&&page->read(item.text)==L"InertText")
+            seen=item.visible&&!item.pointerTarget()&&!item.textSelectable;
+        if(!seen)return 256;
+    }
     navigate(w,base+L"/frame");
     {
         auto framed=wait();

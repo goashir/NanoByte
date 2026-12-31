@@ -764,7 +764,7 @@ bool activateFormControl(int index){
     auto doc=tab.response->document;
     if(!doc||index<0||size_t(index)>=doc->items.size())return false;
     auto& control=doc->items[index];
-    if(control.kind!=web::Kind::Open||(control.flags&web::Disabled))return false;
+    if(control.kind!=web::Kind::Open||(control.flags&(web::Disabled|web::Inert)))return false;
     const auto target=control.domNodeId;
     using E=web::DomEventType;
     if(control.control==web::Control::Color){

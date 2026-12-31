@@ -300,6 +300,12 @@ class Site(http.server.BaseHTTPRequestHandler):
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'
                     b'padding:12px;border:2px solid red}</style><article>Box</article>')
+        elif self.path == '/inert':
+            body = (b'<form method=post action=/submit><section inert>'
+                    b'<a href=/sizing tabindex=1>HiddenTarget</a>'
+                    b'<p style="pointer-events:auto;user-select:text">InertText</p>'
+                    b'<input name=kept value=yes><details><summary>Show</summary>Body</details>'
+                    b'</section><button>Send</button><p>ActiveTarget</p></form>')
         elif self.path == '/frame':
             body = (b'<title>Outer</title><iframe sandbox src="/ignored" srcdoc="'
                     b'<title>Child</title><link rel=stylesheet href=/ignored.css>'

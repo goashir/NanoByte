@@ -15,7 +15,7 @@ bool before(web::TextPoint a,web::TextPoint b){
 }
 bool same(web::TextPoint a,web::TextPoint b){return a.item==b.item&&a.offset==b.offset;}
 bool selectableRun(const web::Run& run,bool find=false){
-    return !run.imageMarker&&run.item->visible&&(find||run.item->textSelectable)&&
+    return !run.imageMarker&&run.item->visible&&!(run.item->flags&web::Inert)&&(find||run.item->textSelectable)&&
         run.item->control==web::Control::None&&run.range.length;
 }
 SelectionRange selectionGroupRange(const web::Document& doc,web::TextPoint point){
@@ -218,7 +218,7 @@ bool findDocumentText(HWND window,std::wstring query,bool backwards,bool restart
             auto firstRun=std::lower_bound(line.runs.begin(),line.runs.end(),at,
                 [](const auto& run,size_t position){return size_t(run.range.startPosition)+run.range.length<=position;});
             for(auto run=firstRun;run!=line.runs.end()&&run->range.startPosition<finish;++run){
-                if(run->imageMarker||!run->item->visible||run->item->control!=web::Control::None){selectable=false;break;}
+                if(run->imageMarker||!run->item->visible||(run->item->flags&web::Inert)||run->item->control!=web::Control::None){selectable=false;break;}
                 selectable=true;
             }
             if(!selectable)continue;
@@ -227,8 +227,9 @@ bool findDocumentText(HWND window,std::wstring query,bool backwards,bool restart
                     [](const auto& value,size_t at){return size_t(value.range.startPosition)+value.range.length<at;}):
                     std::upper_bound(line.runs.begin(),line.runs.end(),position,
                     [](size_t at,const auto& value){return at<value.range.startPosition;});
-                if(run==line.runs.end())return false;
+                // upper_bound returns end for a match starting in the final run.
                 if(!isEnd){if(run==line.runs.begin())return false;--run;}
+                else if(run==line.runs.end())return false;
                 auto begin=size_t(run->range.startPosition),end=begin+run->range.length;
                 if(position<begin||position>end||(!isEnd&&position==end)||run->item->control!=web::Control::None)return false;
                 auto index=size_t(run->item-doc.items.data());

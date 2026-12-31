@@ -52,7 +52,7 @@ int formControlAt(int x,int y){
                 bool associated=target.empty()?implicitLabel&&item.implicitLabel==implicitLabel:doc->read(item.elementId)==target;
                 if(!associated)continue;
                 auto control=item.control;
-                if(item.flags&web::Disabled)return -1;
+                if(item.flags&(web::Disabled|web::Inert))return -1;
                 if(control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
                    control==web::Control::Text||control==web::Control::TextArea||
                    control==web::Control::Range||control==web::Control::Color||
@@ -141,7 +141,7 @@ bool endRangeInput(HWND window,int x,int){
 void cancelRangeInput(){rangeDragItem=-1;rangeDragTab=0;}
 namespace {
 bool keyboardFocusable(const web::Item& item){
-    if(!item.visible||item.kind!=web::Kind::Open||(item.flags&web::Disabled))return false;
+    if(!item.visible||item.kind!=web::Kind::Open||(item.flags&(web::Disabled|web::Inert)))return false;
     if(item.summaryElement)return true;
     return item.control==web::Control::Text||item.control==web::Control::TextArea||
            item.control==web::Control::Checkbox||item.control==web::Control::Radio||
@@ -166,7 +166,7 @@ std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
     web::DisclosureVisibility disclosure;
     for(unsigned i=0;i<doc.items.size();++i){
         const auto& item=doc.items[i];
-        if(!disclosure.visit(item)||!item.visible)continue;
+        if(!disclosure.visit(item)||!item.visible||(item.flags&web::Inert))continue;
         if((item.kind==web::Kind::Open||item.kind==web::Kind::Text||item.kind==web::Kind::Image)&&
            item.control==web::Control::None&&item.linkId&&item.link.length&&!links.contains(item.linkId)){
             links.emplace(item.linkId,targets.size());
