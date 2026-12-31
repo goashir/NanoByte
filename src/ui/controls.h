@@ -8,7 +8,7 @@ int toolTarget(int,int);
 void toolAction(HWND,int);
 void pageClick(HWND,int,std::wstring);
 void drawPage(HWND,HDC);
-inline constexpr int retryErrorPage=901,backFromErrorPage=902;
+inline constexpr int retryErrorPage=901,backFromErrorPage=902,onlineFromErrorPage=903;
 bool isErrorPage();
 void drawErrorPage(HWND,HDC);
 void releaseChromeFonts();
@@ -121,7 +121,12 @@ void clearPrivateTree();
 
 extern std::wstring settingsQuery;
 extern bool settingsTyping;
+inline constexpr int searchSettings=66;
 extern int settingsSection;
+void openNetworkSettings(HWND);
+std::wstring networkTransportLabel();
+std::wstring networkDnsLabel();
+std::wstring networkProxyLabel();
 inline unsigned long long cpuTime(){
     FILETIME creation{},exit{},kernel{},user{};
     GetThreadTimes(GetCurrentThread(),&creation,&exit,&kernel,&user);

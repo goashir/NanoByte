@@ -496,6 +496,7 @@ void paintContent(HWND w,HDC dc,RECT dirty){
             }
         }
     }
+    if(status.empty()&&net::offline())status=L"Offline mode";
     if(!status.empty()){
         RECT client{};
         GetClientRect(w,&client);

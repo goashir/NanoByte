@@ -103,7 +103,9 @@ void drawErrorPage(HWND window,HDC dc){
         text(area,label,ink,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
         links.push_back({visible,id,{}});
     };
-    button(left,std::min(right,left+px(120)),retryErrorPage,L"Try again",true);
+    const bool offline=net::offline();
+    button(left,std::min(right,left+px(120)),offline?onlineFromErrorPage:retryErrorPage,
+        offline?L"Go online":L"Try again",true);
     if(!tab.back.empty()&&right-left>=px(218))
         button(left+px(130),left+px(218),backFromErrorPage,L"Go back",false);
     RestoreDC(dc,saved);

@@ -12,9 +12,9 @@ INT_PTR CALLBACK promptProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowLongPtr(w,GWLP_USERDATA,lp);
         SetWindowText(w,p->title);
         SetDlgItemText(w,101,p->value.c_str());
-        auto limit=wcsstr(p->title,L"HTTPS")?2047:wcsstr(p->title,L"Find in page")?256:42;
+        auto limit=wcsstr(p->title,L"HTTPS")?2047:(wcsstr(p->title,L"Find in page")||wcsstr(p->title,L"Proxy"))?256:42;
         SendDlgItemMessage(w,101,EM_LIMITTEXT,limit,0);
-        if(wcsstr(p->title,L"Find in page"))SendDlgItemMessage(w,101,EM_SETSEL,0,-1);
+        if(wcsstr(p->title,L"Find in page")||wcsstr(p->title,L"Proxy"))SendDlgItemMessage(w,101,EM_SETSEL,0,-1);
         return TRUE;
     }
     if(msg==WM_COMMAND&&LOWORD(wp)==IDOK){
@@ -99,6 +99,37 @@ int toolTarget(int x,int y){
 std::wstring settingsQuery;
 bool settingsTyping=false;
 int settingsSection=0;
+namespace {
+constexpr int networkSection=5;
+}
+void openNetworkSettings(HWND w){
+    if(internal()!=2){
+        const bool privateMode=tabs[active].privateMode;
+        newTab(w,false,privateMode);
+        openPage(w,2);
+    }
+    settingsSection=networkSection;
+    settingsTyping=false;
+    settingsQuery.clear();
+    tabs[active].viewport.offset=0;
+    InvalidateRect(w,nullptr,FALSE);
+}
+std::wstring networkTransportLabel(){
+    return net::backend()==net::Backend::Curl?L"libcurl / HTTP/3 available":L"WinHTTP / Windows";
+}
+std::wstring networkDnsLabel(){
+    if(net::backend()==net::Backend::WinHttp)return L"Windows";
+    switch(net::dnsMode()){
+    case net::DnsMode::Https:return L"DNS over HTTPS / Cloudflare / Direct connections";
+    case net::DnsMode::Quic:return L"DNS over QUIC / AdGuard / Direct connections";
+    default:return L"System / IPv4 + IPv6";
+    }
+}
+std::wstring networkProxyLabel(){
+    const auto proxy=net::proxy();
+    if(proxy.empty())return L"Windows system settings";
+    return proxy==L"direct"?L"Direct connection":proxy;
+}
 void drawPage(HWND w,HDC h){
     links.clear();
     int pageId=internal();
@@ -148,24 +179,25 @@ void drawPage(HWND w,HDC h){
             SelectObject(h,ui);
         };
         if(pageId==2){
-            constexpr LPCWSTR categories[]={L"All settings",L"General",L"Appearance",L"Library",L"System"};
+            constexpr LPCWSTR categories[]={L"All settings",L"General",L"Appearance",L"Library",L"System",L"Network"};
             bool wide=width>=px(750);
             int left=std::max(px(16),(width-px(990))/2);
             right=width-left;
             x=wide?left+px(202):left;
-            for(int i=0;i<5;i++){
-                int cell=(right-left)/5;
-                int top=wide?y+px(26+i*48):line;
-                int start=wide?left:left+i*cell;
+            constexpr int compactColumns=3;
+            for(int i=0;i<int(std::size(categories));i++){
+                int cell=(right-left)/compactColumns;
+                int top=wide?y+px(26+i*48):line+px(44)*(i/compactColumns);
+                int start=wide?left:left+(i%compactColumns)*cell;
                 RECT r{start,top,wide?x-px(18):start+cell-px(3),top+px(40)};
                 links.push_back({r,60+i,L""});
                 bool on=settingsSection==i;
                 box(r,10,appearance::color(on?RGB(73,52,115):RGB(39,36,51)));
-                if(wide) symbol(start+px(20),top+px(20),pageIcons[std::array{2,0,10,5,7}[i]],on?ink:accent);
+                if(wide) symbol(start+px(20),top+px(20),pageIcons[std::array{2,0,10,5,7,11}[i]],on?ink:accent);
                 r.left+=px(wide?40:6);
                 text(r,categories[i],on?ink:sub);
             }
-            if(!wide) line+=px(52);
+            if(!wide) line+=px(96);
         }
         box({x,line,right,line+px(84)},16,appearance::color(RGB(49,39,76)));
         box({x+px(17),line+px(19),x+px(63),line+px(65)},14,appearance::color(RGB(78,57,125)));
@@ -223,7 +255,7 @@ void drawPage(HWND w,HDC h){
             for(int i:{5,4,3,2,6,7,9,10}) link(i,pageNames[i]);
         }else if(pageId==2){
             RECT search{x,line,right,line+px(42)};
-            links.push_back({search,65,L""});
+            links.push_back({search,searchSettings,L""});
             box(search,10,settingsTyping?accent:appearance::color(RGB(75,67,99)));
             InflateRect(&search,-px(1),-px(1));box(search,10,field);
             symbol(x+px(23),line+px(21),L"\uE721",accent);
@@ -248,17 +280,18 @@ void drawPage(HWND w,HDC h){
                 link(10,pageNames[10]);
             }
             if(group(3,L"Library")) for(int i:{5,4,3,9}) link(i,pageNames[i]);
-            if(group(4,L"System")){
-                link(40,L"Work offline",L"",L"Use cached copies and pause downloads in this window");
-                link(45,L"HTTP transport",L"",net::backend()==net::Backend::Curl?L"libcurl  /  HTTP/3  /  Default":L"WinHTTP  /  Windows");
-                if(net::backend()==net::Backend::Curl)
-                    link(46,L"DNS for direct connections",L"",net::dnsMode()==net::DnsMode::System?L"System  /  IPv4 + IPv6":net::dnsMode()==net::DnsMode::Https?L"DNS over HTTPS  /  Cloudflare":L"DNS over QUIC  /  AdGuard");
-                link(41,L"Proxy",L"",net::proxy().empty()?L"Windows system settings":net::proxy());
+            if(group(networkSection,L"Network")){
+                link(40,L"Work offline",L"",net::offline()?L"Offline / Cached copies only":L"Online / Network requests enabled");
+                link(45,L"HTTP transport",L"",networkTransportLabel());
+                link(net::backend()==net::Backend::Curl?46:-1,L"DNS for direct connections",L"",networkDnsLabel());
+                link(41,L"Proxy",L"",networkProxyLabel());
                 auto cache=net::stats(tabs[active].privateMode);
                 link(43,L"Clear HTTP cache",L"",std::to_wstring(cache.entries)+L" items   /   "+
                      std::to_wstring((cache.bytes+1023)/1024)+L" KiB   /   Keep cookies");
+                link(42,L"Clear session data",L"",L"Clear cookies and HTTP and font caches for this browsing mode");
+            }
+            if(group(4,L"System")){
                 link(44,L"Local storage",L"",L"View history, bookmarks and session database sizes");
-                link(42,L"Clear session data",L"",L"Clear cookies and HTTP cache for this browsing mode");
                 for(int i:{11,6,7}) link(i,pageNames[i]);
             }
             if(!matches) text({x,line,right,line+px(42)},L"No matching settings",sub);
@@ -379,6 +412,13 @@ void drawPage(HWND w,HDC h){
     RestoreDC(h,saved);
 }
 void pageClick(HWND w,int id,std::wstring value){
+    if(id==onlineFromErrorPage){
+        if(!isErrorPage()||!net::offline())return;
+        net::configure(false,net::proxy());
+        session::save(w);
+        reloadPage(w);
+        return;
+    }
     if(id==retryErrorPage||id==backFromErrorPage){
         if(!isErrorPage())return;
         if(id==retryErrorPage)reloadPage(w);
@@ -388,9 +428,9 @@ void pageClick(HWND w,int id,std::wstring value){
     if(id<0) return;
     settingsTyping=false;
     if(id>=1000){if(id-1000<count()) activate(w,id-1000);return;}
-    if(id>=60&&id<=65){
-        settingsSection=id==65?0:id-60;
-        settingsTyping=id==65;
+    if(id>=60&&id<=searchSettings){
+        settingsSection=id==searchSettings?0:id-60;
+        settingsTyping=id==searchSettings;
         if(!settingsTyping) settingsQuery.clear();
         tabs[active].viewport.offset=0;SetFocus(w);
     }else if(id==30||id==31){
@@ -410,10 +450,18 @@ void pageClick(HWND w,int id,std::wstring value){
         POINT pt;GetCursorPos(&pt);
         int choice=trackPopup(w,pt,{{1,L"Windows settings",L""},{2,L"Direct",L""},{3,L"Custom proxy",L""}},250);
         if(choice==3){
-            Prompt p{L"Proxy host:port",L""};
+            auto current=net::proxy();
+            Prompt p{L"Proxy host:port",current==L"direct"?L"":current};
             if(!prompt(w,p)) return;
+            const auto separator=p.value.rfind(L':');
+            const auto port=separator==p.value.npos?L"":p.value.substr(separator+1);
+            const auto number=port.size()<=5&&port.find_first_not_of(L"0123456789")==port.npos?
+                wcstoul(port.c_str(),nullptr,10):0;
             if(p.value.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-[]")!=p.value.npos||
-               p.value.find(L':')==p.value.npos){MessageBox(w,L"Enter host:port",L"Proxy",MB_OK);return;}
+               !number||number>65535||!net::valid(L"http://"+p.value+L"/")){
+                MessageBox(w,L"Enter a proxy host and a port from 1 to 65535.",L"Proxy",MB_OK);
+                return;
+            }
             net::configure(net::offline(),p.value);
         }else if(choice) net::configure(net::offline(),choice==1?L"":L"direct");
     }

@@ -330,6 +330,7 @@ void printPage(HWND w){
 }
 
 void pageMenu(HWND w,POINT p){
+    const bool networkPage=net::valid(tabs[active].location);
     int cmd=trackPopup(w,p,{
         {40,L"",L""},{0,L"",L""},
         {-1,L"Save Page As...",L"Ctrl+S"},{-1,L"Select All",L"Ctrl+A"},
@@ -338,6 +339,9 @@ void pageMenu(HWND w,POINT p){
         {46,L"View Page Source",L"Ctrl+U"},{-1,L"Inspect",L"F12"},
         {0,L"",L""},{-1,L"Translate This Page",L""},
         {44,L"Site information and permissions",L""},
+        {networkPage?47:-1,L"Clear site cache and reload",L"Ctrl+F5"},
+        {networkPage?48:-1,L"Connection details",L""},
+        {49,L"Network settings",L""},
         {45,L"Simulate permission requests",L""},
         {42,L"Downloads",L"Ctrl+J"},{43,L"Extensions",L"\u203A"}
     },323);
@@ -348,6 +352,20 @@ void pageMenu(HWND w,POINT p){
     if(cmd==44) appearance::site(w);
     if(cmd==45) permissions::simulate(w);
     if(cmd==46) viewPageSource(w);
+    if(cmd==47&&networkPage)reloadPage(w,true);
+    if(cmd==48&&networkPage){
+        const auto& tab=tabs[active];
+        auto cache=net::cacheSnapshot(tab.cache);
+        auto details=std::wstring(net::offline()?L"Offline":L"Online")+L"\nTransport setting   "+networkTransportLabel()+
+            L"\nDNS setting   "+networkDnsLabel()+L"\nProxy setting   "+networkProxyLabel()+
+            L"\n\nTab cache   "+std::to_wstring(cache.hits)+L" hits / "+std::to_wstring(cache.misses)+L" misses";
+        if(auto response=tab.response;response&&response->done){
+            if(response->httpStatus)details+=L"\nHTTP status   "+std::to_wstring(response->httpStatus);
+            if(!response->title.empty())details+=L"\nLast response   "+response->title;
+        }
+        MessageBox(w,details.c_str(),L"Connection details",MB_OK|MB_ICONINFORMATION);
+    }
+    if(cmd==49)openNetworkSettings(w);
 }
 void linkMenu(HWND w,POINT p,std::wstring url){
     auto label=marks().contains(url)?L"Remove Bookmark":L"Bookmark Link";

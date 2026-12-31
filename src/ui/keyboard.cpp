@@ -71,7 +71,7 @@ void runLoop(HWND w){
                 continue;
             }
             if(internal()==2&&!library::visible()){
-                if(ctrl&&m.wParam=='F'){pageClick(w,65,L"");continue;}
+                if(ctrl&&m.wParam=='F'){pageClick(w,searchSettings,L"");continue;}
                 if(settingsTyping&&m.hwnd==w&&m.wParam==VK_ESCAPE){
                     settingsTyping=false;settingsQuery.clear();InvalidateRect(w,nullptr,FALSE);continue;
                 }
