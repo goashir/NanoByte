@@ -568,8 +568,7 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
             if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name))continue;
             const bool textStyle=part!=GeneratedPart::Marker&&
                 (name=="font-size"||name=="font-weight"||name=="font-style"||name=="letter-spacing");
-            const bool boxStyle=part!=GeneratedPart::Marker&&(name=="display"||name=="background-color"||
-                name=="width"||name=="height"||name=="box-sizing"||name=="padding"||name.starts_with("padding-"));
+            const bool boxStyle=part!=GeneratedPart::Marker&&isGeneratedBoxProperty(name);
             if(name!="color"&&name!="content"&&!textStyle&&!boxStyle)continue;
             auto priority=entry.specificity;
             lxb_css_selector_sp_set_i(priority,declaration->important?1:0);
@@ -610,8 +609,14 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
     if(result.content&&part!=GeneratedPart::Marker){
         result.style.background=0;
         result.style.width=result.style.height={};
-        result.style.flags&=~BorderBox;
+        result.style.flags&=~(BorderBox|AutoLeft|AutoRight);
+        result.style.border=3;
+        result.style.borderColor=result.style.color;
+        result.style.borderRadius=0;
+        result.style.borderRadiusPercent=false;
+        result.style.outline={};
         for(auto& padding:result.style.padding)padding=BoxLength{0};
+        for(auto& margin:result.style.margin)margin=BoxLength{0};
         std::stable_sort(typography.begin(),typography.end(),[](const Rule& a,const Rule& b){
             return std::tuple{a.name!="font-size",a.priority,a.order,a.position}<
                    std::tuple{b.name!="font-size",b.priority,b.order,b.position};
@@ -621,6 +626,7 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
             return std::tie(a.priority,a.order,a.position)<std::tie(b.priority,b.order,b.position);
         });
         for(const auto& rule:boxRules)applyGeneratedBoxProperty(result,host,rule.name,rule.value);
+        if(!result.borderVisible)result.style.border=0;
     }
     return result;
 }

@@ -13,7 +13,7 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
     BoxLength* result=margin?item.margin:item.padding;
     auto parse=[&](Name part)->std::optional<BoxLength>{
         if(part=="none"||(!margin&&part=="auto"))return {};
-        if(part=="initial"||part=="unset"||part=="revert")return BoxLength{0};
+        if(part=="inherit"||part=="initial"||part=="unset"||part=="revert")return BoxLength{0};
         return boxLength(part,item.size,margin);
     };
     auto put=[&](int side,Name part){
@@ -392,6 +392,83 @@ void applyTypographyProperty(const Writer& writer,Item& item,const Item& parent,
     }
 }
 
+namespace {
+void applyBorderRadius(Item& item,const Item& parent,Name value){
+    if(value=="inherit"){
+        item.borderRadius=parent.borderRadius;
+        item.borderRadiusPercent=parent.borderRadiusPercent;
+    }else if(value=="initial"||value=="unset"||value=="revert"){
+        item.borderRadius=0;
+        item.borderRadiusPercent=false;
+    }else if(auto radius=boxLength(value,item.size);
+             radius&&(radius->unit==SizeUnit::Pixels||radius->unit==SizeUnit::Percent)){
+        item.borderRadius=std::clamp(radius->value,0.f,4096.f);
+        item.borderRadiusPercent=radius->unit==SizeUnit::Percent;
+    }
+}
+
+std::optional<int> borderWidthValue(Name value,int em){
+    if(value=="thin")return 1;
+    if(value=="medium")return 3;
+    if(value=="thick")return 5;
+    if(auto width=spacingLength(value,em);width&&*width>=0)return int(std::lround(*width));
+    return {};
+}
+
+void applyGeneratedBorder(GeneratedPresentation& result,const Item& host,Name key,Name value){
+    auto& style=result.style;
+    const bool shorthand=key=="border";
+    if(value=="inherit"||value=="initial"||value=="unset"||value=="revert"){
+        const bool inherit=value=="inherit";
+        if(shorthand||key=="border-style")result.borderVisible=inherit&&host.border>0;
+        if(shorthand||key=="border-width")style.border=inherit?host.border:3;
+        if(shorthand||key=="border-color")style.borderColor=inherit?host.borderColor:style.color;
+        return;
+    }
+    int width=shorthand?3:style.border;
+    unsigned ink=shorthand?style.color:style.borderColor;
+    bool visible=shorthand?false:result.borderVisible;
+    bool widthSeen=false,colorSeen=false,styleSeen=false;
+    do{
+        size_t end=0;
+        int depth=0;
+        for(;end<value.size();++end){
+            const auto c=value[end];
+            if(c=='(')++depth;
+            else if(c==')')--depth;
+            else if(!depth&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
+        }
+        if(depth!=0)return;
+        const auto token=value.substr(0,end);
+        if(!styleSeen&&(shorthand||key=="border-style")&&(token=="solid"||token=="none"||token=="hidden")){
+            styleSeen=true;
+            visible=token=="solid";
+        }else if(auto parsed=(shorthand||key=="border-width")?borderWidthValue(token,style.size):std::optional<int>{};
+                 parsed&&!widthSeen){
+            widthSeen=true;
+            width=*parsed;
+        }else if(!colorSeen&&(shorthand||key=="border-color")){
+            const auto candidate=color(token,0,style.color);
+            if(!candidate&&color(token,1,style.color)!=0)return;
+            colorSeen=true;
+            ink=candidate;
+        }else return;
+        value=trim(value.substr(end));
+        if(!shorthand&&!value.empty())return;
+    }while(!value.empty());
+    style.border=width;
+    style.borderColor=ink;
+    result.borderVisible=visible;
+}
+}
+
+bool isGeneratedBoxProperty(Name key){
+    return key=="display"||key=="background"||key=="background-color"||key=="width"||key=="height"||
+        key=="box-sizing"||key=="padding"||key.starts_with("padding-")||key=="margin"||key.starts_with("margin-")||
+        key=="border"||key=="border-width"||key=="border-style"||key=="border-color"||key=="border-radius"||
+        key=="outline"||key=="outline-width"||key=="outline-style"||key=="outline-color"||key=="outline-offset";
+}
+
 void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Name key,Name value){
     auto& style=result.style;
     if(key=="display"){
@@ -399,8 +476,9 @@ void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Na
         else if(value=="block")result.display=GeneratedDisplay::Block;
         else if(value=="inline-block")result.display=GeneratedDisplay::InlineBlock;
         else if(value=="inline"||value=="initial"||value=="unset"||value=="revert")result.display=GeneratedDisplay::Inline;
-    }else if(key=="background-color"){
-        if(value=="inherit")style.background=host.background;
+    }else if(key=="background"||key=="background-color"){
+        if(key=="background"&&value=="none")style.background=0;
+        else if(value=="inherit")style.background=host.background;
         else if(value=="initial"||value=="unset"||value=="revert")style.background=0;
         else style.background=color(value,style.background,style.color);
     }else if(key=="box-sizing"){
@@ -411,7 +489,10 @@ void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Na
         auto member=key=="width"?&Item::width:&Item::height;
         if(value=="inherit")style.*member=host.*member;
         else if(auto length=boxSizingLength(value,style.size))style.*member=*length;
-    }else sides(style,host,key,value,false);
+    }else if(key=="border-radius")applyBorderRadius(style,host,value);
+    else if(key=="border"||key=="border-width"||key=="border-style"||key=="border-color")applyGeneratedBorder(result,host,key,value);
+    else if(key.starts_with("outline"))applyOutline(style,host,key,value);
+    else sides(style,host,key,value,key.starts_with("margin"));
 }
 
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
@@ -984,19 +1065,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }
         else if(key=="margin"||key.starts_with("margin-"))sides(item,parent,key,value,true);
         else if(key=="padding"||key.starts_with("padding-"))sides(item,parent,key,value,false);
-        else if(key=="border-radius"){
-            if(value=="inherit"){
-                item.borderRadius=parent.borderRadius;
-                item.borderRadiusPercent=parent.borderRadiusPercent;
-            }else if(value=="initial"||value=="unset"||value=="revert"){
-                item.borderRadius=0;
-                item.borderRadiusPercent=false;
-            }else if(auto radius=boxLength(value,item.size);
-                     radius&&(radius->unit==SizeUnit::Pixels||radius->unit==SizeUnit::Percent)){
-                item.borderRadius=std::clamp(radius->value,0.f,4096.f);
-                item.borderRadiusPercent=radius->unit==SizeUnit::Percent;
-            }
-        }
+        else if(key=="border-radius")applyBorderRadius(item,parent,value);
         else if(key=="text-overflow"){
             if(value=="inherit")item.textOverflowEllipsis=parent.textOverflowEllipsis;
             else if(value=="ellipsis")item.textOverflowEllipsis=true;

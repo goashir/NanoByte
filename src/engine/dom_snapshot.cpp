@@ -272,14 +272,20 @@ struct Tree {
         box.inlineBlock=generated.display==GeneratedDisplay::InlineBlock;
         box.visible=item.visible;
         box.pointerEvents=item.pointerEvents;
-        box.flags=item.flags&(Rtl|AutoDirection|Center|Right|Left|Justify|AlignEnd|BorderBox);
+        box.flags=item.flags&(Rtl|AutoDirection|Center|Right|Left|Justify|AlignEnd|BorderBox|AutoLeft|AutoRight);
         box.size=item.size;
         box.width=item.width;
         box.height=item.height;
         box.background=item.background;
+        box.border=item.border;
+        box.borderColor=item.borderColor;
+        box.borderRadius=item.borderRadius;
+        box.borderRadiusPercent=item.borderRadiusPercent;
+        box.outline=item.outline;
         box.link=item.link;
         box.linkId=item.linkId;
         std::copy(std::begin(item.padding),std::end(item.padding),std::begin(box.padding));
+        std::copy(std::begin(item.margin),std::end(item.margin),std::begin(box.margin));
         if(box.inlineBlock&&space&&!atStart){
             Item gap=item;
             gap.kind=Kind::Text;

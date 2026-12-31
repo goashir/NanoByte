@@ -30,7 +30,7 @@ bool equivalentItem(const Document& oldDoc,const Item& oldItem,
 bool paintsBox(const Box& box,const Document& doc){
     const auto& style=*box.style;
     return style.background||style.backgroundKind!=BackgroundKind::Solid||style.backgroundImage.length||
-        style.border||style.image.length||style.imageAlt.length||style.marker.length||style.markerImage().length||
+        style.border||style.outline.style!=Outline::Style::None||style.image.length||style.imageAlt.length||style.marker.length||style.markerImage().length||
         style.control!=Control::None||style.summaryElement||style.clipsOverflow()||
         (doc.focusedNode&&doc.focusedNode==style.domNodeId);
 }

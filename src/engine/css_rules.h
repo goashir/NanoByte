@@ -22,11 +22,13 @@ struct GeneratedPresentation {
     Item style;
     std::optional<std::wstring> content;
     GeneratedDisplay display=GeneratedDisplay::Inline;
+    bool borderVisible=false;
 };
 std::optional<ListStyle> listStyleValue(Name value);
 std::wstring listMarker(ListStyle kind,long long number,bool suffix=true);
 GeneratedPresentation generatedPresentation(const Writer& writer,Element* element,GeneratedPart part,
                                              const Item& host,long long number);
+bool isGeneratedBoxProperty(Name key);
 void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Name key,Name value);
 void applyTypographyProperty(const Writer& writer,Item& item,const Item& parent,Name key,Name value);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
