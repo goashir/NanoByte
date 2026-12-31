@@ -307,6 +307,10 @@ if(options.starts_with(L"--markup=")){
         for(int x=20;x<width;x+=6)
             if(documentLink(x,y)==base+L"/sizing"){cellLink=true;break;}
     if(!cellLink)return 148;
+    navigate(w,base+L"/temporal");
+    auto temporalForm=wait();
+    extern bool checkTemporalForm(web::Document&);
+    if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
     navigate(w,base+L"/forms");
     auto forms=wait();
     extern bool checkFormControls(const web::Document&);

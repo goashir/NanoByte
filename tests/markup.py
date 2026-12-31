@@ -161,6 +161,14 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<li value=9>نهم<li>دهم</ol>'
                     '<ol reversed type=A dir=ltr><li>First<li>Second</ol>'
                     '<ol reversed dir=ltr><li>Two<li>One</ol>').encode()
+        elif self.path == '/temporal':
+            body = (b'<form method=post action="/submit">'
+                    b'<input name=d type=date min=2024-02-27 max=2024-03-02 step=2 value=2024-02-29 required>'
+                    b'<input name=m type=month value=2024-13>'
+                    b'<input name=w type=week value=2020-W53>'
+                    b'<input name=t type=time min=22:00 max=02:00 step=900 value=23:30>'
+                    b'<input name=l type=datetime-local step=0.001 value="2024-03-01 09:00:00.120">'
+                    b'</form>')
         elif self.path == '/forms':
             body = ('<html><form action="/submit" method=post>'
                     '<input name=q value="nanobyte">'
@@ -169,7 +177,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<input type=radio name=choice value=one checked>'
                     '<input type=radio name=choice value=two>'
                     '<textarea name=note>first line\nsecond line</textarea>'
-                    '<select name=color><option value=red selected>Red<option value=blue selected>Blue</select>'
+                    '<select name=color><option value=red selected label=Red>First<option label=Blue selected> blue </select>'
                     '<button type=submit name=go value=send>Send</button>'
                     '<textarea name=empty></textarea><input type=hidden name=token value=abc>'
                     '<input type=hidden name=_charset_ value=wrong>'

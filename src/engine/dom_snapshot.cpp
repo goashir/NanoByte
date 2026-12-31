@@ -1,5 +1,6 @@
 #include <chrono>
 #include "markup_urls.h"
+#include "html_time.h"
 #include "inline_svg.h"
 #include "css_rules.h"
 #include <lexbor/dom/interface.h>
@@ -35,7 +36,7 @@ FormEncoding formEncoding(Name value){
     if(type=="text/plain")return FormEncoding::Plain;
     return FormEncoding::Url;
 }
-std::string optionLabel(lxb_dom_node_t* option){
+std::string optionText(lxb_dom_node_t* option){
     std::string raw,result;
     appendOptionText(option,raw);
     bool pendingSpace=false;
@@ -435,6 +436,7 @@ struct Tree {
             }
         }
         Name inputValue{},inputPlaceholder{};
+        std::string sanitized;
         if(name=="input"){
             const auto type=lower(attr(e,"type"));
             if(type=="file"){
@@ -473,15 +475,25 @@ struct Tree {
                 item.textType=TextType::Email;
                 if(lxb_dom_element_has_attribute(e,bytes("multiple"),8))item.flags|=Multiple;
             }else if(type=="url")item.textType=TextType::Url;
-            else if(type=="number"){
-                item.textType=TextType::Number;
+            else if(type=="number")item.textType=TextType::Number;
+            else if(type=="date")item.textType=TextType::Date;
+            else if(type=="time")item.textType=TextType::Time;
+            else if(type=="week")item.textType=TextType::Week;
+            else if(type=="month")item.textType=TextType::Month;
+            else if(type=="datetime-local")item.textType=TextType::LocalDateTime;
+            if(item.textType==TextType::Number||temporal(item.textType)){
                 item.minValue=writer.put(wide(attr(e,"min")));
                 item.maxValue=writer.put(wide(attr(e,"max")));
                 item.stepValue=writer.put(wide(attr(e,"step")));
             }
             if(type=="password")item.flags|=Password;
             if(!item.fileInput)inputValue=attr(e,"value");
-            inputPlaceholder=attr(e,"placeholder");
+            if(temporal(item.textType)){
+                double number;
+                std::wstring normalized;
+                if(temporalValue(item.textType,wide(inputValue),number,&normalized))sanitized=utf8(normalized);
+                inputValue=sanitized;
+            }else inputPlaceholder=attr(e,"placeholder");
             item.name=writer.put(wide(attr(e,"name")));
             if(!item.fileInput&&lxb_dom_element_has_attribute(e,bytes("value"),5)){
                 item.flags|=HasValue;
@@ -533,7 +545,7 @@ struct Tree {
             }
             if((item.control==Control::Text||item.control==Control::TextArea)&&
                lxb_dom_element_has_attribute(e,bytes("readonly"),8))item.flags|=ReadOnly;
-            if((item.control==Control::Text&&item.textType!=TextType::Number)||item.control==Control::TextArea){
+            if((item.control==Control::Text&&item.textType!=TextType::Number&&!temporal(item.textType))||item.control==Control::TextArea){
                 auto minimum=attr(e,"minlength"),maximum=attr(e,"maxlength");
                 if(!minimum.empty()){
                     auto length=listInteger(minimum,-1);
@@ -672,8 +684,10 @@ struct Tree {
             bool hasSelection=false;
             for(size_t i=0;i<options.size()&&!m.limited;++i){
                 auto option=lxb_dom_interface_element(options[i].first);
-                auto label=optionLabel(options[i].first);
-                auto value=lxb_dom_element_has_attribute(option,bytes("value"),5)?attr(option,"value"):Name(label);
+                auto text=optionText(options[i].first);
+                auto label=attr(option,"label");
+                if(label.empty())label=text;
+                auto value=lxb_dom_element_has_attribute(option,bytes("value"),5)?attr(option,"value"):Name(text);
                 Item entry=item;
                 entry.kind=Kind::Text;
                 entry.domNodeId=domId(options[i].first);

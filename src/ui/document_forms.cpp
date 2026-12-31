@@ -1,4 +1,5 @@
 #include "document_forms.h"
+#include "../engine/html_time.h"
 #include "../navigation.h"
 #include "../engine/network.h"
 #include "document_tasks.h"
@@ -241,18 +242,23 @@ struct NumberConstraints {
 };
 NumberConstraints numberConstraints(const web::Document& doc,const web::Item& field){
     NumberConstraints limits;
-    limits.hasMinimum=parseFiniteNumber(doc.read(field.minValue),limits.minimum);
-    limits.hasMaximum=parseFiniteNumber(doc.read(field.maxValue),limits.maximum);
+    auto parse=[&](std::wstring_view raw,double& result){
+        return web::temporal(field.textType)?web::temporalValue(field.textType,raw,result):parseFiniteNumber(raw,result);
+    };
+    limits.hasMinimum=parse(doc.read(field.minValue),limits.minimum);
+    limits.hasMaximum=parse(doc.read(field.maxValue),limits.maximum);
     if(limits.hasMinimum)limits.base=limits.minimum;
     else if(field.flags&web::HasValue){
         double initial=0;
-        if(parseFiniteNumber(doc.read(field.value),initial))limits.base=initial;
+        if(parse(doc.read(field.value),initial))limits.base=initial;
     }
     auto stepText=doc.read(field.stepValue);
     limits.anyStep=stepText.size()==3&&
         (stepText[0]==L'a'||stepText[0]==L'A')&&(stepText[1]==L'n'||stepText[1]==L'N')&&(stepText[2]==L'y'||stepText[2]==L'Y');
     double customStep=0;
     if(parseFiniteNumber(stepText,customStep)&&customStep>0)limits.step=customStep;
+    if(field.textType==web::TextType::Time||field.textType==web::TextType::LocalDateTime)
+        limits.step=customStep>0&&std::isfinite(customStep*1000)?customStep*1000:60000;
     return limits;
 }
 long double stepTolerance(long double quotient){
@@ -260,8 +266,12 @@ long double stepTolerance(long double quotient){
 }
 bool numberWithinConstraints(const web::Document& doc,const web::Item& field,double value){
     const auto limits=numberConstraints(doc,field);
-    if(limits.hasMinimum&&value<limits.minimum)return false;
-    if(limits.hasMaximum&&value>limits.maximum)return false;
+    if(field.textType==web::TextType::Time&&limits.hasMinimum&&limits.hasMaximum&&limits.minimum>limits.maximum){
+        if(value<limits.minimum&&value>limits.maximum)return false;
+    }else{
+        if(limits.hasMinimum&&value<limits.minimum)return false;
+        if(limits.hasMaximum&&value>limits.maximum)return false;
+    }
     if(limits.anyStep)return true;
     long double quotient=(static_cast<long double>(value)-limits.base)/limits.step;
     if(!std::isfinite(quotient))return false;
@@ -302,6 +312,10 @@ int invalidFormField(const web::Document& doc,unsigned formId){
                 double number=0;
                 if(!normalizeNumberValue(value,normalized,number)||(!normalized.empty()&&!numberWithinConstraints(doc,field,number)))return int(i);
                 value=std::move(normalized);
+            }
+            if(web::temporal(field.textType)&&!value.empty()){
+                double number;
+                if(!web::temporalValue(field.textType,value,number)||!numberWithinConstraints(doc,field,number))return int(i);
             }
             if((field.flags&web::Required)&&value.empty())return int(i);
             if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.domNodeId))return int(i);
@@ -458,6 +472,12 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
             double number=0;
             if(normalizeNumberValue(value,normalized,number))value=std::move(normalized);
         }
+        if(web::temporal(field.textType)){
+            std::wstring normalized;
+            double number;
+            web::temporalValue(field.textType,value,number,&normalized);
+            value=std::move(normalized);
+        }
         if(hidden&&CompareStringOrdinal(doc.read(field.name).data(),int(field.name.length),L"_charset_",9,TRUE)==CSTR_EQUAL)value=L"UTF-8";
         if(!appendPair(doc.read(field.name),value))return false;
     }
@@ -494,7 +514,8 @@ bool submitForm(HWND window,int submitIndex){
             auto value=forms::formFieldValue(doc,field,invalid);
             bool tooShort=(field.control==web::Control::Text||field.control==web::Control::TextArea)&&
                           !value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.domNodeId);
-            auto message=tooShort?L"This field is shorter than its minimum length.":
+            auto message=web::temporal(field.textType)&&!value.empty()?L"Enter a valid date or time within the allowed range.":
+                tooShort?L"This field is shorter than its minimum length.":
                 field.control==web::Control::Text&&field.textType==web::TextType::Email&&!value.empty()
                     ?(field.flags&web::Multiple?L"Enter valid email addresses.":L"Enter a valid email address.")
                     :field.control==web::Control::Text&&field.textType==web::TextType::Url&&!value.empty()
@@ -751,3 +772,31 @@ bool activateFormControl(int index){
     doc->dispatch(target,E::Change);
     return true;
 }
+
+#ifdef BROWSER_SMOKE_TEST
+bool checkTemporalForm(web::Document& doc){
+    std::vector<int> fields;
+    for(size_t i=0;i<doc.items.size();++i)
+        if(doc.items[i].kind==web::Kind::Open&&web::temporal(doc.items[i].textType))fields.push_back(int(i));
+    if(fields.size()!=5)return false;
+    auto id=doc.items[fields.front()].formId;
+    if(invalidFormField(doc,id)>=0)return false;
+    std::wstring url,method;
+    std::string body;
+    if(!buildFormRequest(doc,fields.front(),url,method,body)||
+       body!="d=2024-02-29&m=&w=2020-W53&t=23%3A30&l=2024-03-01T09%3A00%3A00.12")return false;
+    auto accepts=[&](size_t index,const wchar_t* value){
+        auto node=doc.items[fields[index]].domNodeId;
+        doc.formValues[node]=value;
+        bool valid=invalidFormField(doc,id)<0;
+        doc.formValues.erase(node);
+        return valid;
+    };
+    return !accepts(0,L"")&&!accepts(0,L"2024-02-28")&&!accepts(0,L"2024-03-04")&&
+        accepts(0,L"2024-03-02")&&!accepts(1,L"0000-01")&&accepts(1,L"2025-01")&&
+        !accepts(2,L"2021-W53")&&accepts(2,L"2021-W01")&&
+        !accepts(3,L"12:00")&&!accepts(3,L"23:01")&&accepts(3,L"01:15")&&
+        !accepts(4,L"1900-02-29T12:00")&&accepts(4,L"2000-02-29T12:00:00.001")&&
+        !accepts(4,L"2025-01-01T12:00Z");
+}
+#endif
