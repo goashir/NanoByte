@@ -13,6 +13,47 @@
 
 namespace web {
 namespace markup {
+// Screen-only groups always apply to this renderer. Unwrap them before
+// parsing nested conditional rules, keeping every source offset intact.
+static void unwrapScreen(std::string& source){
+    if(source.find('@')==source.npos)return;
+    std::unique_ptr<lxb_css_syntax_tokenizer_t,decltype(&lxb_css_syntax_tokenizer_destroy)>
+        holder(lxb_css_syntax_tokenizer_create(),lxb_css_syntax_tokenizer_destroy);
+    auto lexer=holder.get();
+    if(!lexer||lxb_css_syntax_tokenizer_init(lexer))return;
+    lxb_css_syntax_tokenizer_buffer_set(lexer,bytes(source),source.size());
+    size_t depth=0,start=0,open=0;
+    enum class Prelude { Start, Media, Screen, Other };
+    auto state=Prelude::Start;
+    for(auto t=lxb_css_syntax_token_wo_ws(lexer);t&&t->type!=LXB_CSS_SYNTAX_TOKEN__EOF;
+        lxb_css_syntax_token_consume(lexer),t=lxb_css_syntax_token_wo_ws(lexer)){
+        if(depth){
+            if(t->type==LXB_CSS_SYNTAX_TOKEN_LC_BRACKET)++depth;
+            else if(t->type==LXB_CSS_SYNTAX_TOKEN_RC_BRACKET&&--depth==0){
+                if(state==Prelude::Screen){
+                    std::fill(source.begin()+start,source.begin()+open+1,' ');
+                    source[lxb_css_syntax_token_base(t)->begin-bytes(source)]=' ';
+                }
+                state=Prelude::Start;
+            }
+            continue;
+        }
+        auto keyword=[&](Name expected){
+            auto data=lxb_css_syntax_token_string(t);
+            return data->length==expected.size()&&lower(str(data->data,data->length))==expected;
+        };
+        if(t->type==LXB_CSS_SYNTAX_TOKEN_LC_BRACKET){
+            open=lxb_css_syntax_token_base(t)->begin-bytes(source);
+            depth=1;
+        }else if(t->type==LXB_CSS_SYNTAX_TOKEN_SEMICOLON)state=Prelude::Start;
+        else if(state==Prelude::Start&&t->type==LXB_CSS_SYNTAX_TOKEN_AT_KEYWORD&&keyword("media")){
+            start=lxb_css_syntax_token_base(t)->begin-bytes(source);
+            state=Prelude::Media;
+        }else if(state==Prelude::Media&&t->type==LXB_CSS_SYNTAX_TOKEN_IDENT&&keyword("screen"))
+            state=Prelude::Screen;
+        else state=Prelude::Other;
+    }
+}
 std::wstring wide(Name value){
     auto n=MultiByteToWideChar(CP_UTF8,0,value.data(),int(value.size()),nullptr,0);
     std::wstring result(n,0);
@@ -188,6 +229,7 @@ struct Parser::State {
             if(link.source.empty())return;
             auto sheet=lxb_css_stylesheet_create(css->memory);
             if(!sheet)throw std::bad_alloc();
+            unwrapScreen(link.source);
             if(lxb_css_stylesheet_parse(sheet,css->parser,bytes(link.source),link.source.size()))return;
             sheetInputs.emplace(sheet,SheetInput{std::move(link.href),std::move(link.media),std::move(link.source)});
             auto position=std::min(link.index+inserted,lexbor_array_length(css->stylesheets));

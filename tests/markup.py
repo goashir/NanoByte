@@ -84,7 +84,11 @@ class Site(http.server.BaseHTTPRequestHandler):
             mime, body = 'text/css; charset=utf-8', b'article h1 {color:red} :root {--accent:#147967}'
         elif self.path == '/last.css':
             last_css_requested.set()
-            mime, body = 'text/css', b'a {color:var(--accent)} h1 {font-family:Tahoma}'
+            mime, body = 'text/css', (b'@media print{h1{display:none}}'
+                                      b'@MEDIA /* screen rules */ SCREEN {'
+                                      b'@supports (display:flex){.unused{display:flex}}'
+                                      b'a {color:var(--accent)} h1 {font-family:Tahoma}}'
+                                      b'@media screen and (max-width:1px){h1{display:none}}')
         elif self.path == '/foreign.css':
             mime, body = 'text/css', b'article h1 {padding-right:17px}'
         elif self.path == '/redirect.css':
