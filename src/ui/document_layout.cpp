@@ -30,6 +30,7 @@ struct Frame {
     float rowTop=0,rowBottom=0;
     std::vector<size_t> cells{};
     const std::vector<float>* columnEdges=nullptr;
+    float columnSpacing=0,rowSpacing=0;
     float bottom=-std::numeric_limits<float>::infinity();
     size_t firstCharacter=0;
     float previousMargin=0,bottomMargin=0;
@@ -1239,7 +1240,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 spanningCellsEndingAt.erase(ending);
             }
         }
-        if(content<0)content=std::clamp(y-box.y-box.padding[0]-s.border,frame.minHeight,frame.maxHeight);
+        const float flowedHeight=y-box.y-box.padding[0]-s.border;
+        if((s.flags&Table)&&frame.columns&&frame.rowSpacing>0)
+            content=std::max(content,std::clamp(flowedHeight+frame.rowSpacing,frame.minHeight,frame.maxHeight));
+        if(content<0)content=std::clamp(flowedHeight,frame.minHeight,frame.maxHeight);
         box.height=content+frame.verticalEdges;
         extent=std::max(extent,box.y+box.height);
         y=box.y+box.height+frame.bottomMargin;
@@ -1535,13 +1539,15 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         float topMargin=margin[0];
         if(!flexSlot&&!gridSlot&&canCollapseSibling(s))
             topMargin=collapseMargins(parent.previousMargin,topMargin)-parent.previousMargin;
+        if(!detached&&(s.flags&TableRow)&&parent.columns)topMargin+=parent.rowSpacing;
         if(!detached&&(s.flags&TableCell)&&parent.columns&&parent.style&&(parent.style->flags&TableRow)){
-            const float track=parent.width/parent.columns;
+            const float gap=parent.columnSpacing;
+            const float track=std::max(0.f,parent.width-gap*(parent.columns+1))/parent.columns;
             const auto& placement=tableTracks.cells[index];
             const auto start=placement.column,end=start+s.columnSpan;
             const auto* edges=parent.columnEdges;
-            const float first=edges?(*edges)[start]:start*track;
-            const float last=edges?(*edges)[end]:end*track;
+            const float first=(edges?(*edges)[start]:start*track)+(start+1)*gap;
+            const float last=(edges?(*edges)[end]:end*track)+end*gap;
             boxWidth=last-first;
             x=parent.tableRtl?parent.x+parent.width-last:parent.x+first;
             y=parent.rowTop;
@@ -1576,10 +1582,19 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         stack.back().bottomMargin=margin[2];
         auto& frame=stack.back();
         // Table rows share their table's fixed track widths, including across row groups.
-        frame.columnEdges=(s.flags&Table)?nullptr:stack[stack.size()-2].columnEdges;
+        const auto& enclosing=stack[stack.size()-2];
+        if(s.flags&Table){
+            frame.columnSpacing=std::min(resolve(s.tableSpacingX,0.f,width,viewportHeight,0.f),frame.width/(tracks+1));
+            frame.rowSpacing=resolve(s.tableSpacingY,0.f,width,viewportHeight,0.f);
+        }else{
+            frame.columnEdges=enclosing.columnEdges;
+            frame.columnSpacing=enclosing.columnSpacing;
+            frame.rowSpacing=enclosing.rowSpacing;
+        }
         if((s.flags&Table)&&tracks&&s.fixedTableLayout&&s.width.unit!=SizeUnit::Auto){
             const auto first=tableTracks.firstRows.find(index);
             if(first!=tableTracks.firstRows.end()){
+                const float trackWidth=std::max(0.f,frame.width-frame.columnSpacing*(tracks+1));
                 std::vector<float> widths(tracks,-1.f);
                 float specified=0;
                 unsigned assigned=0;
@@ -1596,13 +1611,13 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     specified+=outer;
                     assigned+=cell.columnSpan;
                 }
-                const float extra=std::max(0.f,frame.width-specified)/std::max(1u,tracks-assigned);
-                const float ratio=specified>frame.width&&specified>0?frame.width/specified:1.f;
+                const float extra=std::max(0.f,trackWidth-specified)/std::max(1u,tracks-assigned);
+                const float ratio=specified>trackWidth&&specified>0?trackWidth/specified:1.f;
                 auto& edges=tableColumnEdges[index];
                 edges.resize(tracks+1);
                 for(unsigned column=0;column<tracks;++column){
                     float size=widths[column]<0?extra:widths[column]*ratio;
-                    if(assigned==tracks)size+=std::max(0.f,frame.width-specified)/tracks;
+                    if(assigned==tracks)size+=std::max(0.f,trackWidth-specified)/tracks;
                     edges[column+1]=edges[column]+size;
                 }
                 frame.columnEdges=&edges;

@@ -600,6 +600,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
     item.visible=parent.visible;
+    item.tableSpacingX=parent.tableSpacingX;
+    item.tableSpacingY=parent.tableSpacingY;
     item.customScrollbarColors=parent.customScrollbarColors;
     item.scrollbarThumb=parent.scrollbarThumb;
     item.scrollbarTrack=parent.scrollbarTrack;
@@ -1234,6 +1236,17 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(auto offset=boxLength(value,item.size,true);offset&&offset->unit!=SizeUnit::Auto){
                 item.inlineAlign=InlineAlign::Offset;
                 item.inlineOffset=*offset;
+            }
+        }
+        else if(key=="border-spacing"){
+            if(value=="inherit"||value=="unset"){
+                item.tableSpacingX=parent.tableSpacingX;
+                item.tableSpacingY=parent.tableSpacingY;
+            }else if(value=="initial"||value=="revert"){
+                item.tableSpacingX=item.tableSpacingY=BoxLength{0};
+            }else if(auto spacing=borderSpacingValue(value,item.size)){
+                item.tableSpacingX=spacing->first;
+                item.tableSpacingY=spacing->second;
             }
         }
         else if(key=="table-layout"){

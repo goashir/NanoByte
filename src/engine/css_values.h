@@ -9,6 +9,7 @@ int length(Name raw,int em,int fallback=0);
 std::optional<BoxLength> calculatedLength(Name raw,int em);
 std::optional<BoxLength> boxSizingLength(Name raw,int em);
 std::optional<BoxLength> boxLength(Name raw,int em,bool negative=false);
+std::optional<std::pair<BoxLength,BoxLength>> borderSpacingValue(Name raw,int em);
 std::optional<float> spacingLength(Name raw,int em);
 std::optional<std::pair<LineHeightKind,float>> lineHeightValue(Name raw,int em);
 std::optional<int> fontSizeValue(Name raw,int parent);

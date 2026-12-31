@@ -274,6 +274,8 @@ struct Process final : Worker {
             validLength(item.decorationThickness,0.f);
             if(item.decorationStyle>DecorationStyle::Wavy)item.decorationStyle=DecorationStyle::Solid;
             validLength(item.underlineOffset,-8192.f);
+            validLength(item.tableSpacingX,0.f);
+            validLength(item.tableSpacingY,0.f);
             item.tabSpaceCount=std::isfinite(item.tabSpaceCount)?std::clamp(item.tabSpaceCount,0.f,1024.f):8.f;
             validLength(item.scrollPaddingTop,0.f);
             for(auto* size:{&item.width,&item.height,&item.minWidth,&item.maxWidth,&item.minHeight,&item.maxHeight}){
@@ -386,7 +388,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=71;
+    p->data->version=72;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
@@ -438,7 +440,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=71||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=72||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
        !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{

@@ -206,6 +206,27 @@ std::optional<BoxLength> boxLength(Name raw,int em,bool negative){
     else if(unit!="px"&&(!unit.empty()||value!=0))return {};
     return BoxLength{float(std::clamp(value,-8192.,8192.)),type};
 }
+std::optional<std::pair<BoxLength,BoxLength>> borderSpacingValue(Name raw,int em){
+    raw=trim(raw);
+    size_t split=0;
+    int depth=0;
+    for(;split<raw.size();++split){
+        const char c=raw[split];
+        if(c=='(')++depth;
+        else if(c==')')--depth;
+        else if(!depth&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
+    }
+    if(depth!=0)return {};
+    const auto first=boxLength(raw.substr(0,split),em);
+    const auto remaining=trim(raw.substr(split));
+    const auto second=remaining.empty()?first:boxLength(remaining,em);
+    const auto length=[](const std::optional<BoxLength>& value){
+        return value&&value->unit!=SizeUnit::Auto&&value->unit!=SizeUnit::Percent&&value->percent==0;
+    };
+    if(!length(first)||!length(second))return {};
+    return std::pair{*first,*second};
+}
+
 std::optional<BoxLength> boxSizingLength(Name raw,int em){
     if(raw=="min-content"||raw=="max-content"||raw=="fit-content"){
         BoxLength value;
