@@ -735,7 +735,7 @@ struct Tree {
                 writer.emit(visible);
                 atStart=false;space=false;
             }
-        }else if(name!="svg"&&!hasPoster){
+        }else if(name!="svg"&&!hasPoster&&name!="progress"&&name!="meter"){
             lxb_dom_node_t* firstSummary=nullptr;
             if(item.detailsElement&&!m.limited){
                 for(auto child=node->first_child;child;child=child->next)

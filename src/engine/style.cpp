@@ -815,6 +815,12 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.background=0xffeeeaf4;
         }
     }
+    if(tag=="progress"||tag=="meter"){
+        result.block=item.inlineBlock=true;
+        item.width={float(item.size)*(tag=="progress"?10.f:5.f),SizeUnit::Pixels};
+        item.height={float(item.size),SizeUnit::Pixels};
+        item.borderRadius=3;
+    }
     if(tag=="textarea")item.whiteSpace=WhiteSpaceMode::PreWrap;
     if(tag=="body")std::fill_n(item.margin,4,8);
     const bool heading=tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6';
@@ -1430,6 +1436,44 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 if(pos==value.npos)break;
                 value=trim(value.substr(pos));
             }
+        }
+    }
+    if((tag=="progress"||tag=="meter")&&item.backgroundKind==BackgroundKind::Solid){
+        auto number=[&](Name key,double fallback){
+            auto raw=trim(attr(e,key));
+            if(raw.empty())return fallback;
+            double n=0;
+            auto [end,error]=std::from_chars(raw.data(),raw.data()+raw.size(),n);
+            return error==std::errc{}&&end==raw.data()+raw.size()&&std::isfinite(n)?n:fallback;
+        };
+        bool meter=tag=="meter";
+        double lo=meter?number("min",0):0,hi=number("max",1);
+        if(meter)hi=std::max(lo,hi);
+        else if(hi<=0)hi=1;
+        double value=std::clamp(number("value",0),lo,hi);
+        auto scale=std::max({1.,std::abs(lo),std::abs(hi)});
+        double span=hi/scale-lo/scale;
+        float ratio=span>0?float((value/scale-lo/scale)/span):0.f;
+        unsigned fill=item.controlAccent(0xff176bd1);
+        if(meter){
+            double low=std::clamp(number("low",lo),lo,hi);
+            double high=std::clamp(number("high",hi),low,hi);
+            double optimum=std::clamp(number("optimum",lo*.5+hi*.5),lo,hi);
+            auto band=[&](double n){return n<low?-1:n>high?1:0;};
+            int distance=std::abs(band(value)-band(optimum));
+            fill=distance==0?0xff178341:distance==1?0xffcd8500:0xffbd2525;
+        }
+        unsigned track=item.background?item.background:0xffe6e8ed;
+        item.backgroundKind=BackgroundKind::LinearGradient;
+        item.gradientAngle=item.flags&Rtl?270.f:90.f;
+        if(!meter&&!lxb_dom_element_has_attribute(e,bytes("value"),5)){
+            item.gradientStopCount=6;
+            item.gradientPositions={0,.35f,.35f,.65f,.65f,1};
+            item.gradientColors={track,track,fill,fill,track,track};
+        }else{
+            item.gradientStopCount=4;
+            item.gradientPositions={0,ratio,ratio,1};
+            item.gradientColors={fill,fill,track,track};
         }
     }
     auto resolveOverflow=[](OverflowMode axis,OverflowMode other){

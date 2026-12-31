@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -41,6 +41,12 @@ class Handler(Site):
                     <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
                     <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
                     <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'gauges':
+                page = b'''<!doctype html><style>
+                    body{margin:0}progress,meter{display:block;width:100px;height:20px}
+                </style><progress max=200 value=50>ProgressFallback</progress>
+                <meter dir=rtl min=10 max=30 low=12 high=16 optimum=11 value=20>MeterFallback</meter>
+                <progress></progress>'''
             elif self.server.case == 'embedded':
                 page = b'''<!doctype html><style>
                     body{margin:0}main{width:160px}video,img{display:block}
@@ -151,6 +157,13 @@ def compare(server, case, browsers, preset, backend, binary):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
+    if case == 'gauges':
+        if native_words:
+            raise RuntimeError('Gauge fallback text must be hidden')
+        for x, y, color in [(10,10,0x176bd1), (35,10,0xe6e8ed), (25,30,0xe6e8ed),
+                            (75,30,0xbd2525), (50,50,0x176bd1)]:
+            if native.getpixel((round(x*dpi/96), round(y*dpi/96))) != tuple(color.to_bytes(3, 'big')):
+                raise RuntimeError(f'Unexpected gauge fill at {(x, y)}')
     if case == 'embedded':
         if 'fallback' not in native_words or 'hiddenpostertext' in native_words:
             raise RuntimeError(f'Unexpected embedded fallback: {native_words}')
