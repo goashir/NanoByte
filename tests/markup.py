@@ -173,6 +173,12 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<input name=t type=time min=22:00 max=02:00 step=900 value=23:30>'
                     b'<input name=l type=datetime-local step=0.001 value="2024-03-01 09:00:00.120">'
                     b'</form>')
+        elif self.path == '/radio-groups':
+            body = (b'<form id=f><input type=radio name=g checked><input type=radio name=g checked disabled>'
+                    b'<input type=radio name=g required><input type=radio name=h disabled required>'
+                    b'<input type=radio name=h><input type=radio required><input type=radio checked>'
+                    b'<input type=radio checked><input type=checkbox name=g checked><input type=reset></form>'
+                    b'<input type=radio name=g checked><input type=radio name=g form=f checked>')
         elif self.path == '/range-values':
             body = (b'<input type=range min=0 max=10 step=6 value=10><input type=range min=10 max=4 value=20>'
                     b'<input type=range step=4 value=3><input type=range min=0 max=1 step=.1 value=.15>'

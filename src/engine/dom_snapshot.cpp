@@ -4,6 +4,7 @@
 #include "frame_data.h"
 #include "html_time.h"
 #include "html_input.h"
+#include "html_radio.h"
 #include "html_color.h"
 #include "inline_svg.h"
 #include "css_rules.h"
@@ -79,6 +80,7 @@ struct Tree {
     size_t svgRemaining=96u<<10;
     size_t frameBytes=512u<<10;
     unsigned frameCount=0;
+    RadioGroups<unsigned> checkedRadios;
     bool hasContentPolicy=false;
     bool embedded=false;
     const FrameInputs* frames=nullptr;
@@ -792,6 +794,16 @@ struct Tree {
                 writer.emit(gap);
             }
             item.kind=Kind::Open;
+            if(item.control==Control::Radio&&(item.flags&Checked)&&item.name.length){
+                auto& packet=writer.out;
+                RadioGroup key{item.formId,{packet.text+item.name.start,item.name.length}};
+                auto [it,first]=checkedRadios.try_emplace(key,packet.meta.count);
+                if(!first){
+                    // The last checked member wins on both load and reset.
+                    packet.items[it->second].flags&=~(Checked|InitialChecked);
+                    it->second=packet.meta.count;
+                }
+            }
             if(!writer.emit(item))return;
             if(!item.position.outOfFlow()){atStart=true;space=false;}
         }

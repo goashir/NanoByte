@@ -1,3 +1,4 @@
+#include "../engine/html_radio.h"
 #include "document_forms.h"
 #include "document_layout.h"
 #include "../navigation.h"
@@ -168,7 +169,7 @@ bool sameRadioGroup(const web::Document& doc,unsigned a,unsigned b){
 struct FocusTarget {bool link=false,element=false;unsigned id=0,item=0;int tabIndex=0;};
 std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
     std::vector<FocusTarget> targets;
-    std::unordered_map<std::wstring,size_t> radioGroups;
+    web::RadioGroups<size_t> radioGroups;
     std::unordered_map<unsigned,size_t> links;
     std::vector<bool> selected;
     web::DisclosureVisibility disclosure;
@@ -196,10 +197,7 @@ std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
             selected.push_back(false);
             continue;
         }
-        std::wstring key=std::to_wstring(item.formId);
-        key.push_back(L'\0');
-        key.append(name);
-        auto [group,inserted]=radioGroups.emplace(std::move(key),targets.size());
+        auto [group,inserted]=radioGroups.emplace(web::RadioGroup{item.formId,name},targets.size());
         if(inserted){
             targets.push_back({false,false,0,i,item.hasTabIndex?item.tabIndex:0});
             selected.push_back(false);

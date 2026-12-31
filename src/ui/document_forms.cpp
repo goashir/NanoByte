@@ -1,3 +1,4 @@
+#include "../engine/html_radio.h"
 #include "document_forms.h"
 #include "../engine/html_time.h"
 #include "../engine/html_input.h"
@@ -216,6 +217,7 @@ bool numberWithinConstraints(const web::Document& doc,const web::Item& field,dou
     return std::abs(quotient-std::round(quotient))<=stepTolerance(quotient);
 }
 int invalidFormField(const web::Document& doc,unsigned formId){
+    std::optional<size_t> missingRadio;
     for(size_t i=0;i<doc.items.size();++i){
         const auto& field=doc.items[i];
         if(field.kind!=web::Kind::Open||field.formId!=formId||
@@ -224,17 +226,9 @@ int invalidFormField(const web::Document& doc,unsigned formId){
             if((field.flags&web::Required)&&!doc.formFiles.contains(field.domNodeId))return int(i);
         }else if(field.control==web::Control::Checkbox){
             if((field.flags&web::Required)&&!(field.flags&web::Checked))return int(i);
-        }else if(field.control==web::Control::Radio&&(field.flags&web::Required)){
-            auto name=doc.read(field.name);
-            bool checked=false;
-            for(const auto& candidate:doc.items){
-                if(candidate.kind==web::Kind::Open&&candidate.formId==formId&&candidate.control==web::Control::Radio&&
-                   (candidate.flags&web::Checked)&&!(candidate.flags&web::Disabled)&&
-                   (name.empty()?&candidate==&field:doc.read(candidate.name)==name)){
-                    checked=true;break;
-                }
-            }
-            if(!checked)return int(i);
+        }else if(field.control==web::Control::Radio){
+            if(!missingRadio)missingRadio=web::firstMissingRadio(doc,formId);
+            if(i==*missingRadio)return int(i);
         }else if(field.control==web::Control::Text||field.control==web::Control::TextArea){
             auto value=forms::formFieldValue(doc,field,i);
             if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
@@ -785,6 +779,31 @@ bool activateFormControl(int index,POINT local){
 }
 
 #ifdef BROWSER_SMOKE_TEST
+bool checkRadioForm(HWND window,web::Document& doc){
+    std::vector<size_t> fields;
+    int reset=-1;
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& item=doc.items[i];
+        if(item.kind!=web::Kind::Open)continue;
+        if(item.control==web::Control::Radio||item.control==web::Control::Checkbox)fields.push_back(i);
+        if(item.flags&web::Reset)reset=int(i);
+    }
+    if(fields.size()!=11||reset<0)return false;
+    auto defaults=[&]{
+        for(size_t i=0;i<fields.size();++i)
+            if(bool(doc.items[fields[i]].flags&web::Checked)!=(i>=6))return false;
+        return true;
+    };
+    const auto form=doc.items[fields[0]].formId;
+    if(!defaults()||!form||invalidFormField(doc,form)!=int(fields[4]))return false;
+    doc.items[fields[4]].flags|=web::Checked;
+    doc.items[fields[10]].flags&=~web::Checked;
+    if(invalidFormField(doc,form)!=int(fields[0]))return false;
+    doc.items[fields[1]].flags|=web::Checked;
+    doc.items[fields[8]].flags&=~web::Checked;
+    return invalidFormField(doc,form)<0&&resetForm(window,reset)&&defaults();
+}
+
 bool checkTemporalForm(web::Document& doc){
     std::vector<int> fields;
     for(size_t i=0;i<doc.items.size();++i)
