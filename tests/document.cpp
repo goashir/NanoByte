@@ -238,7 +238,9 @@ bool checkFormTextareaEditing(HWND window,web::Document& doc){
     return restored!=doc.formValues.end()&&restored->second==edited&&doc.layout==nullptr;
 }
 bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
-    if(!doc.layout)return false;
+    if(!doc.layout||!std::any_of(doc.layout->lines.begin(),doc.layout->lines.end(),[](auto& line){
+        return line.text==L"Empty hint";
+    }))return false;
     const web::Box* field=nullptr;
     for(auto at=doc.layout->boxes.rbegin();at!=doc.layout->boxes.rend();++at)
         if(at->style->control==web::Control::TextArea){field=&*at;break;}

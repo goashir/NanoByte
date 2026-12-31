@@ -596,10 +596,14 @@ struct Tree {
                 item.flags|=HasValue;
                 item.value=writer.put(wide(inputValue));
             }
-            if(inputValue.empty()&&!inputPlaceholder.empty())item.placeholder=writer.put(wide(inputPlaceholder));
+            if(item.control==Control::Text&&!inputPlaceholder.empty()){
+                inputPlaceholder=inputPlaceholder.substr(0,4096);
+                item.placeholder=writer.put(wide(inputPlaceholder));
+            }
             if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked|InitialChecked;
         }else if(name=="textarea"){
             item.control=Control::TextArea;
+            item.placeholder=writer.put(wide(attr(e,"placeholder").substr(0,4096)));
             item.name=writer.put(wide(attr(e,"name")));
         }else if(name=="select"){
             item.control=Control::Select;
@@ -755,9 +759,9 @@ struct Tree {
             bool placeholder=inputValue.empty()&&!inputPlaceholder.empty();
             if(item.control==Control::Text&&value.size()<=4096){
                 auto rendered=wide(value);
-                if(lower(attr(e,"type"))=="password")std::fill(rendered.begin(),rendered.end(),L'\u2022');
+                if(!placeholder&&(item.flags&Password))std::fill(rendered.begin(),rendered.end(),L'\u2022');
                 Item text=item;text.kind=Kind::Text;text.text=writer.put(rendered);
-                if(placeholder){text.flags|=Placeholder;text.color=0xff85828a;}
+                if(placeholder)text.flags|=Placeholder;
                 // Empty fields still need a run for edits made after parsing.
                 writer.emit(text);
             }else if(item.control==Control::Button&&(item.flags&HasValue)){

@@ -361,9 +361,8 @@ std::wstring displayText(const Document& doc,const Item& item){
         }
     }else if(item.control!=Control::Text)result=value;
     else if(auto current=doc.formValues.find(item.domNodeId);current==doc.formValues.end())result=value;
+    else if(current->second.empty())result=doc.read(item.placeholder);
     else if(item.flags&Password)result.assign(current->second.size(),L'\u2022');
-    else if(current->second.empty()&&(item.flags&Placeholder)&&item.controlId<doc.items.size())
-        result=doc.read(doc.items[item.controlId].placeholder);
     else result=current->second;
     return transformedText(std::move(result),item.textTransform);
 }
@@ -872,11 +871,16 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         const auto& item=*run.item;
         if(!item.visible)return 0u;
         if(run.textMarker)return item.markerInk;
-        unsigned color=item.color;
-        if((item.flags&Placeholder)&&item.controlId<owner.items.size())
-            if(auto value=owner.formValues.find(item.domNodeId);value!=owner.formValues.end()&&!value->second.empty())
-                color=owner.items[item.controlId].color;
-        return color;
+        if((item.control==Control::Text||item.control==Control::TextArea)&&item.controlId<owner.items.size()){
+            const auto& field=owner.items[item.controlId];
+            if(field.placeholder.length){
+                auto edited=owner.formValues.find(field.domNodeId);
+                if(edited!=owner.formValues.end()?edited->second.empty():
+                   (item.flags&Placeholder)||(item.control==Control::TextArea&&!item.text.length))
+                    return 0xff85828au;
+            }
+        }
+        return item.color;
     };
     ComPtr<IDWriteInlineObject> ellipsisSign;
     auto lineKey=[&](const Document& owner,std::wstring_view lineText,float lineWidth,unsigned flags,
@@ -1482,13 +1486,16 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(s.kind==Kind::Text||s.kind==Kind::Break){
             if(s.flags&SelectOption)continue;
             if(s.control==Control::TextArea&&s.controlId<doc.items.size()){
-                auto current=doc.formValues.find(doc.items[s.controlId].domNodeId);
-                if(current!=doc.formValues.end()){
+                const auto& field=doc.items[s.controlId];
+                auto current=doc.formValues.find(field.domNodeId);
+                if(current!=doc.formValues.end()||(!s.text.length&&s.kind==Kind::Text&&field.placeholder.length)){
                     if(!replacedTextareas.insert(s.controlId).second)continue;
-                    if(current->second.empty())continue;
-                    spans.push_back({{UINT32(text.size()),UINT32(current->second.size())},&s});
-                    text+=current->second;
-                    used+=current->second.size();
+                    auto shown=current==doc.formValues.end()||current->second.empty()?
+                        doc.read(field.placeholder):std::wstring_view(current->second);
+                    if(shown.empty())continue;
+                    spans.push_back({{UINT32(text.size()),UINT32(shown.size())},&s});
+                    text+=shown;
+                    used+=shown.size();
                     if(used>charLimit)break;
                     continue;
                 }

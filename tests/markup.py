@@ -183,7 +183,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<textarea name=note>first line\nsecond line</textarea>'
                     '<select name=color><option value=red selected label=Red>First<option label=Blue selected> blue </select>'
                     '<button type=submit name=go value=send>Send</button>'
-                    '<textarea name=empty></textarea><input type=hidden name=token value=abc>'
+                    '<textarea name=empty placeholder="Empty hint"></textarea><input type=hidden name=token value=abc>'
                     '<input type=hidden name=_charset_ value=wrong>'
                     '<input type=hidden name=special value="*~ +&#10;line">'
                     '<input type=hidden name=fa value="سلام">'
