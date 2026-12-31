@@ -233,7 +233,7 @@ struct Process final : Worker {
             if(item.formEncoding>FormEncoding::Multipart)item.formEncoding=FormEncoding::Url;
             if(item.control!=Control::Button||!item.domNodeId||(item.flags&(Submit|Reset)))item.fileInput=false;
             if(item.textType>TextType::LocalDateTime)item.textType=TextType::Plain;
-            if(item.objectFit>ObjectFit::Cover)item.objectFit=ObjectFit::Fill;
+            if(item.objectFit>ObjectFit::ScaleDown)item.objectFit=ObjectFit::Fill;
             if(!std::isfinite(item.objectPositionX)||std::abs(item.objectPositionX)>10)item.objectPositionX=.5f;
             if(!std::isfinite(item.objectPositionY)||std::abs(item.objectPositionY)>10)item.objectPositionY=.5f;
             if(!std::isfinite(item.objectOffsetX)||std::abs(item.objectOffsetX)>8192)item.objectOffsetX=0.f;

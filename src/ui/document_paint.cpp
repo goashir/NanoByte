@@ -103,16 +103,21 @@ void drawFittedImage(ID2D1RenderTarget* target,ID2D1Bitmap* bitmap,D2D1_RECT_F r
     if(style.objectFit==ObjectFit::Fill){target->DrawBitmap(bitmap,rect,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);return;}
     auto source=bitmap->GetSize();
     float scaleX=width/std::max(1.f,source.width),scaleY=height/std::max(1.f,source.height);
-    float factor=style.objectFit==ObjectFit::Contain?std::min(scaleX,scaleY):std::max(scaleX,scaleY);
+    float factor=std::min(scaleX,scaleY);
+    if(style.objectFit==ObjectFit::Cover)factor=std::max(scaleX,scaleY);
+    else if(style.objectFit==ObjectFit::None)factor=1.f;
+    else if(style.objectFit==ObjectFit::ScaleDown)factor=std::min(1.f,factor);
     float drawWidth=source.width*factor,drawHeight=source.height*factor;
     float x=style.objectFromRight?rect.right-drawWidth-style.objectOffsetX:
         rect.left+(width-drawWidth)*style.objectPositionX+style.objectOffsetX;
     float y=style.objectFromBottom?rect.bottom-drawHeight-style.objectOffsetY:
         rect.top+(height-drawHeight)*style.objectPositionY+style.objectOffsetY;
     auto destination=D2D1::RectF(x,y,x+drawWidth,y+drawHeight);
-    if(style.objectFit==ObjectFit::Cover)target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
+    // Position offsets can push even a contained image outside its content box.
+    const bool clip=x<rect.left||y<rect.top||destination.right>rect.right||destination.bottom>rect.bottom;
+    if(clip)target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
     target->DrawBitmap(bitmap,destination,1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    if(style.objectFit==ObjectFit::Cover)target->PopAxisAlignedClip();
+    if(clip)target->PopAxisAlignedClip();
 }
 } // namespace
 

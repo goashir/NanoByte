@@ -1113,7 +1113,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent,bool embedde
         else if(key=="object-fit"){
             if(value=="contain")item.objectFit=ObjectFit::Contain;
             else if(value=="cover")item.objectFit=ObjectFit::Cover;
-            else if(value=="fill"||value=="initial"||value=="unset"||value=="revert")item.objectFit=ObjectFit::Fill;
+            else if(value=="none")item.objectFit=ObjectFit::None;
+            else if(value=="scale-down")item.objectFit=ObjectFit::ScaleDown;
+            else if(value=="inherit")item.objectFit=parent.objectFit;
+            else if(value=="revert")item.objectFit=tag=="video"?ObjectFit::Contain:ObjectFit::Fill;
+            else if(value=="fill"||value=="initial"||value=="unset")item.objectFit=ObjectFit::Fill;
         }else if(key=="object-position"){
             if(value=="inherit"){
                 item.objectPositionX=parent.objectPositionX;

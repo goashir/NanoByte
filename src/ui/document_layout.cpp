@@ -180,16 +180,19 @@ BoxDimensions measureBox(const Document& doc,const Item& item,const Frame& paren
             intrinsicHeight=float(image->second->height);
             hasIntrinsicRatio=intrinsicWidth>0&&intrinsicHeight>0;
         }
+        // Loaded images keep their natural size unless CSS constrains it.
+        // Only shrink the temporary fallback while intrinsic data is missing.
+        const float preferredWidth=hasIntrinsicRatio?intrinsicWidth:std::min(intrinsicWidth,available);
         if(box.ratio>0&&!(item.preferIntrinsicRatio&&hasIntrinsicRatio)){
-            if(box.width<0&&box.height<0)box.width=std::min(intrinsicWidth,available);
+            if(box.width<0&&box.height<0)box.width=preferredWidth;
         }else{
             box.ratio=0;
             const float ratio=std::max(1.f,intrinsicWidth)/std::max(1.f,intrinsicHeight);
             if(box.width<0&&box.height<0){
                 const float lower=std::max(minWidth,box.minHeight*ratio);
                 const float upper=std::min(maxWidth,box.maxHeight*ratio);
-                box.width=lower<=upper?std::clamp(std::min(intrinsicWidth,available),lower,upper):
-                    std::clamp(std::min(intrinsicWidth,available),minWidth,maxWidth);
+                box.width=lower<=upper?std::clamp(preferredWidth,lower,upper):
+                    std::clamp(lower,minWidth,maxWidth);
                 box.height=box.width/ratio;
             }else if(box.width<0){
                 box.height=std::clamp(box.height,box.minHeight,box.maxHeight);
@@ -1110,7 +1113,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             if(explicitLineHeight){
                 UINT32 metricCount=0;
                 layout->GetLineMetrics(nullptr,0,&metricCount);
-                if(metricCount){
+                // Uniform spacing would stretch every text row to the height
+                // of a single tall image. Keep DirectWrite's per-row metrics.
+                if(metricCount&&!(metricCount>1&&imageAscent+imageDescent>requestedLineHeight)){
                     std::vector<DWRITE_LINE_METRICS> lineMetrics(metricCount);
                     if(SUCCEEDED(layout->GetLineMetrics(lineMetrics.data(),metricCount,&metricCount))&&!lineMetrics.empty()){
                         const float naturalHeight=lineMetrics.front().height;
@@ -1452,9 +1457,15 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             if(used>=charLimit)break;
             auto& frame=stack.back();
             const auto box=measureBox(doc,s,frame,width,viewportHeight,true);
+            const float outerWidth=std::max(0.f,box.width+box.horizontalEdges+box.margin[3]+box.margin[1]);
+            // A full-width image forces a soft break on either side. Shape
+            // adjacent prose independently so it keeps the paragraph line-height.
+            const bool ownRow=!frame.flex&&!frame.grid&&frame.width>0&&outerWidth>=frame.width&&
+                s.whiteSpace==WhiteSpaceMode::Normal&&(!frame.style||frame.style->whiteSpace==WhiteSpaceMode::Normal);
+            if(ownRow&&!text.empty()&&text.back()!=L'\n')flush();
             Run run{{UINT32(text.size()),1},&s};
             run.margin=box.margin;
-            run.objectWidth=std::max(0.f,box.width+box.horizontalEdges+box.margin[3]+box.margin[1]);
+            run.objectWidth=outerWidth;
             run.objectHeight=std::max(0.f,box.height+box.verticalEdges+box.margin[0]+box.margin[2]);
             run.baseline=run.objectHeight;
             switch(s.inlineAlign){
@@ -1477,6 +1488,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             spans.push_back(run);
             text.push_back(L'\ufffc');
             ++used;
+            if(ownRow&&index+1<doc.items.size()&&doc.items[index+1].kind==Kind::Text&&
+               doc.items[index+1].whiteSpace==WhiteSpaceMode::Normal)flush();
             continue;
         }
         if(s.kind==Kind::Text||s.kind==Kind::Break){
@@ -1499,6 +1512,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             // Bound expansion even if a compromised child repeats a span.
             auto rendered=s.kind==Kind::Break?std::wstring(L"\n"):displayText(doc,s);
             std::wstring_view piece=rendered;
+            if(text.empty()&&index&&doc.items[index-1].kind==Kind::Image&&
+               s.whiteSpace==WhiteSpaceMode::Normal&&piece.starts_with(L' '))piece.remove_prefix(1);
             if(piece.empty())continue;
             if(stack.back().trackCellContent&&s.visible&&piece.find_first_not_of(L" \t\r\n\f")!=piece.npos)
                 stack.back().visibleContent=true;

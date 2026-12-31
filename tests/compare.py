@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame', 'frame-sizing', 'object-html')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame', 'frame-sizing', 'object-html', 'paragraph-images')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -30,6 +30,18 @@ SITES = WIKI + ('zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinj
 
 class Handler(Site):
     def do_GET(self):
+        if self.path == '/bands.png':
+            from io import BytesIO
+            bands = Image.new('RGB', (160, 80), 'red')
+            bands.paste('blue', (80, 0, 160, 80))
+            data = BytesIO()
+            bands.save(data, format='PNG')
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(data.tell()))
+            self.end_headers()
+            self.wfile.write(data.getvalue())
+            return
         if self.path == '/fixture':
             if self.server.case == 'semantics':
                 page = b'''<!doctype html><meta charset=utf-8>
@@ -41,6 +53,14 @@ class Handler(Site):
                     <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
                     <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
                     <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'paragraph-images':
+                page = (b'<!doctype html><style>body{margin:0}p{margin:0;width:80px;font:16px Arial;line-height:20px}'
+                        b'img{vertical-align:top}.small{max-width:100%}'
+                        b'.fit{display:block;width:200px;height:100px;object-fit:scale-down;background:#ddd}'
+                        b'.crop{display:block;width:60px;height:40px;object-fit:none;object-position:right center}'
+                        b'</style><p><img src="/bands.png"></p><p><img class=small src="/bands.png"></p>'
+                        b'<img class=fit src="/bands.png"><img class=crop src="/bands.png">'
+                        b'<p>Text before <img class=small src="/bands.png"> after</p>')
             elif self.server.case == 'object-html':
                 page = b'''<!doctype html><style>
                     body{margin:0}object{display:block;width:120px;height:60px}
@@ -155,6 +175,16 @@ def suspected_blank(native, references):
             and native < min(0.025, min(references) / 4))
 
 
+def check_paragraph_images(image, dpi):
+    red, blue, gray, white = (255, 0, 0), (0, 0, 255), (221, 221, 221), (255, 255, 255)
+    for x, y, expected in [(140, 40, blue), (165, 40, white), (65, 95, blue), (90, 95, white),
+                           (10, 160, gray), (25, 160, red), (175, 160, blue), (190, 160, gray),
+                           (5, 245, blue), (65, 245, white), (20, 282, red), (60, 317, blue),
+                           (60, 323, white)]:
+        if image.getpixel((round(x*dpi/96), round(y*dpi/96))) != expected:
+            raise RuntimeError(f'Paragraph image sizing, fit or wrap mismatch at {(x, y)}')
+
+
 def check_frame_sizing(image, dpi):
     for x, y, color in [(110, 145, 0x336699), (130, 145, 0xffffff),
                         (290, 175, 0x336699), (110, 220, 0x336699),
@@ -207,6 +237,8 @@ def compare(server, case, browsers, preset, backend, binary):
     native_words = words(text_path.read_text(encoding='utf8'))
     if case == 'object-html' and native_words != Counter(child=1, fallback=1, nested=1):
         raise RuntimeError(f'Unexpected object fallback text: {native_words}')
+    if case == 'paragraph-images':
+        check_paragraph_images(native, dpi)
     if case == 'frame-sizing':
         check_frame_sizing(native, dpi)
     if case == 'frame':
