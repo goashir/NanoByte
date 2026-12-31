@@ -24,7 +24,7 @@ OUT = ROOT / 'build' / 'comparison'
 CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media')
 
 
-WIKI = ('wikipedia', 'wiki-en', 'wiki-fa')
+WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
 SITES = WIKI + ('zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
 
 

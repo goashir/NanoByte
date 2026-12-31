@@ -2,6 +2,7 @@ if(options.starts_with(L"--compare=")){
     // Online comparisons use an explicit list of public test documents.
     static constexpr std::pair<std::wstring_view,std::wstring_view> sites[]={
         {L"wikipedia",L"https://www.wikipedia.org/"},
+        {L"wiki-pc",L"https://en.wikipedia.org/wiki/Personal_computer"},
         {L"wiki-en",L"https://en.wikipedia.org/wiki/HTML"},
         {L"wiki-fa",L"https://fa.wikipedia.org/wiki/%D8%A7%DB%8C%D8%B1%D8%A7%D9%86"},
         {L"zoomit",L"https://www.zoomit.ir/"},
