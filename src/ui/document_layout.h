@@ -128,7 +128,7 @@ public:
     bool pointVisible(const Document& doc,DomNodeId id,float x,float y,bool includeSelf=false) const;
     bool hasScrollPositioning() const {return scrollPositioned;}
     void syncPosition(float scrollY);
-    bool scrollContainerAt(const Document& doc,float x,float y,float delta);
+    bool scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal=false);
     void inheritScroll(const Layout& previous);
     const Item* topHit(const Document& doc,float x,float y) const;
     bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;
@@ -147,9 +147,9 @@ private:
     std::vector<FragmentOrigin> lineOrigins;
     std::unordered_map<DomNodeId,size_t> fixedNodes;
     bool scrollPositioned=false;
-    struct ScrollContainer {size_t box;float limit,offset=0;};
+    struct ScrollContainer {size_t box;float minX,maxX,maxY;FragmentOrigin offset;};
     std::vector<ScrollContainer> scrollContainers;
-    std::vector<float> containerOffsets;
+    std::vector<FragmentOrigin> containerOffsets;
     float positionScroll=-1.f;
     void finishPositioning(float flowBottom);
     void buildPaintPasses();

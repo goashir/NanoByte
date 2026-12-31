@@ -73,6 +73,29 @@ web::DomNodeId pressedFormNode=0;
 int pressedFormIndex=-1;
 std::shared_ptr<net::Page> pressedFormPage;
 std::shared_ptr<const web::Document> pressedFormDocument;
+namespace {
+bool scrollDocumentWheel(HWND window,LPARAM location,WPARAM wheel,bool horizontal,float direction){
+    if(dropdown||drag::state.moving||!tabs[active].response)return false;
+    auto doc=tabs[active].response->document;
+    if(!doc||!doc->layout)return false;
+    POINT cursor{GET_X_LPARAM(location),GET_Y_LPARAM(location)};
+    ScreenToClient(window,&cursor);
+    const int top=full?0:header?px(bookmarksBar?128:96):0;
+    if(cursor.y<top)return false;
+    auto& view=tabs[active].viewport;
+    auto& layout=*doc->layout;
+    layout.syncPosition(view.offset/layout.scale);
+    const float delta=direction*GET_WHEEL_DELTA_WPARAM(wheel)*px(88)/(WHEEL_DELTA*layout.scale);
+    if(!layout.scrollContainerAt(*doc,cursor.x/layout.scale,
+        (cursor.y-top+view.offset)/layout.scale,delta,horizontal))return false;
+    RECT region{};
+    GetClientRect(window,&region);
+    region.top=top;
+    doc->renderDirty|=web::PaintDirty;
+    InvalidateRect(window,&region,FALSE);
+    return true;
+}
+}
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     static std::wstring linkStatus;
     static bool trackingLinkStatus=false;
@@ -288,27 +311,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_MOUSEWHEEL:
         if(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
-        if(!dropdown&&tabs[active].response){
-            auto doc=tabs[active].response->document;
-            if(doc&&doc->layout){
-                POINT cursor{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-                ScreenToClient(w,&cursor);
-                const int top=full?0:header?px(bookmarksBar?128:96):0;
-                auto& view=tabs[active].viewport;
-                auto& layout=*doc->layout;
-                layout.syncPosition(view.offset/layout.scale);
-                if(cursor.y>=top&&layout.scrollContainerAt(*doc,cursor.x/layout.scale,
-                    (cursor.y-top+view.offset)/layout.scale,
-                    -float(GET_WHEEL_DELTA_WPARAM(wp))*px(88)/(WHEEL_DELTA*layout.scale))){
-                    RECT region{};
-                    GetClientRect(w,&region);
-                    region.top=top;
-                    doc->renderDirty|=web::PaintDirty;
-                    InvalidateRect(w,&region,FALSE);
-                    return 0;
-                }
-            }
-        }
+        if(scrollDocumentWheel(w,lp,wp,(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT)!=0,-1.f))return 0;
         if(!dropdown&&(internal()>=0||tabs[active].response)&&tabs[active].viewport.limit>0){
             auto& view=tabs[active].viewport;
             // Precision wheels and touchpads send fractions of a detent.
@@ -335,6 +338,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         [[fallthrough]];
     case WM_MOUSEHWHEEL:{
         if(drag::state.moving) return 0;
+        if(msg==WM_MOUSEHWHEEL&&scrollDocumentWheel(w,lp,wp,true,1.f))return 0;
         POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(w,&p);
         if(dropdown&&p.y>=px(96)){
