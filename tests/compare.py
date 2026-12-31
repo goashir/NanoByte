@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -41,6 +41,15 @@ class Handler(Site):
                     <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
                     <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
                     <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'frame':
+                page = b'''<!doctype html><style>
+                    body{margin:0} iframe{display:block;border:none}
+                    div{height:30px;background:#cc8844}
+                </style><iframe width="180" height="70" sandbox srcdoc="
+                    <style>body{margin:0}div{background:red;height:110px}
+                    @media (max-width:200px){div{background:#336699}}</style>
+                    <div>Child<script>HiddenScript</script></div>">Fallback</iframe>
+                    <div>Parent</div>'''
             elif self.server.case == 'gauges':
                 page = b'''<!doctype html><style>
                     body{margin:0}progress,meter{display:block;width:100px;height:20px}
@@ -157,6 +166,12 @@ def compare(server, case, browsers, preset, backend, binary):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
+    if case == 'frame':
+        if native_words != Counter(child=1, parent=1):
+            raise RuntimeError(f'Unexpected frame text: {native_words}')
+        for x, y, color in [(95,45,0x336699), (185,45,0xffffff), (95,85,0xcc8844), (95,105,0xffffff)]:
+            if native.getpixel((round(x*dpi/96), round(y*dpi/96))) != tuple(color.to_bytes(3, 'big')):
+                raise RuntimeError(f'Frame clip or cascade mismatch at {(x, y)}')
     if case == 'gauges':
         if native_words:
             raise RuntimeError('Gauge fallback text must be hidden')

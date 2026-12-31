@@ -300,6 +300,14 @@ class Site(http.server.BaseHTTPRequestHandler):
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'
                     b'padding:12px;border:2px solid red}</style><article>Box</article>')
+        elif self.path == '/frame':
+            body = (b'<title>Outer</title><iframe sandbox src="/ignored" srcdoc="'
+                    b'<title>Child</title><link rel=stylesheet href=/ignored.css>'
+                    b'<style>p{background-image:url(/ignored.png)}</style>'
+                    b'<p><a id=inner href=/ignored>ChildLink</a></p>'
+                    b'<form action=/ignored><input name=q value=child></form>'
+                    b'<img src=/ignored.jpg><script>ScriptText</script>"></iframe>'
+                    b'<a href=/sizing>OuterLink</a>')
         elif self.path == '/colors':
             body = (b'<form method=post action="/submit"><input type=color name=c value="#AB35Fe">'
                     b'<input type=color name=bad value=red><input type=color name=off disabled>'

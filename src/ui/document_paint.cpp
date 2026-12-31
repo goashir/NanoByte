@@ -884,7 +884,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             float edge=rtl?box.x+box.width+7.f:box.x-7.f;
             const float markerWidth=std::max(40.f,float(marker.size())*style.size);
             const auto rect=D2D1::RectF(rtl?edge:edge-markerWidth,top,rtl?edge+markerWidth:edge,bottom);
-            PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
+            PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId?style.domNodeId:style.parentDomNodeId,!style.domNodeId));
             maskBox(ancestorClip,style);
             if(drawMarkerImage(style,rtl?edge:edge-style.size,top))continue;
             if(marker.empty()||marker.size()>markerTextLimit)continue;
@@ -1072,7 +1072,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             const auto& style=*cell.style;
             const auto border=unsigned(style.border);
             if(!style.visible||!border||cell.y+cell.height+border*.5f<first||cell.y-border*.5f>last)continue;
-            const auto clip=clipBounds(doc,style.domNodeId,false);
+            const auto clip=clipBounds(doc,style.domNodeId?style.domNodeId:style.parentDomNodeId,!style.domNodeId);
             auto add=[&](bool vertical,bool preferred,float axis,float start,float end){
                 if(clip){
                     const float clipMin=vertical?clip->left:clip->top,clipMax=vertical?clip->right:clip->bottom;
@@ -1137,7 +1137,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
         const auto& box=boxes[scroll.box];
         const auto& style=*box.style;
         if(box.y+box.height<first||box.y>last)return;
-        PaintClip clip(target,clipBounds(doc,style.domNodeId,false));
+        PaintClip clip(target,clipBounds(doc,style.domNodeId?style.domNodeId:style.parentDomNodeId,!style.domNodeId));
         for(bool horizontal:{false,true}){
             const auto bar=scrollbarGeometry(scroll,horizontal);
             if(!bar)continue;

@@ -263,6 +263,23 @@ if(options.starts_with(L"--markup=")){
     DispatchMessageW(&task);
     disclosure->events().remove(listener);
     if(toggles!=1||PeekMessageW(&task,w,WM_APP+48,WM_APP+48,PM_REMOVE))return 225;
+    navigate(w,base+L"/frame");
+    {
+        auto framed=wait();
+        if(!framed||framed->title!=L"Outer"||framed->meta.limited||framed->meta.pendingStyles)return 247;
+        bool child=false,outer=false;
+        for(const auto& item:framed->items){
+            if(item.image.length||item.backgroundImage.length||item.control!=web::Control::None||
+               item.formId||item.formAction.length||item.elementId.length)return 248;
+            if(item.link.length&&framed->read(item.link)!=base+L"/sizing")return 249;
+            if(item.kind!=web::Kind::Text)continue;
+            auto run=framed->read(item.text);
+            if(run==L"ChildLink")child=!item.domNodeId&&!item.link.length&&!item.pointerTarget();
+            if(run==L"OuterLink")outer=item.domNodeId&&item.link.length;
+            if(run==L"ScriptText")return 250;
+        }
+        if(!child||!outer)return 251;
+    }
     navigate(w,base+L"/colors");
     {
         auto page=wait();

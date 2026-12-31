@@ -706,7 +706,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
         "div","p","pre","ul","ol","li","dl","dt","dd","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address","hgroup","menu","dialog","search"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
-    if(tag=="img"||tag=="svg"||tag=="video"){
+    if(tag=="img"||tag=="svg"||tag=="video"||tag=="iframe"){
         if(tag=="video")item.objectFit=ObjectFit::Contain;
         result.block=false;
         auto dimension=[&](Name key){
@@ -721,6 +721,13 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         };
         item.width=dimension("width");
         item.height=dimension("height");
+        if(tag=="iframe"){
+            result.block=item.inlineBlock=true;
+            if(item.width.unit==SizeUnit::Auto)item.width={300,SizeUnit::Pixels};
+            if(item.height.unit==SizeUnit::Auto)item.height={150,SizeUnit::Pixels};
+            item.border=attr(e,"frameborder")=="0"?0:2;
+            item.borderColor=0xff858585;
+        }
     }
     if(tag=="col"||tag=="colgroup"){
         auto raw=trim(attr(e,"width"));

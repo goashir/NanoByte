@@ -75,6 +75,9 @@ struct Tree {
     std::vector<std::uint8_t> domRecorded;
     MediaViewport viewport;
     size_t svgRemaining=96u<<10;
+    size_t frameBytes=512u<<10;
+    unsigned frameCount=0;
+    bool embedded=false;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false,targetFound=false,defaultBlank=false;
     Name icon;
@@ -340,6 +343,60 @@ struct Tree {
         return style;
     }
 
+    void staticFrame(Name source,const Item& host){
+        if(embedded||source.empty()||source.size()>frameBytes||frameCount>=16)return;
+        frameBytes-=source.size();
+        ++frameCount;
+        auto destroy=[](lxb_html_document_t* d){
+            lxb_style_destroy(d);
+            lxb_html_document_destroy(d);
+        };
+        std::unique_ptr<lxb_html_document_t,decltype(destroy)> child(lxb_html_document_create(),destroy);
+        if(!child)return;
+        lxb_html_document_scripting_set(child.get(),false);
+        if(lxb_style_init(child.get())||lxb_html_document_parse(child.get(),bytes(source),source.size()))return;
+        auto root=lxb_dom_document_element(&child->dom_document);
+        if(!root)return;
+        auto dimension=[](BoxLength size,double parent,double fallback){
+            if(size.unit==SizeUnit::Pixels)return double(size.value);
+            if(size.unit==SizeUnit::Percent)return parent*size.value/100.;
+            return fallback;
+        };
+        MediaViewport view{dimension(host.width,viewport.width,300),dimension(host.height,viewport.height,150),viewport.density};
+        auto& packet=writer.out;
+        const auto saved=packet.meta;
+        std::unordered_map<const lxb_dom_node_t*,std::uint32_t> ids;
+        std::uint32_t next=1;
+        Tree frame(packet,urls.source,view,ids,next);
+        frame.embedded=true;
+        frame.writer.resolveUrl={};
+        frame.writer.indexSheets(child.get(),{});
+        frame.indexDomAndForms(lxb_dom_interface_node(&child->dom_document));
+        frame.walk(lxb_dom_interface_node(root),Item{},0);
+        // Keep only inert display records. Child DOM IDs, form owners and URL
+        // references must never be treated as part of the outer document.
+        if(packet.meta.limited||packet.meta.count+1>=itemLimit){
+            packet.meta=saved;
+            return;
+        }
+        packet.meta.domCount=saved.domCount;
+        packet.meta.fontCount=saved.fontCount;
+        for(auto i=saved.count;i<packet.meta.count;++i){
+            auto& part=packet.items[i];
+            part.domNodeId=part.linkId=part.formId=part.implicitLabel=0;
+            part.parentDomNodeId=host.domNodeId;
+            part.name=part.elementId=part.labelFor=part.link=part.formAction={};
+            part.image=part.backgroundImage=part.listStyleImage={};
+            part.pointerEvents=part.hasTabIndex=part.textSelectable=part.namedAnchor=false;
+            part.value=part.optionValue=part.placeholder={};
+            part.controlId=part.selectionGroup=0;
+            part.control=Control::None;
+            part.fileInput=part.summaryElement=part.detailsElement=part.dialogElement=false;
+            part.position={};
+            part.visible=part.visible&&host.visible;
+        }
+    }
+
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false,
               const Style* precomputed=nullptr){
         auto& m=writer.out.meta;
@@ -366,7 +423,7 @@ struct Tree {
             return;
         }
         if(name=="script"||name=="style"||name=="template"||name=="title"||
-           name=="link"||name=="base"||name=="meta"||name=="iframe")return;
+           name=="link"||name=="base"||name=="meta"||(embedded&&name=="iframe"))return;
         auto style=precomputed?*precomputed:computeStyle(e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
@@ -409,6 +466,11 @@ struct Tree {
         }
         auto elementId=attr(e,"id");
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
+        if(name=="iframe"){
+            if(!style.block)item.inlineBlock=true;
+            style.block=true;
+            item.overflowX=item.overflowY=lower(attr(e,"scrolling"))=="no"?OverflowMode::Hidden:OverflowMode::Auto;
+        }
         item.dialogElement=name=="dialog";
         if(name=="details"){
             item.detailsElement=true;
@@ -694,7 +756,9 @@ struct Tree {
                 if(text.text.length)writer.emit(text);
             }
         }
-        if(name=="select"){
+        if(name=="iframe"){
+            staticFrame(attr(e,"srcdoc"),item);
+        }else if(name=="select"){
             std::vector<std::pair<lxb_dom_node_t*,bool>> options;
             for(auto child=node->first_child;child;child=child->next){
                 if(child->type!=LXB_DOM_NODE_TYPE_ELEMENT)continue;
