@@ -7,7 +7,7 @@ namespace {
 bool equivalentItem(const Document& oldDoc,const Item& oldItem,
                     const Document& doc,const Item& item){
     constexpr Span Item::* fields[]={
-        &Item::font,&Item::fontList,&Item::link,&Item::text,&Item::marker,&Item::name,&Item::placeholder,
+        &Item::directionName,&Item::font,&Item::fontList,&Item::link,&Item::text,&Item::marker,&Item::name,&Item::placeholder,
         &Item::optionValue,&Item::value,&Item::formAction,&Item::elementId,&Item::labelFor,
         &Item::minValue,&Item::maxValue,&Item::stepValue,&Item::image,&Item::imageAlt,
         &Item::backgroundImage,&Item::listStyleImage

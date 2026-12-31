@@ -394,7 +394,7 @@ struct Tree {
             auto& part=packet.items[i];
             part.domNodeId=part.linkId=part.formId=part.implicitLabel=0;
             part.parentDomNodeId=host.domNodeId;
-            part.name=part.elementId=part.labelFor=part.link=part.formAction={};
+            part.directionName=part.name=part.elementId=part.labelFor=part.link=part.formAction={};
             part.image=part.backgroundImage=part.listStyleImage={};
             part.pointerEvents=part.hasTabIndex=part.textSelectable=part.namedAnchor=false;
             part.value=part.optionValue=part.placeholder={};
@@ -672,10 +672,15 @@ struct Tree {
                 item.value=writer.put(wide(attr(e,"value")));
             }
             auto type=lower(attr(e,"type"));
-            if(type.empty()||type=="submit")item.flags|=Submit;
-            else if(type=="reset")item.flags|=Reset;
+            if(type=="reset")item.flags|=Reset;
+            else if(type=="submit"||(type!="button"&&
+                    !lxb_dom_element_has_attribute(e,bytes("command"),7)&&
+                    !lxb_dom_element_has_attribute(e,bytes("commandfor"),10)))item.flags|=Submit;
         }
         if(item.control!=Control::None){
+            if(item.control==Control::TextArea||item.control==Control::Hidden||
+               (item.control==Control::Text&&item.textType!=TextType::Number&&!temporal(item.textType)))
+                item.directionName=writer.put(wide(attr(e,"dirname")));
             if(lxb_dom_element_has_attribute(e,bytes("disabled"),8)||disabledByFieldset(node))item.flags|=Disabled;
             if(lxb_dom_element_has_attribute(e,bytes("required"),8))item.flags|=Required;
             if(item.control==Control::Button&&(item.flags&Submit)){

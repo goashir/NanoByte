@@ -696,6 +696,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent,bool embedde
     item.labelFor=parent.labelFor;
     item.implicitLabel=parent.implicitLabel;
     auto dir=lower(attr(e,"dir"));
+    // HTML directionality for form data is independent of CSS direction.
+    item.autoFieldDirection=dir=="auto";
+    item.htmlRtl=dir=="rtl"||(dir!="ltr"&&dir!="auto"&&parent.htmlRtl);
+    if(tag=="input"&&dir!="rtl"&&dir!="auto"&&lower(attr(e,"type"))=="tel")item.htmlRtl=false;
     if(dir=="rtl"||dir=="ltr"){
         item.flags&=~AutoDirection;
         flag(item,Rtl,dir=="rtl");

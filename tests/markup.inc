@@ -468,6 +468,27 @@ if(options.starts_with(L"--markup=")){
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);
     if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
+    navigate(w,base+L"/form-direction");
+    {
+        auto page=wait();
+        if(!page)return 284;
+        int submit=-1;
+        web::DomNodeId field=0;
+        for(size_t i=0;i<page->items.size();++i){
+            const auto& item=page->items[i];
+            if(item.kind!=web::Kind::Open)continue;
+            if(page->read(item.name)==L"a")field=item.domNodeId;
+            if(item.control==web::Control::Button){submit=int(i);break;}
+        }
+        extern bool buildFormRequest(const web::Document&,int,std::wstring&,std::wstring&,std::string&);
+        std::wstring url,method;
+        std::string body;
+        if(!field||submit<0||!buildFormRequest(*page,submit,url,method,body)||
+           method!=L"POST"||url!=base+L"/submit"||
+           body!="a=123+%D8%B3&a.dir=rtl&b=&b.dir=rtl&c=123+Hello&c.dir=ltr&t=42&t.dir=ltr&n=2&go=first")return 285;
+        page->formValues[field]=L"Hello";
+        if(!buildFormRequest(*page,submit,url,method,body)||!body.starts_with("a=Hello&a.dir=ltr&"))return 286;
+    }
     navigate(w,base+L"/textarea-values");
     {
         auto page=wait();

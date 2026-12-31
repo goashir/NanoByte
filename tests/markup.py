@@ -173,6 +173,15 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<input name=t type=time min=22:00 max=02:00 step=900 value=23:30>'
                     b'<input name=l type=datetime-local step=0.001 value="2024-03-01 09:00:00.120">'
                     b'</form>')
+        elif self.path == '/form-direction':
+            body = (b'<form action="/original" dir=rtl>'
+                    b'<input name=a dirname=a.dir value="123 &#1587;" dir=auto>'
+                    b'<input name=b style="direction:ltr" dirname=b.dir>'
+                    b'<textarea name=c dirname=c.dir dir=auto>123 Hello</textarea>'
+                    b'<input type=tel name=t dirname=t.dir value=42>'
+                    b'<input type=number name=n dirname=n.dir value=2>'
+                    b'<button name=go value=first type=invalid formmethod=post formaction="/submit">Send</button>'
+                    b'<button name=go value=second>Next</button></form>')
         elif self.path == '/textarea-values':
             body = b'<form method=post action="/submit"><textarea name=raw style="white-space:normal">  a  b&#13;c&#13;&#10;d  </textarea><textarea name=off wrap=off>\nx  y&amp;z</textarea><textarea name=short maxlength=3>a&#10;b</textarea><button>Send</button></form>'
         elif self.path == '/select-required':

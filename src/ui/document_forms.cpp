@@ -1,3 +1,4 @@
+#include "../engine/text_direction.h"
 #include "../engine/html_select.h"
 #include "../engine/html_radio.h"
 #include "document_forms.h"
@@ -412,6 +413,10 @@ static bool formRequestAt(const web::Document& doc,int submitIndex,std::wstring&
         }
         if(hidden&&CompareStringOrdinal(doc.read(field.name).data(),int(field.name.length),L"_charset_",9,TRUE)==CSTR_EQUAL)value=L"UTF-8";
         if(!appendPair(doc.read(field.name),value))return false;
+        if(auto direction=doc.read(field.directionName);!direction.empty()){
+            const bool rtl=field.autoFieldDirection?web::firstStrongRtl(value,false):field.htmlRtl;
+            if(!appendPair(direction,rtl?L"rtl":L"ltr"))return false;
+        }
     }
     if(!boundary.empty()){
         body+="--"+boundary+"--\r\n";

@@ -1,3 +1,4 @@
+#include "../engine/text_direction.h"
 #include "../engine/html_select.h"
 #include "document_layout.h"
 #include "document_graphics.h"
@@ -221,19 +222,6 @@ bool canCollapseSibling(const Item& item){
         !item.image.length&&!item.imageAlt.length;
 }
 
-bool firstStrongRtl(std::wstring_view text,bool inherited){
-    WORD types[128];
-    while(!text.empty()){
-        int n=int(std::min<size_t>(text.size(),std::size(types)));
-        if(!GetStringTypeW(CT_CTYPE2,text.data(),n,types))break;
-        for(int i=0;i<n;++i){
-            if(types[i]==C2_RIGHTTOLEFT)return true;
-            if(types[i]==C2_LEFTTORIGHT)return false;
-        }
-        text.remove_prefix(n);
-    }
-    return inherited;
-}
 std::wstring mapCase(std::wstring_view text,DWORD flags){
     if(text.empty()||text.size()>INT_MAX)return std::wstring(text);
     constexpr DWORD casing=LCMAP_LINGUISTIC_CASING;
