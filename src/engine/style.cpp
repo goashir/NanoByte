@@ -706,14 +706,18 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
         "div","p","pre","ul","ol","li","dl","dt","dd","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address","hgroup","menu","dialog","search"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
-    if(tag=="img"||tag=="svg"){
+    if(tag=="img"||tag=="svg"||tag=="video"){
+        if(tag=="video")item.objectFit=ObjectFit::Contain;
         result.block=false;
         auto dimension=[&](Name key){
-            auto raw=attr(e,key);
+            auto raw=trim(attr(e,key));
+            const bool percent=raw.ends_with('%');
+            if(percent)raw.remove_suffix(1);
+            if(raw.empty())return BoxLength{};
             unsigned value=0;
             auto [end,error]=std::from_chars(raw.data(),raw.data()+raw.size(),value);
             return error==std::errc{}&&end==raw.data()+raw.size()&&value<=8192?
-                BoxLength{float(value),SizeUnit::Pixels}:BoxLength{};
+                BoxLength{float(value),percent?SizeUnit::Percent:SizeUnit::Pixels}:BoxLength{};
         };
         item.width=dimension("width");
         item.height=dimension("height");

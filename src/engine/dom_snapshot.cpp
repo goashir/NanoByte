@@ -182,7 +182,7 @@ struct Tree {
                 }
             }
             if(name=="head"||name=="script"||name=="style"||name=="template"||
-               name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")
+               name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe")
                 childFormsAllowed=false;
             if(name=="form"&&formsAllowed){
                 auto id=++forms;
@@ -361,7 +361,7 @@ struct Tree {
             return;
         }
         if(name=="script"||name=="style"||name=="template"||name=="title"||
-           name=="link"||name=="base"||name=="meta"||name=="iframe"||name=="object")return;
+           name=="link"||name=="base"||name=="meta"||name=="iframe")return;
         auto style=precomputed?*precomputed:computeStyle(e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
@@ -623,6 +623,14 @@ struct Tree {
             item.image=writer.putUrl(source);
             item.imageAlt=writer.put(wide(attr(e,"aria-label")));
         }
+        // Use the ordinary image loader for video posters. Without playback,
+        // keep fallback children when no usable poster was supplied.
+        if(name=="video"){
+            auto poster=urls.target(attr(e,"poster"));
+            if(auto fragment=poster.find(L'#');fragment!=poster.npos)poster.resize(fragment);
+            if(!poster.empty())item.image=writer.putUrl(poster);
+        }
+        const bool hasPoster=name=="video"&&item.image.length;
         if(name=="img"){
             auto fallback=urls.target(attr(e,"src"));
             auto source=urls.target(responsiveSource(node,viewport));
@@ -633,7 +641,7 @@ struct Tree {
             item.imageAlt=writer.put(wide(attr(e,"alt")));
             item.lazyImage=lower(attr(e,"loading"))=="lazy";
         }
-        if((name=="img"||name=="svg")&&!style.block){
+        if((name=="img"||name=="svg"||hasPoster)&&!style.block){
             if(space&&!atStart){Item gap=parent;gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);gap.text=writer.put(L" ");writer.emit(gap);}
             if(item.image.length||item.imageAlt.length){item.kind=Kind::Image;writer.emit(item);}
             atStart=false;space=false;
@@ -727,7 +735,7 @@ struct Tree {
                 writer.emit(visible);
                 atStart=false;space=false;
             }
-        }else if(name!="svg"){
+        }else if(name!="svg"&&!hasPoster){
             lxb_dom_node_t* firstSummary=nullptr;
             if(item.detailsElement&&!m.limited){
                 for(auto child=node->first_child;child;child=child->next)

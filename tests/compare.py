@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -41,6 +41,13 @@ class Handler(Site):
                     <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
                     <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
                     <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'embedded':
+                page = b'''<!doctype html><style>
+                    body{margin:0}main{width:160px}video,img{display:block}
+                </style><main><video width=80 height=80 poster="/styles/Tile.png#preview">
+                    <source src="unused.mp4" type="video/mp4">HiddenPosterText</video>
+                    <img width="50%" height=40 src="/styles/Tile.png">
+                    <object type="application/x-unknown"><b>Fallback</b></object></main>'''
             elif self.server.case == 'nested':
                 page = b'''<!doctype html><style>
                     body{margin:0;background:white}
@@ -144,6 +151,13 @@ def compare(server, case, browsers, preset, backend, binary):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
+    if case == 'embedded':
+        if 'fallback' not in native_words or 'hiddenpostertext' in native_words:
+            raise RuntimeError(f'Unexpected embedded fallback: {native_words}')
+        for x, y in ((40, 40), (75, 100), (90, 100)):
+            green = native.getpixel((round(x*dpi/96), round(y*dpi/96))) == (67, 181, 144)
+            if green != (x < 80):
+                raise RuntimeError(f'Unexpected poster or image dimensions at {(x, y)}')
     if case == 'semantics':
         if not any(rgb == (255, 255, 0) for _, rgb in native.getcolors(native.width * native.height)):
             raise RuntimeError('Missing default mark highlight')
