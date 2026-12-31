@@ -2,6 +2,7 @@
 #include "worker.h"
 #include "web_font.h"
 #include "markup_urls.h"
+#include "inline_svg.h"
 #include "cachelog.h"
 #include "../storage/http_cache.h"
 #include <algorithm>
@@ -590,7 +591,10 @@ void receiveImage(Page& page,const Work& work){
     resource.bypassCache=page.bypassCache;
     resource.cache=page.cache;
     std::stop_callback stop(page.cancel.get_token(),[&]{resource.cancel.request_stop();});
-    receive(resource,work.url,work.priv,work.generation);
+    if(work.url.starts_with(web::markup::inlineSvgPrefix)){
+        resource.mime=L"image/svg+xml";
+        resource.bytes=web::markup::svgPayload(work.url);
+    }else receive(resource,work.url,work.priv,work.generation);
     auto media=lower(resource.mime.substr(0,resource.mime.find_first_of(L"; \t")));
     if(!resource.failed&&(resource.httpStatus==0||resource.httpStatus==200)&&!resource.truncated&&
        !resource.bytes.empty()&&resource.bytes.size()<=web::imageLimit&&
@@ -786,10 +790,11 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
             for(auto reference:{item.lazyImage&&!includeLazy?web::Span{}:item.image,item.backgroundImage,item.markerImage()}){
                 if(!reference.length)continue;
                 auto raw=page->document->read(reference);
-                if(raw.empty()||raw.size()>4096)continue;
+                const bool embedded=raw.starts_with(web::markup::inlineSvgPrefix);
+                if(raw.empty()||raw.size()>(embedded?web::markup::inlineSvgLimit:4096))continue;
                 std::wstring url(raw.substr(0,raw.find(L'#')));
                 if(std::any_of(page->images.begin(),page->images.end(),[&](const auto& image){return image.url==url;}))continue;
-                if(!external(url))continue;
+                if(!embedded&&!external(url))continue;
                 unsigned slot=unsigned(page->images.size());
                 if(page->images.size()>=32){
                     auto stale=std::find_if(page->images.begin(),page->images.end(),[&](const auto& image){

@@ -271,6 +271,11 @@ if(options.starts_with(L"--markup=")){
     if(!compat->images.contains(sprite))return 222;
     const auto& bitmap=compat->images.at(sprite);
     if(!bitmap||bitmap->width!=70||bitmap->height!=420||bitmap->pixels[310*70+12]!=0xffff0000)return 223;
+    for(unsigned n=0;n<200&&compat->images.size()<2;++n){Sleep(10);maintainEngines(w);}
+    if(!std::any_of(compat->images.begin(),compat->images.end(),[](auto& entry){
+        const auto& image=entry.second;
+        return image&&image->width==32&&image->height==24&&image->pixels[20*32+27]==0xff00cc55;
+    }))return 247;
     auto probe=std::find_if(compat->items.begin(),compat->items.end(),[](const auto& item){
         return item.kind==web::Kind::Open&&item.background==0xff123456&&item.width.value==240;
     });

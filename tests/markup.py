@@ -108,6 +108,8 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'html{font-size:62.5%} .probe{font-size:1.5rem;padding:calc(1rem + 2px);'
                     b'margin-left:-.5rem}</style><link rel=stylesheet href=/limit.css><link rel=stylesheet href=/after.css>'
                     b'<body><noscript><p class=probe>fallback</p><img src=/sprite.svg></noscript>'
+                    b'<svg width="32" height="24" viewBox="0 0 16 12" style="color:#00cc55">'
+                    b'<g fill="currentColor"><rect width="16" height="12"/></g><script>hidden</script></svg>'
                     b'<script>hiddenScript()</script></body>')
         elif self.path == '/extras/probe.css':
             mime, body = 'text/css', (b'@charset "UTF-8"; @import "nested/inner.css" screen; @import url(hidden.css) print;'

@@ -1,5 +1,6 @@
 #include <chrono>
 #include "markup_urls.h"
+#include "inline_svg.h"
 #include "css_rules.h"
 #include <lexbor/dom/interface.h>
 #include <lexbor/dom/interfaces/processing_instruction.h>
@@ -70,6 +71,7 @@ struct Tree {
     std::uint32_t& nextDomId;
     std::vector<std::uint8_t> domRecorded;
     MediaViewport viewport;
+    size_t svgRemaining=96u<<10;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false;
     Name icon;
@@ -346,7 +348,7 @@ struct Tree {
             return;
         }
         if(name=="script"||name=="style"||name=="template"||name=="title"||
-           name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
+           name=="link"||name=="base"||name=="meta"||name=="iframe"||name=="object")return;
         auto style=precomputed?*precomputed:computeStyle(e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
@@ -586,6 +588,14 @@ struct Tree {
             }
             if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
         }
+        if(name=="svg"){
+            if(!svgRemaining||node->ns!=LXB_NS_SVG)return;
+            auto source=inlineSvg(e,item.color);
+            if(source.empty()||source.size()>svgRemaining||source.size()>charLimit-m.used)return;
+            svgRemaining-=source.size();
+            item.image=writer.putUrl(source);
+            item.imageAlt=writer.put(wide(attr(e,"aria-label")));
+        }
         if(name=="img"){
             auto fallback=urls.target(attr(e,"src"));
             auto source=urls.target(responsiveSource(node,viewport));
@@ -596,7 +606,7 @@ struct Tree {
             item.imageAlt=writer.put(wide(attr(e,"alt")));
             item.lazyImage=lower(attr(e,"loading"))=="lazy";
         }
-        if(name=="img"&&!style.block){
+        if((name=="img"||name=="svg")&&!style.block){
             if(space&&!atStart){Item gap=parent;gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);gap.text=writer.put(L" ");writer.emit(gap);}
             if(item.image.length||item.imageAlt.length){item.kind=Kind::Image;writer.emit(item);}
             atStart=false;space=false;
@@ -687,7 +697,7 @@ struct Tree {
                 writer.emit(visible);
                 atStart=false;space=false;
             }
-        }else{
+        }else if(name!="svg"){
             lxb_dom_node_t* firstSummary=nullptr;
             if(item.detailsElement&&!m.limited){
                 for(auto child=node->first_child;child;child=child->next)

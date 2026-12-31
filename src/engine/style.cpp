@@ -704,7 +704,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
         "div","p","pre","ul","ol","li","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
-    if(tag=="img"){
+    if(tag=="img"||tag=="svg"){
         result.block=false;
         auto dimension=[&](Name key){
             auto raw=attr(e,key);
