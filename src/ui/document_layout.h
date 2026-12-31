@@ -77,7 +77,7 @@ struct LayoutBlock {
     size_t firstLine=0, endLine=0, characters=0;
     float parentX=0, parentWidth=0, parentHeight=0;
     float entryY=0, exitY=0, bottom=0;
-    bool reusable=false;
+    bool reusable=false,sharedTop=false;
     float incomingMargin=0,outgoingMargin=0;
     std::uint64_t identity=0;
 };

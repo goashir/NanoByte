@@ -38,6 +38,7 @@ struct Frame {
     std::unique_ptr<FlexLayout> flex{};
     std::unique_ptr<GridLayout> grid{};
     std::unique_ptr<SuspendedFlow> inlineFlow{};
+    bool sharedTop=false,shareBottom=false;
 };
 struct TableTracks {
     struct Cell {unsigned column=0;size_t lastRow=0;};
@@ -1281,6 +1282,11 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         }
         return grid.rows.extent;
     };
+    auto normalBlock=[](const Item& item){
+        return canCollapseSibling(item)&&!item.inlineBlock&&!item.position.inlineBox&&
+            !item.flex.container&&!item.grid.container&&!item.clipsOverflow()&&!item.border&&
+            !item.detailsElement&&!item.summaryElement;
+    };
     auto close=[&](size_t endItem){
         if(stack.size()==1)return;
         auto frame=std::move(stack.back());stack.pop_back();
@@ -1310,6 +1316,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 for(auto index:ending->second)boxes[index].height=std::max(boxes[index].height,bottom-boxes[index].y);
                 spanningCellsEndingAt.erase(ending);
             }
+        }
+        if(frame.shareBottom&&frame.previousMargin!=0){
+            y-=frame.previousMargin;
+            frame.bottomMargin=collapseMargins(frame.bottomMargin,frame.previousMargin);
         }
         const float flowedHeight=y-box.y-box.padding[0]-s.border;
         if((s.flags&Table)&&frame.columns&&frame.rowSpacing>0)
@@ -1406,7 +1416,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     }
     // Bound failed comparisons on deeply nested or substantially changed pages.
     size_t comparisons=doc.items.size()*8;
-    auto reuse=[&](size_t index)->size_t{
+    auto reuse=[&](size_t index,bool sharedTop)->size_t{
         if(oldBlocks.empty()||flexDepth||gridDepth||positionDepth||scrollDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
         auto& parent=stack.back();
         if(parent.trackCellContent||parent.columns||(parent.style&&(parent.style->flags&TableRow)))return 0;
@@ -1415,7 +1425,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const size_t oldIndex=candidate->second;
             const auto& block=oldLayout->blocks[oldIndex];
             const size_t count=block.endItem-block.firstItem;
-            if(count>comparisons||count>doc.items.size()-index||block.characters>charLimit-std::min<size_t>(used,charLimit)||
+            if(block.sharedTop!=sharedTop||count>comparisons||count>doc.items.size()-index||block.characters>charLimit-std::min<size_t>(used,charLimit)||
                block.parentX!=parent.x||block.parentWidth!=parent.width||block.parentHeight!=parent.contentHeight||block.incomingMargin!=parent.previousMargin)
                 continue;
             if(!matchesSubtree(*previous,doc,block,index,comparisons))continue;
@@ -1498,7 +1508,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(!inlineBox&&(!detached||stack.back().flex||stack.back().grid))flush();
         if(s.kind==Kind::Close){close(index+1);continue;}
         if(s.kind!=Kind::Open||stack.size()>web::domDepthLimit+2)break;
-        if(auto count=reuse(index)){index+=count-1;continue;}
+        const bool sharedTop=stack.back().sharedTop;
+        stack.back().sharedTop=false;
+        if(auto count=reuse(index,sharedTop)){index+=count-1;continue;}
         auto& parent=stack.back();
         auto* flexSlot=parent.flex?parent.flex->find(index):nullptr;
         auto* gridSlot=parent.grid?parent.grid->find(index):nullptr;
@@ -1618,7 +1630,29 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(remaining>0&&(s.flags&(AutoLeft|AutoRight))){
             if(s.flags&AutoLeft)x+=remaining*((s.flags&AutoRight)?.5f:1.f);
         }else if((parent.style?parent.style->flags:s.flags)&Rtl)x+=remaining;
+        const bool share=parent.style&&!flexSlot&&!gridSlot&&!inlineBox&&normalBlock(s);
+        bool shareTop=share&&!padding[0]&&index+1<doc.items.size()&&
+                      doc.items[index+1].kind==Kind::Open&&normalBlock(doc.items[index+1]);
         float topMargin=margin[0];
+        if(sharedTop){
+            topMargin=0;
+            blocks.back().sharedTop=true;
+        }else if(shareTop){
+            // Adjacent margins form one set. Keep both extrema until the
+            // entire chain has been visited, including negative margins.
+            float positive=std::max(0.f,topMargin),negative=std::min(0.f,topMargin);
+            Frame area{0,dimensions.width,0,nullptr};
+            for(size_t j=index+1;j<doc.items.size()&&j-index<=domDepthLimit;++j){
+                const auto& child=doc.items[j];
+                if(child.kind!=Kind::Open||!normalBlock(child))break;
+                auto inner=measureBox(doc,child,area,width,viewportHeight,false);
+                positive=std::max(positive,inner.margin[0]);
+                negative=std::min(negative,inner.margin[0]);
+                if(inner.padding[0])break;
+                area.width=inner.width;
+            }
+            topMargin=positive+negative;
+        }
         if(!flexSlot&&!gridSlot&&canCollapseSibling(s))
             topMargin=collapseMargins(parent.previousMargin,topMargin)-parent.previousMargin;
         if(!detached&&(s.flags&TableRow)&&parent.columns)topMargin+=parent.rowSpacing;
@@ -1662,6 +1696,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                          dimensions.height,minHeight,dimensions.maxHeight,dimensions.verticalEdges,tracks,rtl,y,y});
         stack.back().firstCharacter=used;
         stack.back().bottomMargin=margin[2];
+        stack.back().sharedTop=shareTop;
+        stack.back().shareBottom=share&&!padding[2]&&dimensions.height<0&&minHeight==0;
         auto& frame=stack.back();
         // Table rows share their table's fixed track widths, including across row groups.
         const auto& enclosing=stack[stack.size()-2];
