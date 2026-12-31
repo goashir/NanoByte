@@ -1,5 +1,6 @@
 #include <bit>
 #include "worker.h"
+#include "style_limits.h"
 #include "engine.h"
 #include <windows.h>
 #include <psapi.h>
@@ -132,7 +133,7 @@ struct Process final : Worker {
         if(!InterlockedCompareExchange(&data->ready,0,0))return false;
         auto& packet=data->output;
         Meta meta=packet.meta;
-        if(meta.count>itemLimit||meta.used>charLimit||meta.pendingStyles>sheetLimit||meta.styleRound>=sheetLimit||meta.styleBytesLeft>stylesheetBudget||meta.domCount>domNodeLimit||meta.fontCount>fontFaceLimit){
+        if(meta.count>itemLimit||meta.used>charLimit||meta.pendingStyles>sheetLimit||meta.styleRound>=sheetSourceLimit||meta.styleBytesLeft>stylesheetBudget||meta.domCount>domNodeLimit||meta.fontCount>fontFaceLimit){
             TerminateProcess(process,6);
             return false;
         }

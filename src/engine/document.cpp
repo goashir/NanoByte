@@ -1,5 +1,6 @@
 #include "markup_urls.h"
 #include "css_imports.h"
+#include "style_limits.h"
 #include "script.h"
 #include <lexbor/dom/interface.h>
 #include <lexbor/html/encoding.h>
@@ -77,7 +78,7 @@ struct Parser::State {
         size_t index;
         std::wstring href;
         std::vector<std::string> media;
-        size_t parent=sheetLimit;
+        size_t parent=sheetSourceLimit;
         std::string source{};
     };
     unsigned pendingStart=0,styleRound=0,styleBytesLeft=stylesheetBudget;
@@ -107,8 +108,17 @@ struct Parser::State {
             if(auto base=urls.resolve(href,urls.origin)){urls.base=base;break;}
         }
         size_t index=0;
-        for(auto node=head->first_child;node&&links.size()<sheetLimit;node=node->next){
-            if(node->local_name==LXB_TAG_STYLE&&node->ns==LXB_NS_HTML&&lxb_html_interface_style(node)->stylesheet){
+        auto root=lxb_dom_interface_node(doc);
+        auto next=[root](lxb_dom_node_t* node)->lxb_dom_node_t*{
+            if(node->first_child)return node->first_child;
+            while(node!=root&&!node->next)node=node->parent;
+            return node==root?nullptr:node->next;
+        };
+        unsigned visited=0;
+        for(auto node=root->first_child;node&&links.size()<sheetSourceLimit&&visited++<domNodeLimit;node=next(node)){
+            if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT||node->ns!=LXB_NS_HTML)continue;
+
+            if(node->local_name==LXB_TAG_STYLE&&lxb_html_interface_style(node)->stylesheet){
                 auto owner=lower(attr(lxb_dom_interface_element(node),"media"));
                 if(owner.size()>4096){++index;continue;}
                 std::string source;
@@ -119,7 +129,7 @@ struct Parser::State {
                 leadingImports(source,[&](Name ref,Name media){
                     auto href=urls.target(ref);
                     if(!href.empty())links.push_back({index,std::move(href),{owner,lower(media)}});
-                    return links.size()<sheetLimit;
+                    return links.size()<sheetSourceLimit;
                 });
                 ++index;
             }
@@ -134,8 +144,8 @@ struct Parser::State {
         }
     }
     void cascade(const Sheets& sheets){
-        if(!links.empty())links.reserve(sheetLimit);
-        const size_t end=links.size();
+        if(!links.empty())links.reserve(sheetSourceLimit);
+        const size_t end=std::min<size_t>(links.size(),pendingStart+sheetLimit);
         for(size_t i=pendingStart;i<end;++i){
             auto& payload=sheets[i-pendingStart];
             if(payload.bytes.size()>styleBytesLeft)break;
@@ -148,22 +158,22 @@ struct Parser::State {
         }
         // Discover the next wave only after accounting for all of this wave.
         // Never allow an imported sheet to reset the transfer budget.
-        for(size_t i=pendingStart;i<end&&styleBytesLeft&&links.size()<sheetLimit;++i){
+        for(size_t i=pendingStart;i<end&&styleBytesLeft&&links.size()<sheetSourceLimit;++i){
             if(links[i].source.find('@')==std::string::npos)continue;
             Urls urls(utf8(links[i].href));
             leadingImports(links[i].source,[&](Name ref,Name media){
                 auto href=urls.target(ref);
                 if(href.empty())return true;
                 if(auto hash=href.find(L'#');hash!=href.npos)href.resize(hash);
-                for(size_t ancestor=i;ancestor!=sheetLimit;ancestor=links[ancestor].parent)
+                for(size_t ancestor=i;ancestor!=sheetSourceLimit;ancestor=links[ancestor].parent)
                     if(href==links[ancestor].href)return true;
                 auto conditions=links[i].media;
                 if(!media.empty())conditions.push_back(lower(media));
                 links.push_back({links[i].index,std::move(href),std::move(conditions),i});
-                return links.size()<sheetLimit;
+                return links.size()<sheetSourceLimit;
             });
         }
-        if(end<links.size()){
+        if(styleBytesLeft&&end<links.size()){
             pendingStart=unsigned(end);
             ++styleRound;
             return;
@@ -184,7 +194,7 @@ struct Parser::State {
             if(lexbor_array_insert(css->stylesheets,position,sheet))throw std::bad_alloc();
             ++inserted;
         };
-        for(size_t i=0;i<links.size();++i)if(links[i].parent==sheetLimit)insert(insert,i);
+        for(size_t i=0;i<links.size();++i)if(links[i].parent==sheetSourceLimit)insert(insert,i);
         pendingStart=0;
         links.clear();
         if(lxb_html_document_done_cb(doc))throw std::runtime_error("CSS cascade failed");
@@ -300,7 +310,7 @@ void Parser::snapshot(Packet& output){
     output.meta.complete=state->complete;
     Writer writer{output};
     output.meta.encoding=writer.put(wide(reinterpret_cast<const char*>(state->encoding->name)));
-    output.meta.pendingStyles=unsigned(state->links.size())-state->pendingStart;
+    output.meta.pendingStyles=std::min(sheetLimit,unsigned(state->links.size())-state->pendingStart);
     output.meta.styleRound=state->styleRound;
     output.meta.styleBytesLeft=state->styleBytesLeft;
     for(unsigned i=0;i<output.meta.pendingStyles;++i)

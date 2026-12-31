@@ -124,6 +124,14 @@ class Site(http.server.BaseHTTPRequestHandler):
             mime, body = 'text/css', b' ' * (6 * 1024 * 1024 - len(rule)) + rule
         elif self.path == '/after.css':
             mime, body = 'text/css', b'p.probe{width:240px}'
+        elif self.path == '/body-styles':
+            body = (b'<head>'+b'<link rel=stylesheet href=/head-rule.css>'*16+
+                    b'</head><body><main><style>.test{width:120px}</style>'
+                    b'<link rel=stylesheet href=/body-rule.css><div class=test>late</div></main></body>')
+        elif self.path == '/head-rule.css':
+            mime, body = 'text/css', b'.test{width:50px;color:#987654}'
+        elif self.path == '/body-rule.css':
+            mime, body = 'text/css', b'.test{width:213px}'
         elif self.path == '/table':
             body = ('<html dir=rtl lang=fa><style>'
                     'body{margin:24px} table{width:480px} th,td{border:1px solid #816bad;padding:8px}'
@@ -350,6 +358,7 @@ if __name__ == '__main__':
                 assert hits['/docs/base.css'] == hits['/last.css'] == hits['/large'] == 1
                 assert hits['/extras/probe.css'] == 1 and not hits['/ignored.css']
                 assert hits['/extras/nested/inner.css'] == hits['/extras/nested/final.css'] == 1
+                assert hits['/head-rule.css'] == hits['/body-rule.css'] == 1
                 assert hits['/responsive'] == hits['/responsive.css'] == 1
                 assert hits['/styles/final.css'] == 1 and not hits['/Tile.png'] and hits['/foreign.css'] == 1
                 print(backend, 'sandboxed HTML, CSS, streaming, favicon, RTL, links and cache checks passed')

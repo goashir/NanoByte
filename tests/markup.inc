@@ -283,6 +283,11 @@ if(options.starts_with(L"--markup=")){
     if(!std::any_of(compatLayout.boxes.begin(),compatLayout.boxes.end(),[&](const auto& box){
         return box.style==&*probe&&box.width==240+2*(12+3);
     }))return 182;
+    navigate(w,base+L"/body-styles");
+    auto late=wait();
+    if(!late||!std::any_of(late->items.begin(),late->items.end(),[](auto& item){
+        return item.kind==web::Kind::Open&&item.width.value==213&&item.color==0xff987654;
+    }))return 246;
     navigate(w,base+L"/table");
     auto table=wait();
     extern bool checkTableLayout(const web::Document&);
