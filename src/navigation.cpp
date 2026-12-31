@@ -197,7 +197,7 @@ void trim(HWND w,bool reserve){
         if(i!=active&&(t.worker||t.preview.capacity())) victims.push_back(i);
     }
     net::adapt(total);
-    bool pressure=total>=(960ull<<20);
+    bool pressure=total>=(net::pressureMiB<<20);
     if(pressure)browser().events.emit({EventType::Pressure,0});
     if(!pressure&&live+reserve<=6&&cache<=(16ull<<20)) return;
     auto rank=[](const Tab& t){return std::tuple(t.pinned||t.showSound,bool(t.load),t.used);};

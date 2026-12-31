@@ -316,7 +316,7 @@ if(options.starts_with(L"--soak=")){
         if(!GetProcessHandleCount(self,&handles)||!GetProcessMemoryInfo(self,(PROCESS_MEMORY_COUNTERS*)&mem,sizeof(mem))) return 150;
         auto elapsed=GetTickCount64()-start;
         out<<elapsed<<','<<handles<<','<<gdi<<','<<user<<','<<mem.PrivateUsage<<','<<mem.WorkingSetSize<<','<<child<<std::endl;
-        if(!out||mem.PrivateUsage+child>(1024ull<<20)) return 151;
+        if(!out||mem.PrivateUsage+child>(net::windowBudgetMiB<<20)) return 151;
         if(i==5){initialHandles=handles;initialGdi=gdi;initialUser=user;initialPrivate=mem.PrivateUsage;}
         if(i>5&&(handles>initialHandles+16||gdi>initialGdi+8||user>initialUser+8||mem.PrivateUsage>initialPrivate+(16ull<<20))) return 152;
         if(elapsed>=1000ull*seconds) break;

@@ -145,7 +145,7 @@ bool split(const std::wstring& url,URL_COMPONENTS& u){
 void diskPath(std::wstring path){service().disk.open(path);}
 void adapt(size_t committed){
     auto mib=committed>>20;
-    size_t limit=mib>=960?0:mib>=896?4:mib>=768?16:mib>=512?32:64;
+    size_t limit=mib>=pressureMiB?0:mib>=windowBudgetMiB*7/8?4:mib>=windowBudgetMiB*3/4?16:mib>=windowBudgetMiB/2?32:64;
     auto& s=service();std::lock_guard lock(s.guard);
     for(auto& c:s.contexts){c.cache.resize(limit<<20);c.fonts.resize(std::min<size_t>(16,limit)<<20);}
 }

@@ -12,6 +12,8 @@
 #include <cstdint>
 namespace web {class Worker;struct Document;struct ImageData;struct WebFont;}
 namespace net {
+inline constexpr auto windowBudgetMiB=2048ull;
+inline constexpr auto pressureMiB=windowBudgetMiB*15/16;
 enum class Backend { Curl, WinHttp };
 Backend backend();
 void setBackend(Backend);
