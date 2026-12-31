@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins')
 
 
 SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
@@ -30,19 +30,29 @@ SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'no
 class Handler(Site):
     def do_GET(self):
         if self.path == '/fixture':
-            if self.server.case == 'rounded':
+            if self.server.case == 'nested':
+                page = b'''<!doctype html><style>
+                    body{margin:0;background:white}
+                    main{display:grid;grid-template-columns:160px 1fr;gap:16px;padding:12px}
+                    section{display:flex;align-items:center;gap:12px;height:120px}
+                    div{height:60px;background:#336699;flex:1}
+                    div+div{height:80px;background:#cc8844;flex:2}
+                    @media(max-width:600px){main{grid-template-columns:1fr}aside{display:none}}
+                </style><main><aside></aside><section><div></div><div></div></section></main>'''
+            elif self.server.case == 'margins':
+                page = b'''<!doctype html><style>
+                    body{margin:8px;background:white}
+                    main{margin:16px 0}
+                    div{height:40px;margin:32px 0 24px;background:#336699}
+                    section{height:40px;margin-top:12px;background:#cc8844}
+                </style><main><div></div></main><section></section>'''
+            elif self.server.case == 'rounded':
                 page = b'''<!doctype html><style>
                     body{margin:0;background:white}
                     main{width:160px;height:120px;overflow:hidden;border-radius:32px}
                     div{height:160px;background-color:#336699}
                 </style><main><div></div></main>'''
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html')
-                self.send_header('Content-Length', str(len(page)))
-                self.end_headers()
-                self.wfile.write(page)
-                return
-            if self.server.case == 'rtl-grid':
+            elif self.server.case == 'rtl-grid':
                 page = b'''<!doctype html><meta charset="utf-8"><style>
                     body{margin:0;background:white}
                     main{direction:rtl;display:grid;grid-template-columns:1fr 2fr;gap:12px}
@@ -50,23 +60,19 @@ class Handler(Site):
                     div+div{background-color:#cc8844}
                     @media(max-width:600px){main{grid-template-columns:1fr}}
                 </style><main><div></div><div></div></main>'''
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html')
-                self.send_header('Content-Length', str(len(page)))
-                self.end_headers()
-                self.wfile.write(page)
-                return
-            if self.server.case == 'control':
+            elif self.server.case == 'control':
                 page = (b'<!doctype html><style>body{margin:0;background-color:white}'
                         b'div{width:128px;height:80px;background-color:#336699}</style>'
                         b'<noscript><div></div></noscript><script>document.body.remove()</script>')
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html')
-                self.send_header('Content-Length', str(len(page)))
-                self.end_headers()
-                self.wfile.write(page)
-                return
-            self.path = '/' + self.server.case
+            else:
+                self.path = '/' + self.server.case
+                return super().do_GET()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Content-Length', str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         super().do_GET()
 
 
@@ -116,7 +122,7 @@ def compare(server, case, browsers, preset, backend, binary):
             if native.getpixel((round(x*dpi/96), round(y*dpi/96))) != tuple(color.to_bytes(3, 'big')):
                 raise RuntimeError('Rounded overflow clip mismatch')
     result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)
-    if case == 'rtl-grid':
+    if case in ('rtl-grid', 'nested', 'margins'):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
@@ -161,7 +167,7 @@ def compare(server, case, browsers, preset, backend, binary):
                                 words=sum(reference_words.values()),
                                 missing_words=sum((reference_words-native_words).values()),
                                 extra_words=sum((native_words-reference_words).values()))
-            if case == 'rtl-grid':
+            if case in ('rtl-grid', 'nested', 'margins'):
                 result[name]['bounds'] = swatches(reference)
         except BrowserError as exc:
             if not live:

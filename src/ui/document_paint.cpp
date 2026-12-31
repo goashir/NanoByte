@@ -679,7 +679,14 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             rounded=pushRoundedClip(D2D1::RoundedRect(clip,radiusX,radiusY),geometry,layer);
         }
         if(paintColor&&style.background)
-            if(auto solid=brush(style.background))target->FillRectangle(clip,solid);
+            if(auto solid=brush(style.background)){
+                // Keep fractional layout widths, but rasterize straight edges
+                // on device pixels so adjacent tracks do not show seams.
+                auto previous=target->GetAntialiasMode();
+                if(!style.borderRadius)target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                target->FillRectangle(clip,solid);
+                if(!style.borderRadius)target->SetAntialiasMode(previous);
+            }
         paintBackgroundImage(doc,style,origin,clip,first,last);
         paintGradient(style,origin,clip);
         if(rounded)target->PopLayer();
