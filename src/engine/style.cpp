@@ -888,6 +888,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(gradient(rule.value,item,true,item.color)){
                 item.backgroundOrigin=BackgroundBox::Padding;
                 item.backgroundClip=BackgroundBox::Border;
+                item.backgroundAttachment=BackgroundAttachment::Scroll;
                 item.backgroundRepeat=BackgroundRepeat::Both;
                 item.backgroundSize=BackgroundSize::Auto;
                 item.backgroundWidth=item.backgroundHeight={};
@@ -903,6 +904,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                     item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;
                     item.backgroundOrigin=BackgroundBox::Padding;
                     item.backgroundClip=BackgroundBox::Border;
+                    item.backgroundAttachment=BackgroundAttachment::Scroll;
                     item.backgroundRepeat=BackgroundRepeat::Both;item.backgroundSize=BackgroundSize::Auto;
                     item.backgroundWidth=item.backgroundHeight={};
                     item.backgroundPositionX=item.backgroundPositionY=0.f;
@@ -910,6 +912,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                     item.backgroundFromRight=item.backgroundFromBottom=false;
                 }
             }
+        }
+        else if(key=="background-attachment"){
+            if(value=="inherit")item.backgroundAttachment=parent.backgroundAttachment;
+            else if(value=="initial"||value=="unset"||value=="revert")item.backgroundAttachment=BackgroundAttachment::Scroll;
+            else if(auto attachment=backgroundAttachmentValue(value))item.backgroundAttachment=*attachment;
         }
         else if(key=="background-origin"||key=="background-clip"){
             const bool origin=key=="background-origin";
@@ -974,6 +981,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundImage={};
             item.backgroundOrigin=BackgroundBox::Padding;
             item.backgroundClip=BackgroundBox::Border;
+            item.backgroundAttachment=BackgroundAttachment::Scroll;
             item.backgroundRepeat=BackgroundRepeat::Both;
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};
@@ -987,6 +995,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.backgroundImage={};
             item.backgroundOrigin=BackgroundBox::Padding;
             item.backgroundClip=BackgroundBox::Border;
+            item.backgroundAttachment=BackgroundAttachment::Scroll;
             item.backgroundRepeat=BackgroundRepeat::Both;
             item.backgroundSize=BackgroundSize::Auto;
             item.backgroundWidth=item.backgroundHeight={};

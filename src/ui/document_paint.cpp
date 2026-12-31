@@ -329,7 +329,7 @@ void Layout::fillBackground(const Item& style,D2D1_RECT_F origin,D2D1_RECT_F cli
     }
 }
 
-void Layout::paint(const Document& doc,float first,float last){
+void Layout::paint(const Document& doc,float first,float last,float viewportOffset){
     auto& graphics=documentGraphics();
     auto target=graphics.target.Get();
     target->Clear(rgba(paper));
@@ -528,7 +528,8 @@ void Layout::paint(const Document& doc,float first,float last){
         target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry.Get()),layer.Get());
         return true;
     };
-    auto paintBackground=[&](const Item& style,D2D1_RECT_F borderBox,D2D1_RECT_F contentBox,bool paintColor){
+    auto paintBackground=[&](const Item& style,D2D1_RECT_F borderBox,D2D1_RECT_F contentBox,
+                             bool paintColor,size_t boxId){
         if((!paintColor||!style.background)&&style.backgroundKind==BackgroundKind::Solid&&!style.backgroundImage.length)return;
         const float edge=float(style.border);
         const auto paddingBox=D2D1::RectF(borderBox.left+edge,borderBox.top+edge,borderBox.right-edge,borderBox.bottom-edge);
@@ -537,12 +538,27 @@ void Layout::paint(const Document& doc,float first,float last){
             if(reference==BackgroundBox::Padding)return paddingBox;
             return borderBox;
         };
-        const auto origin=area(style.backgroundOrigin),clip=area(style.backgroundClip);
+        auto origin=area(style.backgroundOrigin);
+        auto clipBox=style.backgroundClip;
+        if(style.backgroundAttachment==BackgroundAttachment::Fixed){
+            origin=D2D1::RectF(0.f,viewportOffset,width,viewportOffset+viewportHeight);
+        }else if(style.backgroundAttachment==BackgroundAttachment::Local&&boxId!=LayoutBlock::root){
+            const auto scroll=std::lower_bound(scrollContainers.begin(),scrollContainers.end(),boxId,
+                [](const ScrollContainer& entry,size_t index){return entry.box>index;});
+            if(scroll!=scrollContainers.end()&&scroll->box==boxId){
+                origin.left+=scroll->minX-scroll->offset.x;
+                origin.right+=scroll->maxX-scroll->offset.x;
+                origin.top-=scroll->offset.y;
+                origin.bottom+=scroll->maxY-scroll->offset.y;
+                if(clipBox==BackgroundBox::Border)clipBox=BackgroundBox::Padding;
+            }
+        }
+        const auto clip=area(clipBox);
         if(clip.right<=clip.left||clip.bottom<=clip.top)return;
         ComPtr<ID2D1RoundedRectangleGeometry> geometry;
         ComPtr<ID2D1Layer> layer;
         bool rounded=false;
-        if(style.backgroundClip!=BackgroundBox::Border&&style.borderRadius>0){
+        if(clipBox!=BackgroundBox::Border&&style.borderRadius>0){
             const auto border=roundedRect(style,borderBox);
             const float insetX=std::max(clip.left-borderBox.left,borderBox.right-clip.right);
             const float insetY=std::max(clip.top-borderBox.top,borderBox.bottom-clip.bottom);
@@ -629,7 +645,7 @@ void Layout::paint(const Document& doc,float first,float last){
             const auto contentBox=D2D1::RectF(box.x+s.border+box.padding[3],box.y+s.border+box.padding[0],
                 std::max(box.x+s.border+box.padding[3],box.x+box.width-s.border-box.padding[1]),
                 std::max(box.y+s.border+box.padding[0],box.y+box.height-s.border-box.padding[2]));
-            paintBackground(s,rect,contentBox,boxId!=paperBox);
+            paintBackground(s,rect,contentBox,boxId!=paperBox,boxId);
             drawInsetShadows(s,rect);
             if(s.image.length||s.imageAlt.length){
                 auto url=std::wstring(doc.read(s.image));
@@ -859,7 +875,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 const bool rounded=pushRoundedClip(roundedRect(*run.item,borderBox),roundedGeometry,roundedLayer);
                 const auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
                     outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
-                paintBackground(*run.item,borderBox,imageRect,true);
+                paintBackground(*run.item,borderBox,imageRect,true,LayoutBlock::root);
                 drawInsetShadows(*run.item,borderBox);
                 auto url=std::wstring(doc.read(run.item->image));
                 if(auto image=imageBitmaps.find(url);image!=imageBitmaps.end())

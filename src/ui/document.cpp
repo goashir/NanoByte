@@ -133,7 +133,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     auto target=gfx.target.Get();
     target->BeginDraw();
     target->SetTransform(D2D1::Matrix3x2F(scale,0,0,scale,-float(dirty.left),float(start-offset-dirty.top)));
-    layout->paint(doc,(dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale);
+    layout->paint(doc,(dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale,offset/scale);
     layout->paintViewportScrollbar(doc,offset/scale);
     const bool usedGpu=bool(gfx.surface);
     auto result=gfx.present(dc,area,target->EndDraw());

@@ -149,6 +149,13 @@ std::optional<Name> cssUrl(Name raw){
     }else if(reference.find_first_of(" \t\r\n\f\"'()")!=Name::npos)return {};
     return reference;
 }
+std::optional<BackgroundAttachment> backgroundAttachmentValue(Name raw){
+    if(raw=="scroll")return BackgroundAttachment::Scroll;
+    if(raw=="fixed")return BackgroundAttachment::Fixed;
+    if(raw=="local")return BackgroundAttachment::Local;
+    return {};
+}
+
 std::optional<BackgroundBox> backgroundBoxValue(Name raw){
     if(raw=="border-box")return BackgroundBox::Border;
     if(raw=="padding-box")return BackgroundBox::Padding;

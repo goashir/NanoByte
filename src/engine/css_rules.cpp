@@ -35,7 +35,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
        rule.name!="list-style-image"&&rule.name!="list-style-position"&&rule.name!="list-style"&&rule.name!="scroll-behavior"&&rule.name!="scrollbar-width"&&rule.name!="scrollbar-color"&&
        !rule.name.starts_with("overscroll-behavior")&&rule.name!="overflow-x"&&rule.name!="overflow-y"&&rule.name!="aspect-ratio"&&rule.name!="text-overflow"&&rule.name!="word-break"&&rule.name!="overflow-wrap"&&rule.name!="word-wrap"&&
        rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="text-decoration-style"&&rule.name!="text-decoration-color"&&rule.name!="text-decoration-thickness"&&rule.name!="text-underline-offset"&&
-       rule.name!="caption-side"&&rule.name!="empty-cells"&&rule.name!="border-collapse"&&rule.name!="border-spacing"&&rule.name!="table-layout"&&rule.name!="background-origin"&&rule.name!="background-clip"&&rule.name!="tab-size"&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
+       rule.name!="caption-side"&&rule.name!="empty-cells"&&rule.name!="border-collapse"&&rule.name!="border-spacing"&&rule.name!="table-layout"&&rule.name!="background-attachment"&&rule.name!="background-origin"&&rule.name!="background-clip"&&rule.name!="tab-size"&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
        trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
        lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
@@ -206,6 +206,8 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(colon==condition.npos)return false;
     auto property=lower(trim(condition.substr(0,colon)));
     auto value=lower(trim(condition.substr(colon+1)));
+    if(property=="background-attachment")
+        return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||backgroundAttachmentValue(value).has_value();
     if(property=="background-origin"||property=="background-clip")
         return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||backgroundBoxValue(value).has_value();
     if(property=="accent-color")

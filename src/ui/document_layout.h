@@ -145,7 +145,7 @@ public:
     bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;
     std::vector<PaintPass> paintPasses;
     void prepareImages(const Document& doc);
-    void paint(const Document& doc,float first,float last);
+    void paint(const Document& doc,float first,float last,float viewportOffset);
 
 private:
     struct FragmentOrigin {float x=0,y=0;};
