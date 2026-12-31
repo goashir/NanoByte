@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include "budget.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -10,9 +11,9 @@
 
 namespace web {
 using DomNodeId=std::uint32_t;
-constexpr unsigned htmlLimit=1024*1024, textLimit=64*1024, iconLimit=256*1024, imageLimit=4*1024*1024;
-constexpr unsigned sheetLimit=16, sheetBytes=128*1024, domDepthLimit=160, domNodeLimit=50000;
-constexpr unsigned stylesheetBudget=sheetLimit*sheetBytes;
+constexpr unsigned htmlLimit=4u<<20, textLimit=64*1024, iconLimit=256*1024, imageLimit=8u<<20;
+constexpr unsigned sheetLimit=16, sheetBytes=6u<<20, domDepthLimit=160, domNodeLimit=50000;
+constexpr unsigned stylesheetBudget=budget::sheets*budget::MiB;
 constexpr unsigned resourceBuffer=htmlLimit>stylesheetBudget?htmlLimit:stylesheetBudget;
 using Sheets=std::array<std::string,sheetLimit>;
 constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
@@ -282,7 +283,7 @@ struct Item {
     }
 };
 constexpr unsigned fontFaceLimit=48,fontSourceLimit=6,fontRangeLimit=32;
-constexpr size_t fontTransferLimit=2u<<20,fontDecodedLimit=8u<<20,fontDocumentBudget=24u<<20;
+constexpr size_t fontTransferLimit=2u<<20,fontDecodedLimit=8u<<20,fontDocumentBudget=budget::pageFonts*budget::MiB;
 enum class FontContainer : unsigned char { Any, Woff, Woff2, OpenType };
 enum class FontDisplay : unsigned char { Auto, Block, Swap, Fallback, Optional };
 struct FontRange {

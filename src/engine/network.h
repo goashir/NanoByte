@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include "dns.h"
+#include "budget.h"
 #include "cachelog.h"
 #include <array>
 #include <atomic>
@@ -12,8 +13,8 @@
 #include <cstdint>
 namespace web {class Worker;struct Document;struct ImageData;struct WebFont;}
 namespace net {
-inline constexpr auto windowBudgetMiB=2048ull;
-inline constexpr auto pressureMiB=windowBudgetMiB*15/16;
+inline constexpr auto windowBudgetMiB=budget::window;
+inline constexpr auto pressureMiB=budget::pressure;
 enum class Backend { Curl, WinHttp };
 Backend backend();
 void setBackend(Backend);

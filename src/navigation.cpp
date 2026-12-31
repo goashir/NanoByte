@@ -199,18 +199,18 @@ void trim(HWND w,bool reserve){
     net::adapt(total);
     bool pressure=total>=(net::pressureMiB<<20);
     if(pressure)browser().events.emit({EventType::Pressure,0});
-    if(!pressure&&live+reserve<=6&&cache<=(16ull<<20)) return;
+    if(!pressure&&live+reserve<=int(budget::workers)&&cache<=(budget::previews*budget::MiB)) return;
     auto rank=[](const Tab& t){return std::tuple(t.pinned||t.showSound,bool(t.load),t.used);};
     std::sort(victims.begin(),victims.end(),[&](int a,int b){
         return rank(tabs[a])<rank(tabs[b]);
     });
     for(int i:victims){
         auto& t=tabs[i];
-        if(pressure||cache>(16ull<<20)){
+        if(pressure||cache>(budget::previews*budget::MiB)){
             cache-=t.preview.capacity()*sizeof(unsigned);
             std::vector<unsigned>().swap(t.preview);
         }
-        if(t.worker&&(pressure||live+reserve>6)){
+        if(t.worker&&(pressure||live+reserve>int(budget::workers))){
             sleepTab(w,i);
             --live;
         }

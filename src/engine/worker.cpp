@@ -328,10 +328,12 @@ struct Process final : Worker {
     std::atomic<bool> stylesSent=false;
     void submitStyles(const Sheets& sheets) override {
         if(stylesSent.exchange(true))return;
+        size_t used=0;
         for(unsigned i=0;i<sheetLimit;++i){
-            auto size=sheets[i].size()<=sheetBytes?unsigned(sheets[i].size()):0;
+            auto size=sheets[i].size()<=sheetBytes&&sheets[i].size()<=stylesheetBudget-used?unsigned(sheets[i].size()):0;
             data->sheetSizes[i]=size;
-            if(size)memcpy(data->input+i*sheetBytes,sheets[i].data(),size);
+            if(size)memcpy(data->input+used,sheets[i].data(),size);
+            used+=size;
         }
         InterlockedExchange(&data->stylesReady,1);
         SetEvent(changed);
@@ -380,7 +382,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_PROCESS_MEMORY|JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit=1;
-    limits.ProcessMemoryLimit=64ull<<20;
+    limits.ProcessMemoryLimit=budget::worker*budget::MiB;
     if(!p->job||!SetInformationJobObject(p->job,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) return {};
     SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
     p->changed=CreateEvent(&sa,FALSE,FALSE,nullptr);
@@ -470,10 +472,12 @@ int runWorker(const wchar_t* args){
             }
             if(complete&&InterlockedExchange(&c->stylesReady,0)){
                 Sheets sheets;
+                size_t used=0;
                 for(unsigned i=0;i<sheetLimit;++i){
                     auto n=c->sheetSizes[i];
-                    if(n>sheetBytes)return 6;
-                    sheets[i].assign(c->input+i*sheetBytes,n);
+                    if(n>sheetBytes||n>stylesheetBudget-used)return 6;
+                    sheets[i].assign(c->input+used,n);
+                    used+=n;
                 }
                 parser->apply(sheets);
                 pending=true;

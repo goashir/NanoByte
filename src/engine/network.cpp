@@ -17,7 +17,7 @@ namespace net {
 struct StylesheetBatch {
     std::mutex guard;
     web::Sheets sheets;
-    size_t pending=0;
+    size_t pending=0,cutoff=web::sheetLimit;
     bool published=false;
 
     void publish(Page& page){
@@ -32,8 +32,8 @@ namespace {
 enum class CacheResult { Miss,Hit,Revalidated };
 struct Context {
     std::shared_ptr<Session> session;
-    LruCache<Cached> cache{8192,64u<<20};
-    LruCache<std::pair<std::shared_ptr<const web::WebFont>,long long>> fonts{96,16u<<20};
+    LruCache<Cached> cache{8192,budget::http*budget::MiB};
+    LruCache<std::pair<std::shared_ptr<const web::WebFont>,long long>> fonts{96,budget::fonts*budget::MiB};
     size_t hits=0,misses=0;
     void record(const std::wstring& url,CacheResult result,bool disk,TabCache* tab){
         const bool hit=result!=CacheResult::Miss;
@@ -145,9 +145,9 @@ bool split(const std::wstring& url,URL_COMPONENTS& u){
 void diskPath(std::wstring path){service().disk.open(path);}
 void adapt(size_t committed){
     auto mib=committed>>20;
-    size_t limit=mib>=pressureMiB?0:mib>=windowBudgetMiB*7/8?4:mib>=windowBudgetMiB*3/4?16:mib>=windowBudgetMiB/2?32:64;
+    auto limit=budget::cacheMiB(mib);
     auto& s=service();std::lock_guard lock(s.guard);
-    for(auto& c:s.contexts){c.cache.resize(limit<<20);c.fonts.resize(std::min<size_t>(16,limit)<<20);}
+    for(auto& c:s.contexts){c.cache.resize(limit<<20);c.fonts.resize(std::min(budget::fonts,limit)<<20);}
 }
 bool valid(const std::wstring& url){URL_COMPONENTS u{};return split(url,u);}
 Backend backend(){auto& s=service();std::lock_guard lock(s.guard);return s.backend;}
@@ -523,8 +523,19 @@ void receiveStyles(Page& page,const Work& work){
     auto& batch=*page.styles;
     std::lock_guard lock(batch.guard);
     if(batch.published)return;
-    for(unsigned i=0;i<web::sheetLimit;++i)
-        if(work.sheetSlots&(1u<<i))batch.sheets[i]=bytes;
+    // Keep a deterministic prefix even when responses arrive out of order.
+    size_t remaining=web::stylesheetBudget;
+    for(unsigned i=0;i<batch.cutoff;++i){
+        auto& sheet=batch.sheets[i];
+        const bool incoming=(work.sheetSlots&(1u<<i))!=0;
+        if((incoming?bytes.size():sheet.size())>remaining){
+            batch.cutoff=i;
+            for(unsigned j=i;j<web::sheetLimit;++j)std::string{}.swap(batch.sheets[j]);
+            break;
+        }
+        if(incoming)sheet=bytes;
+        remaining-=sheet.size();
+    }
     if(--batch.pending==0)batch.publish(page);
 }
 void receiveIcon(Page& page,const Work& work){
@@ -563,7 +574,8 @@ void receiveImage(Page& page,const Work& work){
     if(work.imageSlot<page.images.size()){
         auto& image=page.images[work.imageSlot];
         auto cost=decoded?decoded->pixels.size()*sizeof(std::uint32_t):0;
-        if(cost<=(8u<<20)-std::min(page.imageBytes,size_t(8u<<20))){
+        constexpr auto decodedLimit=budget::images*budget::MiB;
+        if(cost<=decodedLimit-std::min(page.imageBytes,decodedLimit)){
             image.decoded=std::move(decoded);
             page.imageBytes+=cost;
             image.decodedBytes=cost;
@@ -741,7 +753,7 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
                 if(std::any_of(page->images.begin(),page->images.end(),[&](const auto& image){return image.url==url;}))continue;
                 if(!external(url))continue;
                 unsigned slot=unsigned(page->images.size());
-                if(page->images.size()>=8){
+                if(page->images.size()>=32){
                     auto stale=std::find_if(page->images.begin(),page->images.end(),[&](const auto& image){
                         if(!image.ready)return false;
                         return !std::any_of(page->document->items.begin(),page->document->items.end(),[&](const auto& current){
