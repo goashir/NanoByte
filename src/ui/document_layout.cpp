@@ -1394,6 +1394,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             if(box.style->control!=Control::TextArea&&block.firstLine<block.endLine&&
                !lines[block.firstLine].lineBoxes.empty())
                 baseline=lines[block.firstLine].y-box.y+lines[block.firstLine].lineBoxes.front().baseline;
+            if(s.inlineAlign==InlineAlign::Sub)baseline-=s.size*.2f;
+            else if(s.inlineAlign==InlineAlign::Super)baseline+=s.size*.33f;
             run.baseline=flow.margin[0]+baseline;
             run.inlineBox=frame.box;
             run.inlineEndBox=block.endBox;

@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -31,7 +31,17 @@ SITES = WIKI + ('zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinj
 class Handler(Site):
     def do_GET(self):
         if self.path == '/fixture':
-            if self.server.case == 'nested':
+            if self.server.case == 'semantics':
+                page = b'''<!doctype html><meta charset=utf-8>
+                    <hgroup><h2>Heading</h2><p>Subtitle</p></hgroup>
+                    <datalist id=choices><option>Suggestion</option></datalist>
+                    <dialog>ClosedDialog</dialog><template>Inert</template>
+                    <address>Contact</address><p><cite>Book</cite> <dfn>Term</dfn> <var>Value</var>
+                    <kbd>Enter</kbd> <samp>Output</samp> <mark>Result</mark> <small>Note</small>
+                    <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
+                    <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
+                    <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'nested':
                 page = b'''<!doctype html><style>
                     body{margin:0;background:white}
                     main{display:grid;grid-template-columns:160px 1fr;gap:16px;padding:12px}
@@ -134,6 +144,14 @@ def compare(server, case, browsers, preset, backend, binary):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
+    if case == 'semantics':
+        if not any(rgb == (255, 255, 0) for _, rgb in native.getcolors(native.width * native.height)):
+            raise RuntimeError('Missing default mark highlight')
+        hidden = {'suggestion', 'closeddialog', 'inert'}
+        visible = {'heading', 'subtitle', 'contact', 'book', 'term', 'value', 'enter',
+                   'output', 'result', 'note', 'html', 'added', 'removed', 'old', 'opendialog'}
+        if hidden.intersection(native_words) or visible.difference(native_words):
+            raise RuntimeError(f'Unexpected HTML visibility: {native_words}')
     text_path.unlink()
     result.update(viewport=preset, backend=backend, binary_sha256=binary,
                   native_words=sum(native_words.values()))

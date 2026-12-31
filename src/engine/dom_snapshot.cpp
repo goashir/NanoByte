@@ -404,7 +404,8 @@ struct Tree {
             item.flex.inlineContainer=false;
             item.grid.inlineContainer=false;
             item.inlineBlock=false;
-        }else if(!style.block&&(item.position.mode!=PositionMode::Static||item.opacity<1)&&name!="br"){
+        }else if(!style.block&&(item.position.mode!=PositionMode::Static||item.opacity<1||
+                  (name=="mark"&&item.background)||(name=="sub"||name=="sup"))&&name!="br"){
             item.position.inlineBox=true;
             style.block=true;
         }
@@ -612,6 +613,7 @@ struct Tree {
             atStart=false;space=false;
             return;
         }
+        if(name=="wbr"){emitText(item,"\xe2\x80\x8b");return;}
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
             if((item.flex.inlineContainer||item.grid.inlineContainer||item.inlineBlock||item.position.inlineBox)&&space&&!atStart){

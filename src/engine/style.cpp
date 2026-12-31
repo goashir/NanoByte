@@ -699,10 +699,12 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     if(dir=="rtl"||dir=="ltr"){
         item.flags&=~AutoDirection;
         flag(item,Rtl,dir=="rtl");
-    }else if(dir=="auto")item.flags|=AutoDirection;
+    }else if(dir=="auto"||tag=="bdi")item.flags|=AutoDirection;
     if(lxb_dom_element_has_attribute(e,bytes("hidden"),6))result.hidden=true;
+    if(tag=="datalist"||tag=="rp"||tag=="source"||tag=="track"||
+       (tag=="dialog"&&!lxb_dom_element_has_attribute(e,bytes("open"),4)))result.hidden=true;
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
-        "div","p","pre","ul","ol","li","dl","dt","dd","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address"};
+        "div","p","pre","ul","ol","li","dl","dt","dd","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address","hgroup","menu","dialog","search"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
     if(tag=="img"||tag=="svg"){
         result.block=false;
@@ -819,13 +821,27 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.flags|=Bold;
     }
     if(tag=="strong"||tag=="b")item.flags|=Bold;
-    if(tag=="em"||tag=="i"){
+    if(tag=="em"||tag=="i"||tag=="address"||tag=="cite"||tag=="dfn"||tag=="var"){
         item.flags|=Italic;
         item.fontStyle=FontStyle::Italic;
     }
     if(tag=="pre")item.whiteSpace=WhiteSpaceMode::Pre;
-    if(tag=="code"||tag=="pre")item.font=writer.put(L"Consolas");
-    if(tag=="u")item.flags|=Underline;
+    if(tag=="code"||tag=="pre"||tag=="kbd"||tag=="samp"){
+        item.fontList={};
+        item.font=writer.put(L"Consolas");
+    }
+    if(tag=="u"||tag=="ins")item.flags|=Underline;
+    if(tag=="del"||tag=="s")item.strikeThrough=true;
+    if(tag=="abbr"&&lxb_dom_element_has_attribute(e,bytes("title"),5)){
+        item.flags|=Underline;
+        item.decorationStyle=DecorationStyle::Dotted;
+    }
+    if(tag=="mark"){item.background=0xffffff00;item.color=0xff000000;}
+    if(tag=="small"||tag=="sub"||tag=="sup"){
+        item.size=std::max(6,int(std::lround(parent.size/1.2)));
+        if(tag=="sub")item.inlineAlign=InlineAlign::Sub;
+        if(tag=="sup")item.inlineAlign=InlineAlign::Super;
+    }
     if(tag=="a"&&!attr(e,"href").empty()){item.color=0xff255ec4;item.flags|=Underline;}
     if(tag=="hr"){item.border=1;item.borderColor=0xffbbbbbb;}
     auto rules=orderedDeclarations(writer,e);
