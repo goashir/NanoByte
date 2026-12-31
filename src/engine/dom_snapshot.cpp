@@ -345,7 +345,7 @@ struct Tree {
             item.flex.inlineContainer=false;
             item.grid.inlineContainer=false;
             item.inlineBlock=false;
-        }else if(!style.block&&item.position.mode!=PositionMode::Static&&name!="br"){
+        }else if(!style.block&&(item.position.mode!=PositionMode::Static||item.opacity<1)&&name!="br"){
             item.position.inlineBox=true;
             style.block=true;
         }

@@ -28,7 +28,7 @@ bool textPointAt(int x,int y,web::Document& doc,web::TextPoint& point){
         DWRITE_HIT_TEST_METRICS hit{};
         if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(const auto& run:line.runs){
-            if(run.item->control!=web::Control::None||hit.textPosition<run.range.startPosition||
+            if(!run.item->pointerTarget()||run.item->control!=web::Control::None||hit.textPosition<run.range.startPosition||
                hit.textPosition-run.range.startPosition>=run.range.length||
                !view.pointVisible(doc,run.item->domNodeId,x/view.scale,position,true)||
                !view.acceptsHit(doc,hitItem,*run.item))continue;
@@ -109,7 +109,7 @@ bool selectAllDocumentText(HWND window){
     bool found=false;
     web::TextPoint first{},last{};
     for(const auto& line:doc.layout->lines)for(const auto& run:line.runs){
-        if(run.item->control!=web::Control::None||!run.range.length)continue;
+        if(!run.item->visible||run.item->control!=web::Control::None||!run.range.length)continue;
         auto index=size_t(run.item-doc.items.data());
         if(index>=doc.items.size())continue;
         web::TextPoint begin{unsigned(index),0},end{unsigned(index),run.range.length};
@@ -135,7 +135,7 @@ bool copyDocumentSelection(HWND window){
     for(const auto& line:doc.layout->lines){
         std::wstring part;
         for(const auto& run:line.runs){
-            if(run.item->control!=web::Control::None)continue;
+            if(!run.item->visible||run.item->control!=web::Control::None)continue;
             auto index=unsigned(run.item-doc.items.data());
             if(index<begin.item||index>end.item)continue;
             auto from=index==begin.item?begin.offset:0u;
@@ -187,7 +187,7 @@ bool findDocumentText(HWND window,std::wstring query,bool backwards,bool restart
             auto firstRun=std::lower_bound(line.runs.begin(),line.runs.end(),at,
                 [](const auto& run,size_t position){return size_t(run.range.startPosition)+run.range.length<=position;});
             for(auto run=firstRun;run!=line.runs.end()&&run->range.startPosition<finish;++run){
-                if(run->item->control!=web::Control::None){selectable=false;break;}
+                if(!run->item->visible||run->item->control!=web::Control::None){selectable=false;break;}
                 selectable=true;
             }
             if(!selectable)continue;
@@ -275,7 +275,7 @@ std::wstring documentLink(int x,int y,bool* newContext){
         BOOL trailing=FALSE,inside=FALSE;
         DWRITE_HIT_TEST_METRICS hit{};
         if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
-        for(auto& run:line.runs)if(hit.textPosition>=run.range.startPosition&&
+        for(auto& run:line.runs)if(run.item->pointerTarget()&&hit.textPosition>=run.range.startPosition&&
             hit.textPosition-run.range.startPosition<run.range.length&&
             view.pointVisible(*doc,run.item->domNodeId,x/view.scale,position,true)){
             if(run.item->kind==web::Kind::Image){

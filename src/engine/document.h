@@ -141,7 +141,9 @@ struct Item {
     std::uint64_t fontFeatureOn=0,fontFeatureOff=0;
     float borderRadius=0;
     bool borderRadiusPercent=false;
-    bool inlineBlock=false;
+    bool inlineBlock=false,visible=true,pointerEvents=true;
+    float opacity=1;
+    bool pointerTarget() const {return visible&&pointerEvents;}
     bool overflowClip=false,overflowScrollContainer=false,overflowWheel=false;
     bool strikeThrough=false,overline=false;
     float letterSpacing=0,wordSpacing=0;
@@ -173,7 +175,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,overflowClip,overflowScrollContainer,overflowWheel,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,opacity,overflowClip,overflowScrollContainer,overflowWheel,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
@@ -188,7 +190,7 @@ struct Item {
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
-                        other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.overflowClip,other.overflowScrollContainer,other.overflowWheel,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
+                        other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.visible,other.pointerEvents,other.opacity,other.overflowClip,other.overflowScrollContainer,other.overflowWheel,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,

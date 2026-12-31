@@ -66,6 +66,8 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
+    item.visible=parent.visible;
+    item.pointerEvents=parent.pointerEvents;
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext|NoValidate);
     item.strikeThrough=parent.strikeThrough;
     item.overline=parent.overline;
@@ -245,6 +247,25 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="inline"||item.inlineBlock){result.block=item.inlineBlock;result.listItem=false;}
             else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
+        }else if(key=="visibility"){
+            if(value=="visible"||value=="initial"||value=="revert")item.visible=true;
+            else if(value=="hidden"||value=="collapse")item.visible=false;
+            else if(value=="inherit"||value=="unset")item.visible=parent.visible;
+        }else if(key=="pointer-events"){
+            if(value=="none")item.pointerEvents=false;
+            else if(value=="auto"||value=="initial"||value=="revert")item.pointerEvents=true;
+            else if(value=="inherit"||value=="unset")item.pointerEvents=parent.pointerEvents;
+        }else if(key=="opacity"){
+            if(value=="inherit")item.opacity=parent.opacity;
+            else if(value=="initial"||value=="unset"||value=="revert")item.opacity=1;
+            else if(!value.empty()){
+                float alpha=0;
+                const bool percent=value.ends_with('%');
+                const auto number=percent?value.substr(0,value.size()-1):value;
+                auto [end,error]=std::from_chars(number.data(),number.data()+number.size(),alpha);
+                if(error==std::errc{}&&end==number.data()+number.size()&&std::isfinite(alpha))
+                    item.opacity=std::clamp(percent?alpha*.01f:alpha,0.f,1.f);
+            }
         }else if(isGridProperty(key)){
             applyGridProperty(writer,item,parent,key,trim(rule.value));
         }else if(isPositionProperty(key)){

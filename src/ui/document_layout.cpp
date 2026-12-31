@@ -664,6 +664,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     std::vector<Run> spans;
     constexpr unsigned appearance=Bold|Italic|Underline|Placeholder;
     auto effectiveColor=[](const Document& owner,const Item& item){
+        if(!item.visible)return 0u;
         unsigned color=item.color;
         if((item.flags&Placeholder)&&item.controlId<owner.items.size())
             if(auto value=owner.formValues.find(item.domNodeId);value!=owner.formValues.end()&&!value->second.empty())
@@ -845,7 +846,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 if((style.flags&Placeholder)&&style.controlId<doc.items.size())
                     if(auto value=doc.formValues.find(style.domNodeId);value!=doc.formValues.end()&&!value->second.empty())
                         color=doc.items[style.controlId].color;
-                if(auto b=brush(color))layout->SetDrawingEffect(b,range);
+                if(auto b=brush(style.visible?color:0u))layout->SetDrawingEffect(b,range);
             }
             float requestedLineHeight=0.f;
             float imageAscent=0.f,imageDescent=0.f;
@@ -1243,7 +1244,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                           parent.x,parent.width,parent.contentHeight,y,0,0,
                           independentItem(s)&&!flexDepth&&!gridDepth&&!positionDepth&&!scrollDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
                           !(parent.style&&(parent.style->flags&TableRow))});
-        if(!detached&&!inlineBox&&stack.size()<=2&&paperBox==LayoutBlock::root&&
+        if(s.visible&&s.opacity==1&&!detached&&!inlineBox&&stack.size()<=2&&paperBox==LayoutBlock::root&&
            s.backgroundKind==BackgroundKind::Solid&&s.background){
             paper=s.background;
             paperBox=boxes.size();

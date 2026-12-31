@@ -6,7 +6,7 @@ namespace web {
 void Layout::buildPaintPasses(){
     if(std::none_of(boxes.begin(),boxes.end(),[](const Box& box){
         const auto& style=box.style->position;
-        return style.mode!=PositionMode::Static||!style.zAuto;
+        return style.mode!=PositionMode::Static||!style.zAuto||box.style->opacity<1;
     }))return;
     using Block=LayoutBlock;
     struct Layer {
@@ -28,7 +28,7 @@ void Layout::buildPaintPasses(){
         const bool positionedBox=style.mode!=PositionMode::Static;
         const bool flexItem=parent!=Block::root&&(boxes[parent].style->flex.container||boxes[parent].style->grid.container);
         const bool explicitZ=!style.zAuto&&(positionedBox||flexItem);
-        const bool ownContext=explicitZ||style.mode==PositionMode::Fixed||style.mode==PositionMode::Sticky;
+        const bool ownContext=boxes[i].style->opacity<1||explicitZ||style.mode==PositionMode::Fixed||style.mode==PositionMode::Sticky;
         if(!positionedBox&&!ownContext){
             owners[i]=inherited;
             contexts[i]=context;
@@ -57,11 +57,14 @@ void Layout::buildPaintPasses(){
     });
     auto emit=[&](auto&& self,size_t id)->void{
         auto& layer=layers[id];
+        const float opacity=layer.root==Block::root?1:boxes[layer.root].style->opacity;
+        if(opacity<1)paintPasses.push_back({{},{},PaintPass::Kind::PushOpacity,opacity});
         if(layer.root!=Block::root)paintPasses.push_back({{layer.root},{}});
         auto child=layer.children.begin();
         for(;child!=layer.children.end()&&layers[*child].z<0;++child)self(self,*child);
         if(!layer.normal.boxes.empty()||!layer.normal.lines.empty())paintPasses.push_back(std::move(layer.normal));
         for(;child!=layer.children.end();++child)self(self,*child);
+        if(opacity<1)paintPasses.push_back({{},{},PaintPass::Kind::PopOpacity});
     };
     emit(emit,0);
 }
@@ -75,7 +78,7 @@ const Item* Layout::topHit(const Document& doc,float x,float y) const{
             DWRITE_HIT_TEST_METRICS hit{};
             if(FAILED(line.layout->HitTestPoint(x-line.x,y-line.y,&trailing,&inside,&hit))||!inside)continue;
             for(const auto& run:line.runs){
-                if(run.inlineEndBox||hit.textPosition<run.range.startPosition||
+                if(!run.item->pointerTarget()||run.inlineEndBox||hit.textPosition<run.range.startPosition||
                    hit.textPosition-run.range.startPosition>=run.range.length||
                    !pointVisible(doc,run.item->domNodeId,x,y,true))continue;
                 if(run.object()){
@@ -88,7 +91,7 @@ const Item* Layout::topHit(const Document& doc,float x,float y) const{
         }
         for(auto i=pass->boxes.rbegin();i!=pass->boxes.rend();++i){
             const auto& box=boxes[*i];
-            if(x>=box.x&&x<box.x+box.width&&y>=box.y&&y<box.y+box.height&&
+            if(box.style->pointerTarget()&&x>=box.x&&x<box.x+box.width&&y>=box.y&&y<box.y+box.height&&
                pointVisible(doc,box.style->domNodeId,x,y,false))return box.style;
         }
     }

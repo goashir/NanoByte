@@ -334,7 +334,7 @@ void Layout::paint(const Document& doc,float first,float last){
         for(size_t i=0;i<boxCount;++i){
             const size_t boxId=boxIndex(i);
             const auto& box=boxes[boxId];
-            if(box.y+box.height<first||box.y>last)continue;
+            if(!box.style->visible||box.y+box.height<first||box.y>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId,false));
@@ -446,7 +446,7 @@ void Layout::paint(const Document& doc,float first,float last){
             auto marker=doc.read(style.marker);
             float top=box.y+style.border+box.padding[0];
             float bottom=top+style.size*1.5f;
-            if(marker.empty()||marker.size()>24||bottom<first||top>last)continue;
+            if(!style.visible||marker.empty()||marker.size()>24||bottom<first||top>last)continue;
             bool rtl=style.flags&Rtl;
             float edge=rtl?box.x+box.width+7.f:box.x-7.f;
             const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
@@ -468,6 +468,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 if(line.y+line.height<first||line.y>last)continue;
                 PaintClip ancestorClip(target,lineClip(line));
                 for(const auto& run:line.runs){
+                    if(!run.item->visible)continue;
                     auto index=unsigned(run.item-doc.items.data());
                     if(index<begin.item||index>end.item)continue;
                     auto from=index==begin.item?begin.offset:0u;
@@ -496,7 +497,7 @@ void Layout::paint(const Document& doc,float first,float last){
             PaintClip ancestorClip(target,lineClip(line));
             target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
             for(const auto& run:line.runs){
-                if(!run.item->overline||run.object()||!run.range.length)continue;
+                if(!run.item->visible||!run.item->overline||run.object()||!run.range.length)continue;
                 UINT32 count=0;
                 line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
                     line.x,line.y,nullptr,0,&count);
@@ -526,7 +527,7 @@ void Layout::paint(const Document& doc,float first,float last){
             if(line.y>last||line.y+line.height<first)continue;
             PaintClip ancestorClip(target,lineClip(line));
             for(const auto& run:line.runs){
-                if(run.item->kind!=Kind::Image)continue;
+                if(!run.item->visible||run.item->kind!=Kind::Image)continue;
                 const auto bounds=line.objectBounds(run);
                 if(!bounds)continue;
                 const auto& outer=*bounds;
@@ -567,7 +568,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 float left=std::numeric_limits<float>::max(),top=left;
                 float right=std::numeric_limits<float>::lowest(),bottom=right;
                 for(const auto& run:focused.runs){
-                    if(run.item->linkId!=doc.focusedLink||!run.range.length)continue;
+                    if(!run.item->visible||run.item->linkId!=doc.focusedLink||!run.range.length)continue;
                     UINT32 count=0;
                     if(FAILED(focused.layout->HitTestTextRange(run.range.startPosition,run.range.length,
                         focused.x,focused.y,nullptr,0,&count))||!count)continue;
@@ -586,7 +587,31 @@ void Layout::paint(const Document& doc,float first,float last){
         }
     };
     if(paintPasses.empty())drawPass(nullptr);
-    else for(const auto& pass:paintPasses)drawPass(&pass);
+    else{
+        std::vector<ComPtr<ID2D1Layer>> opacityLayers;
+        size_t invisibleDepth=0;
+        for(const auto& pass:paintPasses){
+            if(pass.kind==PaintPass::Kind::PushOpacity){
+                if(invisibleDepth||pass.opacity==0){
+                    ++invisibleDepth;
+                    continue;
+                }
+                ComPtr<ID2D1Layer> layer;
+                if(SUCCEEDED(target->CreateLayer(nullptr,&layer))){
+                    auto parameters=D2D1::LayerParameters();
+                    parameters.opacity=pass.opacity;
+                    target->PushLayer(parameters,layer.Get());
+                }
+                opacityLayers.push_back(std::move(layer));
+            }else if(pass.kind==PaintPass::Kind::PopOpacity){
+                if(invisibleDepth)--invisibleDepth;
+                else{
+                    if(opacityLayers.back())target->PopLayer();
+                    opacityLayers.pop_back();
+                }
+            }else if(!invisibleDepth)drawPass(&pass);
+        }
+    }
     if(last>=height-42&&truncated){
         auto area=D2D1::RectF(0,height-42,width,height);
         if(auto fill=brush(0xff302449))target->FillRectangle(area,fill);

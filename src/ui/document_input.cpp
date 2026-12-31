@@ -19,7 +19,7 @@ int formControlAt(int x,int y){
     int summary=-1;
     for(const auto& box:view.boxes){
         auto control=box.style->control;
-        if(!(box.style->flags&web::Disabled)&&
+        if(box.style->pointerTarget()&&!(box.style->flags&web::Disabled)&&
            (control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea||
             control==web::Control::Range||
@@ -40,7 +40,7 @@ int formControlAt(int x,int y){
         DWRITE_HIT_TEST_METRICS hit{};
         if(FAILED(line.layout->HitTestPoint(horizontal-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(const auto& run:line.runs){
-            if(hit.textPosition<run.range.startPosition||hit.textPosition-run.range.startPosition>=run.range.length||
+            if(!run.item->pointerTarget()||hit.textPosition<run.range.startPosition||hit.textPosition-run.range.startPosition>=run.range.length||
                !view.pointVisible(*doc,run.item->domNodeId,horizontal,position,true)||
                !view.acceptsHit(*doc,hitItem,*run.item))continue;
             auto target=doc->read(run.item->labelFor);
@@ -81,7 +81,7 @@ int tabIndexElementAt(int x,int y){
     float targetArea=std::numeric_limits<float>::max();
     for(const auto& box:view.boxes){
         const auto& item=*box.style;
-        if(item.kind!=web::Kind::Open||item.control!=web::Control::None||item.summaryElement||item.linkId||!item.hasTabIndex||
+        if(!item.pointerTarget()||item.kind!=web::Kind::Open||item.control!=web::Control::None||item.summaryElement||item.linkId||!item.hasTabIndex||
            !item.domNodeId||horizontal<box.x||horizontal>box.x+box.width||position<box.y||position>box.y+box.height||
            !view.pointVisible(*doc,item.domNodeId,horizontal,position,false)||
            !view.acceptsHit(*doc,hitItem,item))continue;
@@ -142,7 +142,7 @@ bool endRangeInput(HWND window,int x,int){
 void cancelRangeInput(){rangeDragItem=-1;rangeDragTab=0;}
 namespace {
 bool keyboardFocusable(const web::Item& item){
-    if(item.kind!=web::Kind::Open||(item.flags&web::Disabled))return false;
+    if(!item.visible||item.kind!=web::Kind::Open||(item.flags&web::Disabled))return false;
     if(item.summaryElement)return true;
     return item.control==web::Control::Text||item.control==web::Control::TextArea||
            item.control==web::Control::Checkbox||item.control==web::Control::Radio||
@@ -167,7 +167,7 @@ std::vector<FocusTarget> documentTabTargets(const web::Document& doc){
     web::DisclosureVisibility disclosure;
     for(unsigned i=0;i<doc.items.size();++i){
         const auto& item=doc.items[i];
-        if(!disclosure.visit(item))continue;
+        if(!disclosure.visit(item)||!item.visible)continue;
         if((item.kind==web::Kind::Open||item.kind==web::Kind::Text||item.kind==web::Kind::Image)&&
            item.control==web::Control::None&&item.linkId&&item.link.length&&!links.contains(item.linkId)){
             links.emplace(item.linkId,targets.size());

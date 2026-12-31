@@ -81,6 +81,9 @@ struct LayoutBlock {
 
 struct PaintPass {
     std::vector<size_t> boxes,lines;
+    enum class Kind { Draw, PushOpacity, PopOpacity };
+    Kind kind=Kind::Draw;
+    float opacity=1;
 };
 std::optional<float> positionInset(BoxLength length,float basis,float viewportWidth,float viewportHeight);
 
