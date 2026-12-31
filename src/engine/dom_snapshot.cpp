@@ -79,6 +79,7 @@ struct Tree {
     size_t frameBytes=512u<<10;
     unsigned frameCount=0;
     bool embedded=false;
+    const FrameInputs* frames=nullptr;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false,targetFound=false,defaultBlank=false;
     Name icon;
@@ -782,8 +783,10 @@ struct Tree {
         if(name=="iframe"){
             if(lxb_dom_element_has_attribute(e,bytes("srcdoc"),6))
                 staticFrame(attr(e,"srcdoc"),item);
-            else if(frameCount<16&&frameBytes)
-                staticFrame(frameData(attr(e,"src"),frameBytes),item);
+            else if(frameCount<16&&frameBytes){
+                if(frames&&frames->contains(node))staticFrame(frames->at(node),item);
+                else staticFrame(frameData(attr(e,"src"),frameBytes),item);
+            }
         }else if(name=="select"){
             std::vector<std::pair<lxb_dom_node_t*,bool>> options;
             for(auto child=node->first_child;child;child=child->next){
@@ -907,9 +910,10 @@ struct Tree {
 };
 }
 
-void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,MediaViewport viewport,const SheetInputs& sheets,
+void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,MediaViewport viewport,const SheetInputs& sheets,const FrameInputs& frames,
                    std::unordered_map<const lxb_dom_node_t*,DomNodeId>& domIds,DomNodeId& nextDomId){
     Tree tree(packet,url,viewport,domIds,nextDomId);
+    tree.frames=&frames;
     tree.writer.indexSheets(doc,sheets);
     size_t length=0;
     auto title=lxb_html_document_title(doc,&length);

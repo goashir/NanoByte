@@ -115,7 +115,7 @@ struct Job {
         if(!valid(meta.finalUrl))return false;
         constexpr const char* names[]={"Content-Type","Cache-Control","Age","Set-Cookie","Vary","ETag",
                                         "Content-Length","Content-Encoding","Content-Range","Location","Last-Modified","Expires","Date",
-                                        "Access-Control-Allow-Origin"};
+                                        "Access-Control-Allow-Origin","Content-Security-Policy","X-Frame-Options","Content-Disposition"};
         static_assert(std::size(names)==size_t(Header::Count));
         for(size_t i=0;i<std::size(names);++i){
             curl_header* field=nullptr;

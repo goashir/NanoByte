@@ -11,6 +11,7 @@ using Element=lxb_dom_element_t;
 enum class GeneratedPart : unsigned { Marker, Before, After, Count };
 struct MediaViewport {double width=1280,height=720,density=1;};
 struct SheetInput {std::wstring url;std::vector<std::string> media;std::string source;};
+using FrameInputs=std::unordered_map<const lxb_dom_node_t*,std::string>;
 using SheetInputs=std::unordered_map<const lxb_css_stylesheet_t*,SheetInput>;
 inline const lxb_char_t* bytes(Name s){ return reinterpret_cast<const lxb_char_t*>(s.data()); }
 inline Name str(const lxb_char_t* s,size_t n){return s?Name(reinterpret_cast<const char*>(s),n):Name{};}
@@ -50,6 +51,6 @@ Style compute(Writer&,Element*,Name,const Item&);
 bool matchesMedia(Name raw,MediaViewport viewport);
 // The returned view borrows the HTML attributes of the image or its picture.
 Name responsiveSource(lxb_dom_node_t* image,MediaViewport viewport);
-void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,MediaViewport viewport,const SheetInputs& sheets,
+void buildSnapshot(Packet& packet,lxb_html_document_t* doc,Name url,MediaViewport viewport,const SheetInputs& sheets,const FrameInputs& frames,
                    std::unordered_map<const lxb_dom_node_t*,DomNodeId>& domIds,DomNodeId& nextDomId);
 } // namespace web::markup

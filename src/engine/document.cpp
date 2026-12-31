@@ -110,6 +110,7 @@ struct Parser::State {
     bool html=false,complete=false;
     lxb_html_document_t* doc=nullptr;
     SheetInputs sheetInputs;
+    FrameInputs frames;
     std::unordered_map<const lxb_dom_node_t*,std::uint32_t> domIds;
     std::uint32_t nextDomId=1;
 #ifdef BROWSER_SMOKE_TEST
@@ -121,6 +122,7 @@ struct Parser::State {
         std::vector<std::string> media;
         size_t parent=sheetSourceLimit;
         std::string source{};
+        const lxb_dom_node_t* frame=nullptr;
     };
     unsigned pendingStart=0,styleRound=0,styleBytesLeft=stylesheetBudget;
     std::vector<SheetLink> links;
@@ -143,6 +145,11 @@ struct Parser::State {
         if(!doc->head)return;
         Urls urls(url);
         auto head=lxb_dom_interface_node(doc->head);
+        bool allowFrames=true;
+        for(auto node=head->first_child;node;node=node->next){
+            if(node->local_name==LXB_TAG_META&&lower(attr(lxb_dom_interface_element(node),"http-equiv"))=="content-security-policy")
+                allowFrames=false;
+        }
         for(auto node=head->first_child;node;node=node->next){
             if(node->local_name!=LXB_TAG_BASE)continue;
             auto element=lxb_dom_interface_element(node);
@@ -158,6 +165,7 @@ struct Parser::State {
             return node==root?nullptr:node->next;
         };
         unsigned visited=0;
+        std::vector<SheetLink> pendingFrames;
         for(auto node=root->first_child;node&&links.size()<sheetSourceLimit&&visited++<domNodeLimit;node=next(node)){
             if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT||node->ns!=LXB_NS_HTML)continue;
 
@@ -176,6 +184,20 @@ struct Parser::State {
                 });
                 ++index;
             }
+            if(node->local_name==LXB_TAG_IFRAME&&allowFrames&&pendingFrames.size()<4){
+                auto frame=lxb_dom_interface_element(node);
+                if(lxb_dom_element_has_attribute(frame,bytes("srcdoc"),6)||
+                   lxb_dom_element_has_attribute(frame,bytes("csp"),3))continue;
+                auto src=attr(frame,"src");
+                if(src.empty()||src.size()>4096)continue;
+                auto href=urls.target(src);
+                if(!href.empty()){
+                    SheetLink request{0,std::move(href),{}};
+                    request.frame=node;
+                    pendingFrames.push_back(std::move(request));
+                }
+                continue;
+            }
             if(node->local_name!=LXB_TAG_LINK)continue;
             auto e=lxb_dom_interface_element(node);
             auto media=lower(attr(e,"media"));
@@ -185,6 +207,7 @@ struct Parser::State {
             auto href=urls.target(attr(e,"href"));
             if(!href.empty())links.push_back({index,std::move(href),{std::move(media)}});
         }
+        for(auto& frame:pendingFrames)if(links.size()<sheetSourceLimit)links.push_back(std::move(frame));
     }
     void cascade(const Sheets& sheets){
         if(!links.empty())links.reserve(sheetSourceLimit);
@@ -194,6 +217,10 @@ struct Parser::State {
             if(payload.bytes.size()>styleBytesLeft)break;
             styleBytesLeft-=unsigned(payload.bytes.size());
             if(payload.bytes.empty())continue;
+            if(links[i].frame){
+                frames.emplace(links[i].frame,payload.bytes);
+                continue;
+            }
             if(!payload.finalUrl.empty())links[i].href=payload.finalUrl;
             Name data=payload.bytes;
             if(data.starts_with("\xef\xbb\xbf"))data.remove_prefix(3);
@@ -357,10 +384,13 @@ void Parser::snapshot(Packet& output){
     output.meta.pendingStyles=std::min(sheetLimit,unsigned(state->links.size())-state->pendingStart);
     output.meta.styleRound=state->styleRound;
     output.meta.styleBytesLeft=state->styleBytesLeft;
-    for(unsigned i=0;i<output.meta.pendingStyles;++i)
-        output.meta.sheets[i]=writer.putUrl(state->links[state->pendingStart+i].href);
+    for(unsigned i=0;i<output.meta.pendingStyles;++i){
+        auto& request=state->links[state->pendingStart+i];
+        output.meta.sheets[i]=writer.putUrl(request.href);
+        if(request.frame)output.meta.frameSlots|=1u<<i;
+    }
     if(state->html)buildSnapshot(output,state->doc,state->url,{state->viewportWidth,state->viewportHeight,state->density},
-                                 state->sheetInputs,state->domIds,state->nextDomId);
+                                 state->sheetInputs,state->frames,state->domIds,state->nextDomId);
     else {
         Item text;
         text.text=writer.put(state->plain);

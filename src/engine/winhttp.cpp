@@ -132,6 +132,15 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
     static_assert(std::size(codes)==size_t(Header::AllowOrigin));
     for(size_t i=0;i<std::size(codes);++i)r.fields[i]=stream->query(codes[i]);
     r.fields[size_t(Header::AllowOrigin)]=stream->query(WINHTTP_QUERY_CUSTOM,L"Access-Control-Allow-Origin");
+    // A presence test avoids accepting oversized or repeated embedding policies.
+    auto checkHeader=[&](Header key,const wchar_t* name){
+        DWORD bytes=0;
+        if(WinHttpQueryHeaders(stream->request.h,WINHTTP_QUERY_CUSTOM,name,nullptr,&bytes,nullptr)||
+           GetLastError()!=ERROR_WINHTTP_HEADER_NOT_FOUND)r.fields[size_t(key)]=L"present";
+    };
+    checkHeader(Header::Csp,L"Content-Security-Policy");
+    checkHeader(Header::FrameOptions,L"X-Frame-Options");
+    checkHeader(Header::Disposition,L"Content-Disposition");
     stream->incremental=!download&&!_wcsnicmp(r.header(Header::Type).c_str(),L"text/html",9);
     return stream;
 }

@@ -302,6 +302,16 @@ if(options.starts_with(L"--markup=")){
             seen=item.visible&&!item.pointerTarget()&&!item.textSelectable;
         if(!seen)return 256;
     }
+    navigate(w,base+L"/frame-http");
+    {
+        auto framed=wait();
+        if(!framed||text(*framed)!=L"NetworkChild")return 262;
+    }
+    for(auto path:{L"/frame-parent-policy",L"/frame-meta-policy",L"/frame-cross"}){
+        navigate(w,base+path);
+        auto restricted=wait();
+        if(!restricted||text(*restricted)!=L"SecureParent")return 263;
+    }
     navigate(w,base+L"/frame");
     {
         auto framed=wait();

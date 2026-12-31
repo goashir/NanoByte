@@ -64,6 +64,7 @@ struct Work {
     ULONGLONG fontStart=0;
     Kind kind=Kind::Document;
     unsigned sheetSlots=0;
+    bool frame=false;
     std::shared_ptr<StylesheetBatch> batch;
     unsigned imageSlot=0;
     web::FormEncoding encoding=web::FormEncoding::Url;
@@ -328,6 +329,9 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     page.stage=Stage::Receiving;
     page.url=r.finalUrl;
     page.httpStatus=r.status;
+    // Cached HTML lacks embedding policy metadata. Only a fresh response
+    // with no CSP may authorize subdocument requests.
+    page.allowFrameFetch=!css&&r.status==200&&r.header(Header::Csp).empty();
     if(css&&(r.status==301||r.status==302||r.status==303||r.status==307||r.status==308)){
         web::markup::Urls base(web::markup::utf8(url));
         auto target=base.target(web::markup::utf8(r.header(Header::Location)));
@@ -529,13 +533,37 @@ void receiveFont(Page& page,const Work& work){
     resource.elapsed=unsigned(std::min<ULONGLONG>(60000,GetTickCount64()-work.fontStart));
     resource.ready=true;
 }
+std::string fetchStaticFrame(Page& page,const Work& work){
+    if(!page.allowFrameFetch||!sameOrigin(page.url,work.url))return {};
+    Response response(page.stylesCancel.get_token());
+    response.noRedirect=true;
+    response.omitCookies=true;
+    if(!response.open(work.url,work.priv,L"Accept: text/html\r\n",false,&work.generation)||
+       response.status!=200||!sameOrigin(page.url,response.finalUrl)||
+       !response.header(Header::Csp).empty()||!response.header(Header::FrameOptions).empty()||
+       !response.header(Header::Disposition).empty())return {};
+    auto media=lower(response.header(Header::Type));
+    std::erase_if(media,[](wchar_t c){return c==L' '||c==L'\t';});
+    if(media!=L"text/html"&&media!=L"text/html;charset=utf-8")return {};
+    std::string html;
+    char buffer[8192];
+    DWORD n=0;
+    for(;;){
+        if(!response.read(buffer,sizeof(buffer),n)||html.size()+n>(128u<<10))return {};
+        if(!n)break;
+        html.append(buffer,n);
+    }
+    if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,html.data(),int(html.size()),nullptr,0))return {};
+    return html;
+}
 void receiveStyles(Page& page,const Work& work){
     std::string bytes;
     std::wstring finalUrl=work.url;
     std::stop_callback stop(page.cancel.get_token(),[&]{page.stylesCancel.request_stop();});
     if(!page.stylesCancel.stop_requested()){
         try{
-            for(unsigned hop=0;hop<8&&!page.stylesCancel.stop_requested();++hop){
+            if(work.frame)bytes=fetchStaticFrame(page,work);
+            else for(unsigned hop=0;hop<8&&!page.stylesCancel.stop_requested();++hop){
                 Page resource;
                 resource.bypassCache=page.bypassCache;
                 resource.cancel=page.stylesCancel;
@@ -748,9 +776,16 @@ void requestStyles(const std::shared_ptr<Page>& page,bool priv){
         if(ref.empty()||ref.size()>4096)continue;
         std::wstring url(ref.substr(0,ref.find(L'#')));
         if(!external(url))continue;
-        auto existing=std::find_if(requests.begin(),requests.end(),[&](const Work& work){return work.url==url;});
+        bool frame=(doc.meta.frameSlots&(1u<<i))!=0;
+        if(frame&&(!page->allowFrameFetch||!sameOrigin(page->url,url)||page->url==url))continue;
+        auto existing=std::find_if(requests.begin(),requests.end(),[&](const Work& work){
+            return work.frame==frame&&work.url==url;
+        });
         if(existing!=requests.end())existing->sheetSlots|=1u<<i;
-        else requests.push_back({page,std::move(url),priv,page->generation,Work::Kind::Stylesheet,1u<<i});
+        else{
+            requests.emplace_back(page,std::move(url),priv,page->generation,Work::Kind::Stylesheet,1u<<i);
+            requests.back().frame=frame;
+        }
     }
     for(auto& request:requests)request.batch=batch;
     batch->pending=requests.size();

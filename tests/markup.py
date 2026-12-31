@@ -310,6 +310,21 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<p style="pointer-events:auto;user-select:text">InertText</p>'
                     b'<input name=kept value=yes><details><summary>Show</summary>Body</details>'
                     b'</section><button>Send</button><p>ActiveTarget</p></form>')
+        elif self.path == '/frame-http':
+            body = (b'<iframe src="/frame-ok"></iframe><iframe src="/frame-deny"></iframe>'
+                    b'<iframe src="/frame-policy"></iframe><iframe src="/frame-redirect"></iframe>')
+        elif self.path == '/frame-ok':
+            body = b'<p>NetworkChild</p><iframe src="/frame-never"></iframe>'
+        elif self.path in ('/frame-deny', '/frame-policy', '/frame-never'):
+            body = b'<p>ForbiddenFrame</p>'
+        elif self.path == '/frame-redirect':
+            status, body = 302, b''
+        elif self.path == '/frame-parent-policy':
+            body = b'<p>SecureParent</p><iframe src="/frame-never"></iframe>'
+        elif self.path == '/frame-meta-policy':
+            body = b'<meta http-equiv="Content-Security-Policy" content="frame-src &apos;none&apos;"><p>SecureParent</p><iframe src="/frame-never"></iframe>'
+        elif self.path == '/frame-cross':
+            body = f'<p>SecureParent</p><iframe src="http://localhost:{self.server.server_port}/frame-never"></iframe>'.encode()
         elif self.path == '/frame':
             body = (b'<title>Outer</title><iframe sandbox src="/ignored" srcdoc="'
                     b'<title>Child</title><link rel=stylesheet href=/ignored.css>'
@@ -373,6 +388,14 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         self.send_response(status)
+        if self.path == '/frame-redirect':
+            self.send_header('Location', '/frame-never')
+        if self.path == '/frame-deny':
+            self.send_header('X-Frame-Options', 'DENY')
+        if self.path == '/frame-policy':
+            self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
+        if self.path == '/frame-parent-policy':
+            self.send_header('Content-Security-Policy', "frame-src 'none'")
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'public, max-age=120')
@@ -409,6 +432,8 @@ if __name__ == '__main__':
                 subprocess.run(['build/test.exe', f'--markup={server.server_port}'], timeout=40, check=True,
                                env=env, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW)
                 assert hits['/start'] == hits['/continue'] == hits['/docs/article?q=1&lang=fa'] == 1
+                assert hits['/frame-ok'] == hits['/frame-deny'] == hits['/frame-policy'] == hits['/frame-redirect'] == 1
+                assert not hits['/frame-never']
                 assert hits['/mark.png'] >= 1
                 assert hits['/photo.png'] == 1
                 assert hits['/missing'] == hits['/server-error'] == 1

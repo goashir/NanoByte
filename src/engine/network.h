@@ -19,7 +19,7 @@ inline constexpr auto pressureMiB=budget::pressure;
 enum class Backend { Curl, WinHttp };
 Backend backend();
 void setBackend(Backend);
-enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Modified,Expires,Date,AllowOrigin,Count };
+enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Modified,Expires,Date,AllowOrigin,Csp,FrameOptions,Disposition,Count };
 struct Metadata {
     DWORD status=0;
     bool http2=false,http3=false;
@@ -78,7 +78,7 @@ struct Page {
     std::shared_ptr<TabCache> cache;
     std::wstring title,body,url,mime;
     std::string bytes, source;
-    bool sourceLimited=false,bypassCache=false;
+    bool sourceLimited=false,bypassCache=false,allowFrameFetch=false;
     bool truncated=false,failed=false;
     DWORD httpStatus=0;
     std::weak_ptr<web::Worker> worker;
