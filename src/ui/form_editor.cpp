@@ -159,9 +159,11 @@ bool openFormEditor(HWND window,int index){
     if(web::formEditor&&GetFocus()==web::formEditor)SetFocus(window);
     if(!doc->layout)return false;
     const bool multiline=item.control==web::Control::TextArea;
-    const DWORD style=multiline?ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL:
+    const bool noWrap=item.whiteSpace==web::WhiteSpaceMode::Pre||item.whiteSpace==web::WhiteSpaceMode::NoWrap;
+    const DWORD style=multiline?ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL|
+                                (noWrap?ES_AUTOHSCROLL|WS_HSCROLL:0):
                                 ES_AUTOHSCROLL|((item.flags&web::Password)?ES_PASSWORD:0);
-    if(web::formEditor&&((GetWindowLongPtr(web::formEditor,GWL_STYLE)^style)&(ES_MULTILINE|ES_PASSWORD))){
+    if(web::formEditor&&((GetWindowLongPtr(web::formEditor,GWL_STYLE)^style)&(ES_MULTILINE|ES_PASSWORD|ES_AUTOHSCROLL))){
         DestroyWindow(web::formEditor);
         web::formEditor=nullptr;
     }
@@ -180,7 +182,7 @@ bool openFormEditor(HWND window,int index){
     web::dirtyFormEditor=false;
     auto value=forms::formFieldValue(*doc,item,index);
     if(multiline)value=forms::normalizeFormText(value);
-    SendMessage(web::formEditor,EM_SETLIMITTEXT,std::max(1u,std::min(item.maxLength,4096u)),0);
+    SendMessage(web::formEditor,EM_SETLIMITTEXT,std::max(1u,std::min(item.maxLength,4096u)*(multiline?2u:1u)),0);
     web::syncingFormEditor=true;
     SetWindowText(web::formEditor,value.c_str());
     web::syncingFormEditor=false;
@@ -200,14 +202,33 @@ bool handleFormEditorCommand(HWND window,WPARAM wParam,LPARAM lParam){
             const auto& field=doc->items[web::formEditorItem];
             auto nodeId=field.domNodeId;
             auto actualLength=std::max(0,GetWindowTextLength(web::formEditor));
-            auto length=std::min(actualLength,int(std::min(field.maxLength,4096u)));
+            const bool multiline=field.control==web::Control::TextArea;
+            const auto limit=std::min(field.maxLength,4096u);
+            auto length=std::min(actualLength,int(limit)*(multiline?2:1));
             std::wstring value(size_t(length)+1,L'\0');
             GetWindowText(web::formEditor,value.data(),length+1);
             value.resize(length);
-            if(actualLength>length){
+            DWORD caret=DWORD(length);
+            if(multiline){
+                SendMessage(web::formEditor,EM_GETSEL,0,reinterpret_cast<LPARAM>(&caret));
+                caret=std::min(caret,DWORD(length));
+                for(size_t i=caret;i>1;--i)
+                    if(value[i-1]==L'\n'&&value[i-2]==L'\r')--caret;
+                web::normalizeTextarea(value);
+            }
+            if(actualLength>length||value.size()>limit){
+                // Discard excess inserted text before the caret, keeping the suffix.
+                const size_t excess=value.size()>limit?value.size()-limit:0;
+                size_t start=caret>excess?caret-excess:0;
+                size_t end=start+excess;
+                if(start&&IS_HIGH_SURROGATE(value[start-1]))--start;
+                if(end<value.size()&&IS_LOW_SURROGATE(value[end]))++end;
+                value.erase(start,end-start);
+                auto native=multiline?forms::normalizeFormText(value):value;
+                const auto position=start+std::count(value.begin(),value.begin()+start,L'\n');
                 web::syncingFormEditor=true;
-                SetWindowText(web::formEditor,value.c_str());
-                SendMessage(web::formEditor,EM_SETSEL,length,length);
+                SetWindowText(web::formEditor,native.c_str());
+                SendMessage(web::formEditor,EM_SETSEL,position,position);
                 web::syncingFormEditor=false;
             }
             // Leave the active native edit buffer alone so the caret stays put.

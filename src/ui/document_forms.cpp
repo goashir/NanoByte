@@ -66,6 +66,7 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
         return web::rangeNumberText(web::rangeState(doc,field).value);
     if(field.control==web::Control::TextArea){
         if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
+        if(field.flags&web::HasValue)return std::wstring(doc.read(field.value));
         std::wstring value;
         for(size_t i=index+1;i<doc.items.size();++i){
             const auto& child=doc.items[i];

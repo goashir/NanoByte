@@ -254,14 +254,15 @@ bool checkFormTextareaEditing(HWND window,web::Document& doc){
     GetWindowText(editor,initial,int(std::size(initial)));
     if(std::wstring_view(initial).find(L"first line")==std::wstring_view::npos)return false;
     constexpr wchar_t edited[]=L"typed first\r\ntyped second";
+    constexpr wchar_t stored[]=L"typed first\ntyped second";
     // Exercise a user edit. Multiline WM_SETTEXT skips EN_CHANGE.
     SendMessage(editor,EM_SETSEL,0,-1);
     SendMessage(editor,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(edited));
     auto changed=doc.formValues.find(nodeId);
-    if(changed==doc.formValues.end()||changed->second!=edited)return false;
+    if(changed==doc.formValues.end()||changed->second!=stored)return false;
     SetFocus(window);
     auto restored=doc.formValues.find(nodeId);
-    return restored!=doc.formValues.end()&&restored->second==edited&&doc.layout==nullptr;
+    return restored!=doc.formValues.end()&&restored->second==stored&&doc.layout==nullptr;
 }
 bool checkEmptyFormTextareaEditing(HWND window,web::Document& doc){
     if(!doc.layout||!std::any_of(doc.layout->lines.begin(),doc.layout->lines.end(),[](auto& line){

@@ -468,6 +468,23 @@ if(options.starts_with(L"--markup=")){
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);
     if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
+    navigate(w,base+L"/textarea-values");
+    {
+        auto page=wait();
+        if(!page)return 281;
+        int submit=-1;
+        for(size_t i=0;i<page->items.size();++i){
+            const auto& item=page->items[i];
+            if(item.kind!=web::Kind::Open)continue;
+            if(item.flags&web::Submit)submit=int(i);
+            if(page->read(item.name)==L"off"&&item.whiteSpace!=web::WhiteSpaceMode::Pre)return 282;
+        }
+        extern bool buildFormRequest(const web::Document&,int,std::wstring&,std::wstring&,std::string&);
+        std::wstring url,method;
+        std::string body;
+        if(submit<0||!buildFormRequest(*page,submit,url,method,body)||
+           body!="raw=++a++b%0D%0Ac%0D%0Ad++&off=x++y%26z&short=a%0D%0Ab")return 283;
+    }
     navigate(w,base+L"/select-required");
     {
         auto page=wait();

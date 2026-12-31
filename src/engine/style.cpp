@@ -832,7 +832,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent,bool embedde
         item.height={float(item.size),SizeUnit::Pixels};
         item.borderRadius=3;
     }
-    if(tag=="textarea")item.whiteSpace=WhiteSpaceMode::PreWrap;
+    if(tag=="textarea")item.whiteSpace=lower(attr(e,"wrap"))=="off"?WhiteSpaceMode::Pre:WhiteSpaceMode::PreWrap;
     if(tag=="body")std::fill_n(item.margin,4,8);
     const bool heading=tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6';
     if(heading){

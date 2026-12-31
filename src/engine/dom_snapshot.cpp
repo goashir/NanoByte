@@ -646,7 +646,19 @@ struct Tree {
             if(lxb_dom_element_has_attribute(e,bytes("checked"),7))item.flags|=Checked|InitialChecked;
         }else if(name=="textarea"){
             item.control=Control::TextArea;
-            item.placeholder=writer.put(wide(attr(e,"placeholder").substr(0,4096)));
+            std::string raw;
+            for(auto child=node->first_child;child;child=child->next){
+                if(child->type!=LXB_DOM_NODE_TYPE_TEXT)continue;
+                const auto& data=lxb_dom_interface_character_data(child)->data;
+                raw.append(str(data.data,data.length));
+            }
+            auto initial=wide(raw);
+            normalizeTextarea(initial);
+            item.value=writer.put(initial);
+            item.flags|=HasValue;
+            auto hint=wide(attr(e,"placeholder").substr(0,4096));
+            normalizeTextarea(hint);
+            item.placeholder=writer.put(hint);
             item.name=writer.put(wide(attr(e,"name")));
         }else if(name=="select"){
             item.control=Control::Select;
@@ -706,7 +718,7 @@ struct Tree {
         }
         if(item.placeholder.length&&!writer.generatedRules[static_cast<unsigned>(GeneratedPart::Placeholder)].empty())
             item.placeholderInk=generatedPresentation(writer,e,GeneratedPart::Placeholder,item,0).style.color;
-        if(item.control!=Control::None)item.controlId=writer.out.meta.count;
+        if(item.control!=Control::None&&(!style.block||item.control==Control::Hidden))item.controlId=writer.out.meta.count;
         if(item.control==Control::Hidden){item.kind=Kind::Text;writer.emit(item);return;}
         if((item.flags&TableCell)&&(name=="td"||name=="th")){
             item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"colspan"),1),1LL,64LL));
@@ -794,7 +806,7 @@ struct Tree {
                 writer.emit(gap);
             }
             item.kind=Kind::Open;
-            if(item.control==Control::Select)item.controlId=writer.out.meta.count;
+            if(item.control!=Control::None)item.controlId=writer.out.meta.count;
             if(item.control==Control::Radio&&(item.flags&Checked)&&item.name.length){
                 auto& packet=writer.out;
                 RadioGroup key{item.formId,{packet.text+item.name.start,item.name.length}};
@@ -836,6 +848,22 @@ struct Tree {
             else if(frameCount<16&&frameBytes){
                 if(frames&&frames->contains(node))staticFrame(frames->at(node),item);
                 else staticFrame(frameData(attr(e,"src"),frameBytes),item);
+            }
+        }else if(name=="textarea"){
+            // Share the raw value with the normal pre-wrapped run. CSS may
+            // change display whitespace but never the submitted value.
+            if(item.whiteSpace==WhiteSpaceMode::PreWrap||item.whiteSpace==WhiteSpaceMode::Pre||
+               item.whiteSpace==WhiteSpaceMode::BreakSpaces){
+                Item run=item;
+                run.kind=Kind::Text;
+                run.text=item.value;
+                if(node->first_child){
+                    run.domNodeId=domId(node->first_child);
+                    run.parentDomNodeId=item.domNodeId;
+                }
+                writer.emit(run);
+            }else if(item.value.length){
+                emitText(item,utf8({writer.out.text+item.value.start,item.value.length}));
             }
         }else if(name=="select"){
             std::vector<std::pair<lxb_dom_node_t*,bool>> options;

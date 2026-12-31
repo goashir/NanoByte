@@ -173,6 +173,8 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<input name=t type=time min=22:00 max=02:00 step=900 value=23:30>'
                     b'<input name=l type=datetime-local step=0.001 value="2024-03-01 09:00:00.120">'
                     b'</form>')
+        elif self.path == '/textarea-values':
+            body = b'<form method=post action="/submit"><textarea name=raw style="white-space:normal">  a  b&#13;c&#13;&#10;d  </textarea><textarea name=off wrap=off>\nx  y&amp;z</textarea><textarea name=short maxlength=3>a&#10;b</textarea><button>Send</button></form>'
         elif self.path == '/select-required':
             body = (b'<form method=post action="/submit">'
                     b'<select name=a required><option value="">Pick</select>'

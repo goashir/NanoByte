@@ -4,6 +4,19 @@
 #include <cmath>
 
 namespace web {
+// HTML exposes one LF per line break even when the native editor uses CRLF.
+inline void normalizeTextarea(std::wstring& text){
+    auto first=text.find(L'\r');
+    if(first==text.npos)return;
+    size_t out=first;
+    for(size_t i=first;i<text.size();++i){
+        if(text[i]!=L'\r'){text[out++]=text[i];continue;}
+        if(i+1<text.size()&&text[i+1]==L'\n')++i;
+        text[out++]=L'\n';
+    }
+    text.resize(out);
+}
+
 inline bool htmlNumber(std::string_view value,double& result){
     // from_chars also accepts a trailing decimal point, unlike HTML.
     if(value.empty()||value.front()=='+')return false;
