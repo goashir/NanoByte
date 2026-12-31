@@ -551,11 +551,13 @@ std::optional<std::wstring> generatedText(Name raw,Element* element,long long nu
 }
 
 GeneratedPresentation generatedPresentation(const Writer& writer,Element* element,GeneratedPart part,
-                                             unsigned inherited,long long number){
+                                             const Item& host,long long number){
     const auto& index=writer.generatedRules[static_cast<unsigned>(part)];
     const auto found=index.find(element);
-    GeneratedPresentation result{inherited,{}};
+    GeneratedPresentation result{host,{}};
+    const unsigned inherited=host.color;
     if(found==index.end())return result;
+    std::vector<Rule> typography;
     std::tuple<lxb_css_selector_specificity_t,size_t,size_t> bestColor{},bestContent{};
     for(const auto& entry:found->second){
         auto order=writer.order.find(&entry.declarations->rule);
@@ -563,16 +565,25 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
             if(rule->type!=LXB_CSS_RULE_DECLARATION)continue;
             const auto* declaration=lxb_css_rule_declaration(rule);
             std::string name;
-            if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name)||(name!="color"&&name!="content"))continue;
+            if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name))continue;
+            const bool textStyle=part!=GeneratedPart::Marker&&
+                (name=="font-size"||name=="font-weight"||name=="font-style"||name=="letter-spacing");
+            if(name!="color"&&name!="content"&&!textStyle)continue;
             auto priority=entry.specificity;
             lxb_css_selector_sp_set_i(priority,declaration->important?1:0);
             auto rank=std::tuple{priority,order==writer.order.end()?0:order->second,declaration->offset.name_begin};
             auto& best=name=="color"?bestColor:bestContent;
-            if(rank<best)continue;
+            if(!textStyle&&rank<best)continue;
             std::string raw;
             if(lxb_css_property_serialize(declaration->u.user,declaration->type,append,&raw))continue;
             if(raw.find("var(")!=std::string::npos)raw=variable(writer,element,raw);
             const auto value=lower(trim(raw));
+            if(textStyle){
+                if(typography.size()<96)
+                    typography.push_back({std::move(name),value,priority,&entry.declarations->rule,
+                        declaration->offset.name_begin,std::get<1>(rank)});
+                continue;
+            }
             if(name=="content"){
                 if(value=="normal"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")
                     result.content.reset();
@@ -586,9 +597,16 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
             if(value=="inherit"||value=="unset"||value=="revert")candidate=inherited;
             else if(value=="initial")candidate=0xff000000;
             else if(!candidate&&color(value,1,inherited)!=0)continue;
-            result.color=candidate;
+            result.style.color=candidate;
             best=rank;
         }
+    }
+    if(result.content&&!result.content->empty()){
+        std::stable_sort(typography.begin(),typography.end(),[](const Rule& a,const Rule& b){
+            return std::tuple{a.name!="font-size",a.priority,a.order,a.position}<
+                   std::tuple{b.name!="font-size",b.priority,b.order,b.position};
+        });
+        for(const auto& rule:typography)applyTypographyProperty(writer,result.style,host,rule.name,rule.value);
     }
     return result;
 }

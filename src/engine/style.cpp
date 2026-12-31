@@ -348,6 +348,50 @@ void applyOutline(Item& item,const Item& parent,Name key,Name value){
     outline=parsed;
 }
 
+void applyTypographyProperty(const Writer& writer,Item& item,const Item& parent,Name key,Name value){
+    if(key=="font-size"){
+        if(auto size=fontSizeValue(value,parent.size))item.size=*size;
+        else if(auto length=calculatedLength(value,parent.size)){
+            const double resolved=length->value+(length->percent*parent.size+length->vw*writer.viewport.width+
+                length->vh*writer.viewport.height)*.01;
+            item.size=int(std::lround(std::clamp(resolved,6.,128.)));
+        }
+    }
+    else if(key=="font-weight"){
+        if(value=="inherit"||value=="unset"){
+            item.fontWeight=parent.fontWeight;
+            flag(item,Bold,bool(parent.flags&Bold));
+        }else if(value=="normal"||value=="initial"||value=="revert"){
+            item.fontWeight=400;
+            flag(item,Bold,false);
+        }else if(value=="bold"){
+            item.fontWeight=700;
+            flag(item,Bold,false);
+        }else if(value=="bolder"||value=="lighter"){
+            unsigned parentWeight=parent.fontWeight;
+            if(parent.flags&Bold)parentWeight=std::max(parentWeight,700u);
+            if(value=="bolder")item.fontWeight=parentWeight<=350?400:parentWeight<=550?700:900;
+            else item.fontWeight=parentWeight<=550?100:parentWeight<=750?400:parentWeight<=900?700:900;
+            flag(item,Bold,false);
+        }else if(auto weight=fontWeightValue(value)){
+            item.fontWeight=*weight;
+            flag(item,Bold,false);
+        }
+    }
+    else if(key=="font-style"){
+        if(value=="inherit"||value=="unset")item.fontStyle=parent.fontStyle;
+        else if(value=="normal"||value=="initial"||value=="revert")item.fontStyle=FontStyle::Normal;
+        else if(value=="italic")item.fontStyle=FontStyle::Italic;
+        else if(value=="oblique")item.fontStyle=FontStyle::Oblique;
+        flag(item,Italic,item.fontStyle!=FontStyle::Normal);
+    }
+    else if(key=="letter-spacing"){
+        if(value=="inherit"||value=="unset")item.letterSpacing=parent.letterSpacing;
+        else if(value=="normal"||value=="initial"||value=="revert")item.letterSpacing=0;
+        else if(auto spacing=spacingLength(value,item.size))item.letterSpacing=*spacing;
+    }
+}
+
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
@@ -503,11 +547,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         return float(length->value+(length->percent*em+length->vw*writer.viewport.width+
             length->vh*writer.viewport.height)*.01);
     };
-    for(auto& rule:rules)if(rule.name=="font-size"){
-        auto value=lower(trim(rule.value));
-        if(auto size=fontSizeValue(value,parent.size))item.size=*size;
-        else if(auto size=computedCalc(value,parent.size))item.size=int(std::lround(std::clamp(*size,6.f,128.f)));
-    }
+    for(auto& rule:rules)if(rule.name=="font-size")
+        applyTypographyProperty(writer,item,parent,"font-size",lower(trim(rule.value)));
     // Resolve color before other declarations because currentColor refers to
     // the element's final color regardless of declaration order.
     for(auto& rule:rules)if(rule.name=="color"){
@@ -695,27 +736,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.objectFromBottom=position->fromBottom;
             }
         }
-        else if(key=="font-weight"){
-            if(value=="inherit"||value=="unset"){
-                item.fontWeight=parent.fontWeight;
-                flag(item,Bold,bool(parent.flags&Bold));
-            }else if(value=="normal"||value=="initial"||value=="revert"){
-                item.fontWeight=400;
-                flag(item,Bold,false);
-            }else if(value=="bold"){
-                item.fontWeight=700;
-                flag(item,Bold,false);
-            }else if(value=="bolder"||value=="lighter"){
-                unsigned parentWeight=parent.fontWeight;
-                if(parent.flags&Bold)parentWeight=std::max(parentWeight,700u);
-                if(value=="bolder")item.fontWeight=parentWeight<=350?400:parentWeight<=550?700:900;
-                else item.fontWeight=parentWeight<=550?100:parentWeight<=750?400:parentWeight<=900?700:900;
-                flag(item,Bold,false);
-            }else if(auto weight=fontWeightValue(value)){
-                item.fontWeight=*weight;
-                flag(item,Bold,false);
-            }
-        }
+        else if(key=="font-weight")applyTypographyProperty(writer,item,parent,key,value);
         else if(key=="font-stretch"){
             if(value=="inherit"||value=="unset")item.fontStretch=parent.fontStretch;
             else if(value=="initial"||value=="revert")item.fontStretch=5;
@@ -751,13 +772,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="initial"||value=="revert")applyVariantFeatures(mask,{});
             else if(auto variant=parseFontVariant(value,groups))applyVariantFeatures(mask,*variant);
         }
-        else if(key=="font-style"){
-            if(value=="inherit"||value=="unset")item.fontStyle=parent.fontStyle;
-            else if(value=="normal"||value=="initial"||value=="revert")item.fontStyle=FontStyle::Normal;
-            else if(value=="italic")item.fontStyle=FontStyle::Italic;
-            else if(value=="oblique")item.fontStyle=FontStyle::Oblique;
-            flag(item,Italic,item.fontStyle!=FontStyle::Normal);
-        }
+        else if(key=="font-style")applyTypographyProperty(writer,item,parent,key,value);
         else if(key=="text-transform"){
             if(value=="inherit"||value=="unset")item.textTransform=parent.textTransform;
             else if(value=="initial"||value=="revert"||value=="none")item.textTransform=TextTransform::None;
@@ -782,9 +797,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(name=="monospace")name="Consolas";
             item.font=writer.put(wide(name.substr(0,80)));
         }else if(key=="letter-spacing"){
-            if(value=="inherit"||value=="unset")item.letterSpacing=parent.letterSpacing;
-            else if(value=="normal"||value=="initial"||value=="revert")item.letterSpacing=0;
-            else if(auto spacing=spacingLength(value,item.size))item.letterSpacing=*spacing;
+            applyTypographyProperty(writer,item,parent,key,value);
         }else if(key=="word-spacing"){
             if(value=="inherit"||value=="unset")item.wordSpacing=parent.wordSpacing;
             else if(value=="normal"||value=="initial"||value=="revert")item.wordSpacing=0;

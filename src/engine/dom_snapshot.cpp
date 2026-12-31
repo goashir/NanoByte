@@ -253,10 +253,9 @@ struct Tree {
     }
 
     void emitPseudoText(Element* element,const Item& host,GeneratedPart part,long long number){
-        auto generated=generatedPresentation(writer,element,part,host.color,number);
+        auto generated=generatedPresentation(writer,element,part,host,number);
         if(!generated.content||generated.content->empty())return;
-        Item item=host;
-        item.color=generated.color;
+        auto& item=generated.style;
         item.elementId={};
         item.namedAnchor=false;
         item.hasTabIndex=false;
@@ -488,10 +487,10 @@ struct Tree {
                 number=list->ordered&&name=="li"?listInteger(attr(e,"value"),list->next):list->next;
                 list->next=number+list->step;
             }
-            auto presentation=generatedPresentation(writer,e,GeneratedPart::Marker,item.color,number);
+            auto presentation=generatedPresentation(writer,e,GeneratedPart::Marker,item,number);
             item.customMarkerContent=presentation.content.has_value();
             item.marker=writer.put(presentation.content?*presentation.content:listMarker(item.listStyle,number));
-            item.markerInk=presentation.color;
+            item.markerInk=presentation.style.color;
         }
         if(name=="a"){
             item.link=writer.putUrl(urls.target(attr(e,"href")));
