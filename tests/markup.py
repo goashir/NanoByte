@@ -300,6 +300,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'
                     b'padding:12px;border:2px solid red}</style><article>Box</article>')
+        elif self.path == '/image-submit':
+            body = (b'<style>body{margin:0}input{display:block}</style><form method=post action=/coords>'
+                    b'<input type=image name=map width=80 height=50 src=/photo.png value=ignored>'
+                    b'<input type=image alt=Send width=80 height=50></form>')
         elif self.path == '/inert':
             body = (b'<form method=post action=/submit><section inert>'
                     b'<a href=/sizing tabindex=1>HiddenTarget</a>'

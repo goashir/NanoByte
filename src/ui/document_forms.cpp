@@ -382,7 +382,7 @@ std::optional<std::wstring> forms::steppedValue(const web::Document& doc,unsigne
     return text;
 }
 
-bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url,std::wstring& method,std::string& body){
+static bool formRequestAt(const web::Document& doc,int submitIndex,std::wstring& url,std::wstring& method,std::string& body,POINT local){
     if(submitIndex<0||size_t(submitIndex)>=doc.items.size())return false;
     const auto& submitter=doc.items[submitIndex];
     bool submitButton=submitter.control==web::Control::Button&&(submitter.flags&web::Submit);
@@ -437,8 +437,15 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
     };
     for(size_t i=0;i<doc.items.size();++i){
         const auto& field=doc.items[i];
-        if(field.formId!=submitter.formId||doc.read(field.name).empty())continue;
-        if(field.flags&web::Disabled)continue;
+        if(field.formId!=submitter.formId||(field.flags&web::Disabled))continue;
+        if(int(i)==submitIndex&&submitButton&&field.imageAlt.length){
+            std::wstring prefix(doc.read(field.name));
+            if(!prefix.empty())prefix+=L'.';
+            if(!appendPair(prefix+L"x",std::to_wstring(local.x))||
+               !appendPair(prefix+L"y",std::to_wstring(local.y)))return false;
+            continue;
+        }
+        if(doc.read(field.name).empty())continue;
         // Options carry the select's name and form owner in document order.
         if(field.control==web::Control::Select){
             if((field.flags&web::SelectOption)&&(field.flags&web::Checked)&&
@@ -499,7 +506,10 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
     }
     return url.size()<=32767;
 }
-bool submitForm(HWND window,int submitIndex){
+bool buildFormRequest(const web::Document& doc,int index,std::wstring& url,std::wstring& method,std::string& body){
+    return formRequestAt(doc,index,url,method,body,{});
+}
+static bool submitAt(HWND window,int submitIndex,POINT local){
     auto& tab=tabs[active];
     if(!tab.response||!tab.response->document)return false;
     auto& doc=*tab.response->document;
@@ -550,7 +560,7 @@ bool submitForm(HWND window,int submitIndex){
     }
     std::wstring url,method;
     std::string body;
-    if(!buildFormRequest(doc,submitIndex,url,method,body)){
+    if(!formRequestAt(doc,submitIndex,url,method,body,local)){
         MessageBoxW(window,L"This form cannot be submitted by the current preview.",L"NanoByte",MB_OK|MB_ICONWARNING);
         return true;
     }
@@ -561,6 +571,8 @@ bool submitForm(HWND window,int submitIndex){
     navigate(window,std::move(url),true,std::move(method),std::move(body),encoding);
     return true;
 }
+
+bool submitForm(HWND window,int index){return submitAt(window,index,{});}
 
 bool forms::submitFormOnEnter(HWND window,web::Document& doc,int controlIndex){
     if(controlIndex<0||size_t(controlIndex)>=doc.items.size())return true;
@@ -758,7 +770,8 @@ static void chooseInputColor(HWND window,const std::shared_ptr<web::Document>& d
     doc->dispatch(id,web::DomEventType::Change);
     InvalidateRect(window,nullptr,FALSE);
 }
-bool activateFormControl(int index){
+bool activateFormControl(int index){return activateFormControl(index,{});}
+bool activateFormControl(int index,POINT local){
     auto& tab=tabs[active];
     if(!tab.response)return false;
     auto doc=tab.response->document;
@@ -779,7 +792,7 @@ bool activateFormControl(int index){
         auto window=GetParent(edit);
         if(button.fileInput)pickFile(window,doc,target);
         else if(button.flags&web::Reset)resetForm(window,index);
-        else if(button.flags&web::Submit)submitForm(window,index);
+        else if(button.flags&web::Submit)submitAt(window,index,local);
         return true;
     }
     if(control.summaryElement){

@@ -706,7 +706,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
         "div","p","pre","ul","ol","li","dl","dt","dd","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address","hgroup","menu","dialog","search"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
-    if(tag=="img"||tag=="svg"||tag=="video"||tag=="iframe"){
+    const bool imageButton=tag=="input"&&lower(attr(e,"type"))=="image";
+    if(tag=="img"||tag=="svg"||tag=="video"||tag=="iframe"||imageButton){
         if(tag=="video")item.objectFit=ObjectFit::Contain;
         result.block=false;
         auto dimension=[&](Name key){
@@ -774,7 +775,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.flags|=Center;
     }
     const bool formBox=tag=="input"||tag=="textarea"||tag=="select"||tag=="button";
-    if(formBox){
+    if(imageButton)result.block=item.inlineBlock=true;
+    if(formBox&&!imageButton){
         item.inlineBlock=true;
         item.size=13;
         item.fontList={};

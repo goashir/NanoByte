@@ -783,7 +783,8 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
         ReleaseCapture();
         if(msg==WM_LBUTTONUP){
-            int control=formControlAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            POINT local{};
+            int control=formControlAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp),&local);
             bool sameTarget=false;
             if(control>=0&&downTab==tabs[active].uid&&downPage&&tabs[active].response==downPage&&
                tabs[active].response->document){
@@ -796,7 +797,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
                 auto type=downPage->document->items[control].control;
                 focusFormControl(w,control);
                 if(type==web::Control::Text||type==web::Control::TextArea)return 0;
-                if(activateFormControl(control)){
+                if(activateFormControl(control,local)){
                     InvalidateRect(w,nullptr,FALSE);
                     return 0;
                 }

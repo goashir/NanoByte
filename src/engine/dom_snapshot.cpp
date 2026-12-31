@@ -548,6 +548,15 @@ struct Tree {
                 item.maxValue=writer.put(wide(attr(e,"max")));
                 item.stepValue=writer.put(wide(attr(e,"step")));
             }
+            else if(type=="image"){
+                item.control=Control::Button;
+                item.flags|=Submit;
+                auto source=urls.target(attr(e,"src"));
+                if(auto hash=source.find(L'#');hash!=source.npos)source.resize(hash);
+                item.image=writer.putUrl(source);
+                auto alt=attr(e,"alt");
+                item.imageAlt=writer.put(alt.empty()?L"Submit":wide(alt));
+            }
             else if(type=="button"||type=="submit"||type=="reset"){
                 item.control=Control::Button;
                 if(type=="submit"){
@@ -765,7 +774,7 @@ struct Tree {
                 if(placeholder)text.flags|=Placeholder;
                 // Empty fields still need a run for edits made after parsing.
                 writer.emit(text);
-            }else if(item.control==Control::Button&&(item.flags&HasValue)){
+            }else if(item.control==Control::Button&&!item.imageAlt.length&&(item.flags&HasValue)){
                 Item text=item;text.kind=Kind::Text;text.text=item.value;
                 if(text.text.length)writer.emit(text);
             }

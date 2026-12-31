@@ -4,7 +4,8 @@
 #include "../engine/network.h"
 #include <limits>
 
-int formControlAt(int x,int y){
+int formControlAt(int x,int y){return formControlAt(x,y,nullptr);}
+int formControlAt(int x,int y,POINT* local){
     auto& tab=tabs[active];
     int top=full?0:(header?px(bookmarksBar?128:96):0);
     if(!tab.response||y<top||dropdown)return -1;
@@ -28,7 +29,13 @@ int formControlAt(int x,int y){
            view.pointVisible(*doc,box.style->domNodeId,horizontal,position,false)&&
            view.acceptsHit(*doc,hitItem,*box.style)){
             int index=int(box.style-doc->items.data());
-            if(!box.style->summaryElement)return index;
+            if(!box.style->summaryElement){
+                if(local){
+                    local->x=LONG(std::max(0.f,horizontal-box.x-box.style->border-box.padding[3]));
+                    local->y=LONG(std::max(0.f,position-box.y-box.style->border-box.padding[0]));
+                }
+                return index;
+            }
             summary=index;
         }
     }

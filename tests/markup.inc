@@ -263,6 +263,25 @@ if(options.starts_with(L"--markup=")){
     DispatchMessageW(&task);
     disclosure->events().remove(listener);
     if(toggles!=1||PeekMessageW(&task,w,WM_APP+48,WM_APP+48,PM_REMOVE))return 225;
+    navigate(w,base+L"/image-submit");
+    {
+        auto page=wait();
+        if(!page)return 258;
+        paintContent(w,dc,{0,px(96),width,px(680)});
+        int image=formControlAt(px(12),px(96+16));
+        int unnamed=formControlAt(px(12),px(96+66));
+        if(image<0||unnamed<0||image==unnamed)return 259;
+        std::wstring url,method;
+        std::string body;
+        if(!buildFormRequest(*page,unnamed,url,method,body)||body!="x=0&y=0")return 260;
+        // This tab is still zoomed from the earlier shortcut test.
+        auto scale=page->layout->scale;
+        auto point=MAKELPARAM(int(std::lround(12.5f*scale)),px(96)+int(std::lround(16.5f*scale)));
+        SendMessage(w,WM_LBUTTONDOWN,MK_LBUTTON,point);
+        SendMessage(w,WM_LBUTTONUP,0,point);
+        auto posted=wait();
+        if(!posted||text(*posted)!=L"POST: map.x=12&map.y=16")return 261;
+    }
     navigate(w,base+L"/inert");
     {
         auto page=wait();
