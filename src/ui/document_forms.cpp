@@ -524,14 +524,21 @@ bool selectFormOption(int selectIndex,int optionIndex){
        size_t(optionIndex)>=doc->items.size())return false;
     const auto& select=doc->items[selectIndex];
     auto& option=doc->items[optionIndex];
-    if(select.kind!=web::Kind::Open||select.control!=web::Control::Select||
+    if((select.flags&web::Disabled)||select.kind!=web::Kind::Open||select.control!=web::Control::Select||
        option.control!=web::Control::Select||!(option.flags&web::SelectOption)||
        (option.flags&web::Disabled)||option.controlId!=select.controlId)return false;
+    const auto target=select.domNodeId;
+    auto notify=[&]{
+        doc->invalidateLayout();
+        doc->dispatch(target,web::DomEventType::Input);
+        doc->dispatch(target,web::DomEventType::Change);
+    };
     if(select.flags&web::Multiple){
         option.flags^=web::Checked;
-        doc->invalidateLayout();
+        notify();
         return true;
     }
+    if(option.flags&web::Checked)return true;
     auto current=doc->formSelections.find(select.domNodeId);
     if(current!=doc->formSelections.end()&&current->second==option.domNodeId)return true;
     for(size_t i=0;i<doc->items.size();++i){
@@ -542,7 +549,7 @@ bool selectFormOption(int selectIndex,int optionIndex){
         }
     }
     doc->formSelections[select.domNodeId]=option.domNodeId;
-    doc->invalidateLayout();
+    notify();
     return true;
 }
 bool openSelectMenu(HWND window,int selectIndex,int x,int y){
@@ -597,7 +604,10 @@ bool activateFormControl(int index){
     if(!doc||index<0||size_t(index)>=doc->items.size())return false;
     auto& control=doc->items[index];
     if(control.kind!=web::Kind::Open||(control.flags&web::Disabled))return false;
+    const auto target=control.domNodeId;
+    using E=web::DomEventType;
     if(control.summaryElement){
+        if(!doc->dispatch(target,E::Click))return true;
         for(int i=index-1;i>=0;--i){
             auto& owner=doc->items[i];
             if(!owner.detailsElement||owner.kind!=web::Kind::Open||owner.domNodeId!=control.parentDomNodeId)continue;
@@ -605,20 +615,36 @@ bool activateFormControl(int index){
             doc->hasSelection=doc->findActive=false;
             doc->invalidateLayout();
             doc->previousLayout.reset();
+            doc->dispatch(owner.domNodeId,E::Toggle);
             return true;
         }
         return false;
     }
-    if(control.control==web::Control::Checkbox){
-        control.flags^=web::Checked;
+    const bool radio=control.control==web::Control::Radio;
+    if(!radio&&control.control!=web::Control::Checkbox)return false;
+    const bool checked=control.flags&web::Checked;
+    if(radio&&checked){
+        doc->dispatch(target,E::Click);
         return true;
     }
-    if(control.control!=web::Control::Radio)return false;
-    auto name=doc->read(control.name);
-    if(!name.empty())for(auto& item:doc->items)
-        if(item.kind==web::Kind::Open&&item.formId==control.formId&&item.control==web::Control::Radio&&
-           doc->read(item.name)==name)
-            item.flags&=~web::Checked;
-    control.flags|=web::Checked;
+    // Click handlers observe the new state. Cancellation restores the group.
+    std::vector<size_t> previous;
+    if(radio){
+        auto name=doc->read(control.name);
+        if(!name.empty())for(auto& item:doc->items)
+            if(item.kind==web::Kind::Open&&item.formId==control.formId&&item.control==web::Control::Radio&&
+               (item.flags&web::Checked)&&doc->read(item.name)==name){
+                previous.push_back(&item-doc->items.data());
+                item.flags&=~web::Checked;
+            }
+    }
+    control.flags^=web::Checked;
+    if(!doc->dispatch(target,E::Click)){
+        control.flags^=web::Checked;
+        for(auto i:previous)doc->items[i].flags|=web::Checked;
+        return true;
+    }
+    doc->dispatch(target,E::Input);
+    doc->dispatch(target,E::Change);
     return true;
 }

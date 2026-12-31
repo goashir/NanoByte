@@ -75,6 +75,8 @@ void adoptDocument(net::Page& page,web::Document update){
             appendSubtreeMutation(update,*old,web::DomMutationKind::Removed,node.id,node.parent,0);
         }
         update.fontRevision=old->fontRevision+unsigned(!web::sameWebFontRules(*old,update));
+        update.listeners=old->listeners;
+        if(update.listeners)update.listeners->prune([&](auto node,auto){return !update.domNode(node);});
         update.webFonts=old->webFonts;
         update.fontLoadTimes=old->fontLoadTimes;
         update.previousLayout=old->layout?old:old->previousLayout;

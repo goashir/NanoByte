@@ -142,7 +142,27 @@ bool checkFormControlInteraction(HWND window,web::Document& doc){
         SendMessage(window,WM_LBUTTONUP,0,coordinates);
     };
     bool wasChecked=doc.items[checkboxIndex].flags&web::Checked;
+    using E=web::DomEventType;
+    const auto id=doc.items[checkboxIndex].domNodeId;
+    auto path=doc.domEventPath(id);
+    if(path.size()<2)return false;
+    std::string order;
+    auto& events=doc.events();
+    events.add(path.back(),E::Click,[&](auto&){order+='C';},true,true);
+    events.add(id,E::Click,[&](auto& e){
+        if(bool(doc.items[checkboxIndex].flags&web::Checked)!=wasChecked)order+='T';
+        e.preventDefault();
+    },false,true);
+    events.add(path.back(),E::Click,[&](auto&){order+='B';},false,true);
+    events.add(id,E::Input,[&](auto&){order+='I';},false,true);
+    events.add(path.back(),E::Change,[&](auto&){order+='H';},false,true);
     click(check);
+    if(order!="CTB"||bool(doc.items[checkboxIndex].flags&web::Checked)!=wasChecked)return false;
+    events.add(secondItem.domNodeId,E::Click,[](auto& e){e.preventDefault();},false,true);
+    click(second);
+    if(!(firstItem.flags&web::Checked)||(secondItem.flags&web::Checked))return false;
+    click(check);
+    if(order!="CTBIH")return false;
     if(bool(doc.items[checkboxIndex].flags&web::Checked)==wasChecked)return false;
     click(check);
     if(bool(doc.items[checkboxIndex].flags&web::Checked)!=wasChecked)return false;

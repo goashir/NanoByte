@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include "budget.h"
+#include "dom_events.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -10,7 +11,7 @@
 #include <vector>
 
 namespace web {
-using DomNodeId=std::uint32_t;
+
 constexpr unsigned htmlLimit=4u<<20, textLimit=64*1024, iconLimit=256*1024, imageLimit=8u<<20;
 constexpr unsigned sheetLimit=16, sheetBytes=6u<<20, domDepthLimit=160, domNodeLimit=50000;
 constexpr unsigned stylesheetBudget=budget::sheets*budget::MiB;
@@ -326,6 +327,15 @@ struct WebFont;
 struct ImageData {unsigned width=0,height=0;std::vector<std::uint32_t> pixels;};
 struct TextPoint { unsigned item=0,offset=0; };
 struct Document {
+    std::shared_ptr<DomListeners> listeners;
+    DomListeners& events(){
+        if(!listeners)listeners=std::make_shared<DomListeners>();
+        return *listeners;
+    }
+    bool dispatch(DomNodeId node,DomEventType type) const {
+        auto handlers=listeners;
+        return !handlers||handlers->dispatch(domEventPath(node),type);
+    }
     Meta meta;
     std::wstring text,title,icon;
     // Indexed by stable DOM ID; record 0 and unoccupied IDs are empty.
