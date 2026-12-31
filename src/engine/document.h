@@ -19,7 +19,7 @@ constexpr unsigned stylesheetBudget=budget::sheets*budget::MiB;
 constexpr unsigned resourceBuffer=htmlLimit>stylesheetBudget?htmlLimit:stylesheetBudget;
 struct SheetPayload {std::string bytes;std::wstring finalUrl;};
 using Sheets=std::array<SheetPayload,sheetLimit>;
-constexpr unsigned itemLimit=8192, charLimit=512*1024, iconSide=32;
+constexpr unsigned itemLimit=20480, charLimit=1024*1024, iconSide=32;
 constexpr unsigned gradientStopLimit=8,markerTextLimit=128;
 struct Span { unsigned start=0,length=0;bool operator==(const Span&) const=default; };
 enum class DomNodeKind : std::uint8_t { Element,Text,Document,Other };
