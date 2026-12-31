@@ -234,6 +234,94 @@ void Layout::syncPosition(float scrollY){
     }
     indexOverflowClips();
 }
+std::optional<Layout::ScrollbarGeometry> Layout::scrollbarGeometry(const ScrollContainer& scroll,bool horizontal) const{
+    const auto& box=boxes[scroll.box];
+    const auto& style=*box.style;
+    if(!style.visible||style.scrollbarWidth==ScrollbarWidth::None)return {};
+    const float horizontalRange=scroll.maxX-scroll.minX;
+    const bool showX=horizontalRange>.5f||style.overflowX==OverflowMode::Scroll;
+    const bool showY=scroll.maxY>.5f||style.overflowY==OverflowMode::Scroll;
+    if(horizontal?!showX:!showY)return {};
+    const float thickness=style.scrollbarWidth==ScrollbarWidth::Thin?5.f:9.f;
+    const float border=float(style.border);
+    const auto area=D2D1::RectF(box.x+border,box.y+border,box.x+box.width-border,box.y+box.height-border);
+    const bool rtl=style.flags&Rtl;
+    D2D1_RECT_F track{};
+    if(horizontal){
+        if(area.bottom-area.top<thickness)return {};
+        track=D2D1::RectF(area.left+(showY&&rtl?thickness:0.f),area.bottom-thickness,
+                          area.right-(showY&&!rtl?thickness:0.f),area.bottom);
+    }else{
+        if(area.right-area.left<thickness)return {};
+        const float left=rtl?area.left:area.right-thickness;
+        track=D2D1::RectF(left,area.top,left+thickness,area.bottom-(showX?thickness:0.f));
+    }
+    const float length=horizontal?track.right-track.left:track.bottom-track.top;
+    if(length<=0)return {};
+    const float range=horizontal?horizontalRange:scroll.maxY;
+    const float offset=horizontal?scroll.offset.x-scroll.minX:scroll.offset.y;
+    const float thumbLength=std::clamp(length*length/(length+range),std::min(16.f,length),length);
+    const float travel=length-thumbLength;
+    const float start=range>0?travel*std::clamp(offset/range,0.f,1.f):0.f;
+    const auto thumb=horizontal?D2D1::RectF(track.left+start,track.top+1,track.left+start+thumbLength,track.bottom-1):
+        D2D1::RectF(track.left+1,track.top+start,track.right-1,track.top+start+thumbLength);
+    return ScrollbarGeometry{track,thumb,travel};
+}
+
+std::optional<Layout::ScrollbarDrag> Layout::scrollbarAt(const Document& doc,float x,float y) const{
+    const auto hit=topHit(doc,x,y);
+    auto test=[&](size_t index)->std::optional<ScrollbarDrag>{
+        const auto& scroll=scrollContainers[index];
+        const auto& item=*boxes[scroll.box].style;
+        if(!item.pointerTarget()||!acceptsHit(doc,hit,item)||
+           !pointVisible(doc,item.domNodeId,x,y,false))return {};
+        for(bool horizontal:{true,false}){
+            const auto bar=scrollbarGeometry(scroll,horizontal);
+            if(!bar||bar->travel<=0||x<bar->track.left||x>=bar->track.right||
+               y<bar->track.top||y>=bar->track.bottom)continue;
+            const float cursor=horizontal?x:y;
+            const float first=horizontal?bar->thumb.left:bar->thumb.top;
+            const float last=horizontal?bar->thumb.right:bar->thumb.bottom;
+            const float anchor=cursor>=first&&cursor<last?cursor-first:(last-first)*.5f;
+            return ScrollbarDrag{index,horizontal,anchor};
+        }
+        return {};
+    };
+    if(paintPasses.empty()){
+        for(size_t i=0;i<scrollContainers.size();++i)
+            if(auto drag=test(i))return drag;
+    }else{
+        for(auto pass=paintPasses.rbegin();pass!=paintPasses.rend();++pass){
+            if(pass->kind!=PaintPass::Kind::Scrollbars)continue;
+            for(auto index=pass->boxes.rbegin();index!=pass->boxes.rend();++index)
+                if(auto drag=test(*index))return drag;
+        }
+    }
+    return {};
+}
+
+bool Layout::setContainerOffset(ScrollContainer& scroll,bool horizontal,float offset){
+    float& axis=horizontal?scroll.offset.x:scroll.offset.y;
+    const float next=horizontal?std::clamp(offset,scroll.minX,scroll.maxX):std::clamp(offset,0.f,scroll.maxY);
+    if(next==axis)return false;
+    axis=next;
+    containerOffsets[scroll.box]=scroll.offset;
+    const float pageScroll=std::max(0.f,positionScroll);
+    positionScroll=-1;
+    syncPosition(pageScroll);
+    return true;
+}
+
+bool Layout::dragScrollbar(const ScrollbarDrag& drag,float x,float y){
+    if(drag.container>=scrollContainers.size())return false;
+    auto& scroll=scrollContainers[drag.container];
+    const auto bar=scrollbarGeometry(scroll,drag.horizontal);
+    if(!bar||bar->travel<=0)return false;
+    const float fraction=std::clamp(((drag.horizontal?x-bar->track.left:y-bar->track.top)-drag.anchor)/bar->travel,0.f,1.f);
+    const float offset=drag.horizontal?std::lerp(scroll.minX,scroll.maxX,fraction):fraction*scroll.maxY;
+    return setContainerOffset(scroll,drag.horizontal,offset);
+}
+
 Layout::WheelResult Layout::scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal){
     if(delta==0)return WheelResult::Unhandled;
     bool started=false;
@@ -253,19 +341,9 @@ Layout::WheelResult Layout::scrollContainerAt(const Document& doc,float x,float 
         if(overflow<OverflowMode::Hidden)continue;
         started=true;
         ancestor=blocks[scroll.box].parent;
-        float& axis=horizontal?scroll.offset.x:scroll.offset.y;
-        const float next=horizontal?std::clamp(axis+delta,scroll.minX,scroll.maxX):
-            std::clamp(axis+delta,0.f,scroll.maxY);
-        if(next==axis){
-            if(behavior!=OverscrollBehavior::Auto)return WheelResult::Contained;
-            continue;
-        }
-        axis=next;
-        containerOffsets[scroll.box]=scroll.offset;
-        const float pageScroll=std::max(0.f,positionScroll);
-        positionScroll=-1;
-        syncPosition(pageScroll);
-        return WheelResult::Scrolled;
+        const float offset=(horizontal?scroll.offset.x:scroll.offset.y)+delta;
+        if(setContainerOffset(scroll,horizontal,offset))return WheelResult::Scrolled;
+        if(behavior!=OverscrollBehavior::Auto)return WheelResult::Contained;
     }
     return WheelResult::Unhandled;
 }

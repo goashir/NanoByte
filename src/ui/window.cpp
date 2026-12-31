@@ -74,13 +74,70 @@ int pressedFormIndex=-1;
 std::shared_ptr<net::Page> pressedFormPage;
 std::shared_ptr<const web::Document> pressedFormDocument;
 namespace {
+struct ActiveScrollbarDrag {
+    std::weak_ptr<web::Layout> layout;
+    Identity tab;
+    web::Layout::ScrollbarDrag gesture;
+};
+std::optional<ActiveScrollbarDrag> scrollbarDrag;
+
+int documentContentTop(){
+    return full?0:header?px(bookmarksBar?128:96):0;
+}
+void repaintScrolledDocument(HWND window,web::Document& doc){
+    RECT region{};
+    GetClientRect(window,&region);
+    region.top=documentContentTop();
+    doc.renderDirty|=web::PaintDirty;
+    InvalidateRect(window,&region,FALSE);
+}
+void cancelScrollbarDrag(HWND window){
+    if(!scrollbarDrag)return;
+    scrollbarDrag.reset();
+    if(GetCapture()==window)ReleaseCapture();
+}
+bool moveScrollbarDrag(HWND window,int x,int y){
+    if(!scrollbarDrag)return false;
+    auto& tab=tabs[active];
+    auto doc=tab.response?tab.response->document:nullptr;
+    auto layout=scrollbarDrag->layout.lock();
+    if(!layout||!doc||doc->layout!=layout||tab.uid!=scrollbarDrag->tab){
+        cancelScrollbarDrag(window);
+        return true;
+    }
+    const int top=documentContentTop();
+    layout->syncPosition(tab.viewport.offset/layout->scale);
+    if(layout->dragScrollbar(scrollbarDrag->gesture,x/layout->scale,(y-top+tab.viewport.offset)/layout->scale))
+        repaintScrolledDocument(window,*doc);
+    return true;
+}
+bool beginScrollbarDrag(HWND window,int x,int y){
+    auto& tab=tabs[active];
+    const int top=documentContentTop();
+    if(dropdown||y<top||(full&&header&&y<px(bookmarksBar?128:96))||!tab.response)return false;
+    auto doc=tab.response->document;
+    if(!doc||!doc->layout)return false;
+    auto layout=doc->layout;
+    layout->syncPosition(tab.viewport.offset/layout->scale);
+    auto gesture=layout->scrollbarAt(*doc,x/layout->scale,(y-top+tab.viewport.offset)/layout->scale);
+    if(!gesture)return false;
+    scrollbarDrag=ActiveScrollbarDrag{layout,tab.uid,*gesture};
+    SetCapture(window);
+    if(GetCapture()!=window){
+        scrollbarDrag.reset();
+        return false;
+    }
+    moveScrollbarDrag(window,x,y);
+    return true;
+}
+
 bool scrollDocumentWheel(HWND window,LPARAM location,WPARAM wheel,bool horizontal,float direction){
     if(dropdown||drag::state.moving||!tabs[active].response)return false;
     auto doc=tabs[active].response->document;
     if(!doc||!doc->layout)return false;
     POINT cursor{GET_X_LPARAM(location),GET_Y_LPARAM(location)};
     ScreenToClient(window,&cursor);
-    const int top=full?0:header?px(bookmarksBar?128:96):0;
+    const int top=documentContentTop();
     if(cursor.y<top)return false;
     auto& view=tabs[active].viewport;
     auto& layout=*doc->layout;
@@ -90,11 +147,7 @@ bool scrollDocumentWheel(HWND window,LPARAM location,WPARAM wheel,bool horizonta
         (cursor.y-top+view.offset)/layout.scale,delta,horizontal);
     if(result==web::Layout::WheelResult::Unhandled)return false;
     if(result==web::Layout::WheelResult::Contained)return true;
-    RECT region{};
-    GetClientRect(window,&region);
-    region.top=top;
-    doc->renderDirty|=web::PaintDirty;
-    InvalidateRect(window,&region,FALSE);
+    repaintScrolledDocument(window,*doc);
     return true;
 }
 }
@@ -374,6 +427,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(frozenCount&&!overStrip(w)) releaseSlots(w);
         break;
     case WM_MOUSEMOVE:
+        if(moveScrollbarDrag(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp)))return 0;
         if(movingTool>=0){
             toolDrag::move(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
             SetCursor(LoadCursor(nullptr,IDC_SIZEALL));return 0;
@@ -481,6 +535,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_CANCELMODE:
+        scrollbarDrag.reset();
         if(GetCapture()==w) ReleaseCapture();
         cancelRangeInput();
         endDocumentSelection();
@@ -488,6 +543,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         pressedFormTab=0;pressedFormNode=0;pressedFormIndex=-1;pressedFormPage.reset();pressedFormDocument.reset();
         break;
     case WM_CAPTURECHANGED:
+        scrollbarDrag.reset();
         toolDrag::cancel(w);
         drag::cancel(w);
         cancelRangeInput();
@@ -504,6 +560,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(library::visible()) library::hide();
         int row=rowAt(w,x,y);
         if(row>=0){ chosen=row; accept(w); return 0; }
+        if(msg==WM_LBUTTONDOWN&&beginScrollbarDrag(w,x,y))return 0;
         pressedFormTab=0;pressedFormNode=0;pressedFormIndex=-1;pressedFormPage.reset();pressedFormDocument.reset();
         if(msg==WM_LBUTTONDOWN){
             int control=formControlAt(x,y);
@@ -581,6 +638,11 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MBUTTONUP:
     case WM_LBUTTONUP:{
+        if(msg==WM_LBUTTONUP&&scrollbarDrag){
+            moveScrollbarDrag(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+            cancelScrollbarDrag(w);
+            return 0;
+        }
         Identity downTab=0;
         web::DomNodeId downNode=0;
         int downIndex=-1;

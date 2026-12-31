@@ -130,6 +130,9 @@ public:
     void syncPosition(float scrollY);
     enum class WheelResult { Unhandled, Scrolled, Contained };
     WheelResult scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal);
+    struct ScrollbarDrag {size_t container;bool horizontal;float anchor;};
+    std::optional<ScrollbarDrag> scrollbarAt(const Document& doc,float x,float y) const;
+    bool dragScrollbar(const ScrollbarDrag& drag,float x,float y);
     void inheritScroll(const Layout& previous);
     const Item* topHit(const Document& doc,float x,float y) const;
     bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;
@@ -149,6 +152,9 @@ private:
     std::unordered_map<DomNodeId,size_t> fixedNodes;
     bool scrollPositioned=false;
     struct ScrollContainer {size_t box;float minX,maxX,maxY;FragmentOrigin offset;};
+    struct ScrollbarGeometry {D2D1_RECT_F track,thumb;float travel;};
+    std::optional<ScrollbarGeometry> scrollbarGeometry(const ScrollContainer& scroll,bool horizontal) const;
+    bool setContainerOffset(ScrollContainer& scroll,bool horizontal,float offset);
     std::vector<ScrollContainer> scrollContainers;
     std::vector<FragmentOrigin> containerOffsets;
     float positionScroll=-1.f;
