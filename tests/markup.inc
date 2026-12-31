@@ -361,6 +361,20 @@ if(options.starts_with(L"--markup=")){
     if(!submitForm(w,send))return 236;
     auto uploaded=wait();
     if(!uploaded||text(*uploaded).find(L"upload-ok")==std::wstring::npos)return 237;
+    navigate(w,base+L"/typography");
+    auto typography=wait();
+    if(!typography)return 248;
+    auto ownerOf=[&](std::wstring_view label)->const web::Item*{
+        for(auto& run:typography->items)if(run.kind==web::Kind::Text&&typography->read(run.text)==label)
+            for(auto& box:typography->items)if(box.kind==web::Kind::Open&&box.domNodeId==run.parentDomNodeId)return &box;
+        return nullptr;
+    };
+    auto titleBox=ownerOf(L"Title"),sectionBox=ownerOf(L"Section"),paraBox=ownerOf(L"Body");
+    auto quoteBox=ownerOf(L"Quote"),definitionBox=ownerOf(L"Value");
+    if(!titleBox||titleBox->size!=40||std::abs(titleBox->margin[0].value-26.8f)>.01f||
+       !sectionBox||sectionBox->size!=30||sectionBox->margin[2].value!=5)return 249;
+    if(!paraBox||paraBox->margin[0].value!=18||!quoteBox||quoteBox->margin[3].value!=40||
+       !definitionBox||definitionBox->margin[1].value!=40)return 250;
     navigate(w,base+L"/lists");
     auto listed=wait();
     if(!listed)return 143;

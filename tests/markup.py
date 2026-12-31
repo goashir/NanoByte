@@ -143,6 +143,12 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<tbody><tr><td>نانوبایت<br>سطر دوم<td>فعال'
                     '<tr><td colspan=2>جمع‌بندی</tbody></table>'
                     '<table dir=ltr style="table-layout:fixed"><tr><td>Left<td><a href=/sizing>Right</a></table>').encode()
+        elif self.path == '/typography':
+            body = (b'<!doctype html><body style="font-size:20px"><h1>Title</h1>'
+                    b'<h2 style="margin-bottom:5px">Section</h2>'
+                    b'<p style="font-size:18px">Body</p><blockquote>Quote</blockquote>'
+                    b'<dl dir=rtl><dt>Key</dt><dd>Value</dd></dl>'
+                    b'<ul><li>Outer<ul><li>Inner</li></ul></li></ul></body>')
         elif self.path == '/lists':
             body = ('<html dir=rtl lang=fa><style>ul {list-style-type:square}'
                     '.quiet {list-style-type:none}</style>'

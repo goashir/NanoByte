@@ -702,7 +702,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     }else if(dir=="auto")item.flags|=AutoDirection;
     if(lxb_dom_element_has_attribute(e,bytes("hidden"),6))result.hidden=true;
     static constexpr Name blocks[]={"html","body","main","article","section","nav","aside","header","footer",
-        "div","p","pre","ul","ol","li","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address"};
+        "div","p","pre","ul","ol","li","dl","dt","dd","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
     if(tag=="img"||tag=="svg"){
         result.block=false;
@@ -807,11 +807,12 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     }
     if(tag=="textarea")item.whiteSpace=WhiteSpaceMode::PreWrap;
     if(tag=="body")std::fill_n(item.margin,4,8);
-    if(tag=="p"||tag=="pre"||tag=="blockquote")item.margin[0]=item.margin[2]=8;
-    if(tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6'){
-        constexpr int sizes[]={32,24,20,16,14,12};
-        result.block=true;item.size=sizes[tag[1]-'1'];item.flags|=Bold;
-        item.margin[0]=14;item.margin[2]=8;
+    const bool heading=tag.size()==2&&tag[0]=='h'&&tag[1]>='1'&&tag[1]<='6';
+    if(heading){
+        constexpr double scale[]={2,1.5,1.17,1,.83,.67};
+        result.block=true;
+        item.size=int(std::clamp(std::lround(parent.size*scale[tag[1]-'1']),6L,128L));
+        item.flags|=Bold;
     }
     if(tag=="strong"||tag=="b")item.flags|=Bold;
     if(tag=="em"||tag=="i"){
@@ -850,6 +851,21 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         for(auto& rule:rules)resolveRootLengths(rule.value,writer.rootFontPx);
     for(auto& rule:rules)if(rule.name=="font-size")
         applyTypographyProperty(writer,item,parent,"font-size",lower(trim(rule.value)));
+    // Resolve UA em margins after font sizing, before author box declarations.
+    const bool list=tag=="ul"||tag=="ol"||tag=="menu";
+    if(heading||list||tag=="p"||tag=="pre"||tag=="blockquote"||tag=="figure"||tag=="dl"){
+        constexpr float spacing[]={.67f,.83f,1.f,1.33f,1.67f,2.33f};
+        float em=heading?spacing[tag[1]-'1']:1.f;
+        if(list)for(auto ancestor=lxb_dom_interface_node(e)->parent;ancestor;ancestor=ancestor->parent){
+            if(ancestor->local_name==LXB_TAG_OL||ancestor->local_name==LXB_TAG_UL||ancestor->local_name==LXB_TAG_MENU){
+                em=0;
+                break;
+            }
+        }
+        item.margin[0]=item.margin[2]=BoxLength{em*item.size,SizeUnit::Pixels};
+    }
+    if(tag=="blockquote"||tag=="figure")item.margin[1]=item.margin[3]=40;
+    if(tag=="dd")item.margin[item.flags&Rtl?1:3]=40;
     if(root){
         writer.rootFontPx=item.size;
         for(auto& rule:rules)if(rule.name!="font-size")resolveRootLengths(rule.value,item.size);
