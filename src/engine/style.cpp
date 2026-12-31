@@ -72,6 +72,29 @@ std::optional<OverflowMode> overflowMode(Name value){
     return {};
 }
 
+void applyOverscroll(Item& item,const Item& parent,Name key,Name value){
+    const bool horizontal=key!="overscroll-behavior-y",vertical=key!="overscroll-behavior-x";
+    if(value=="inherit"){
+        if(horizontal)item.overscrollX=parent.overscrollX;
+        if(vertical)item.overscrollY=parent.overscrollY;
+        return;
+    }
+    auto behavior=[](Name token)->std::optional<OverscrollBehavior>{
+        if(token=="auto")return OverscrollBehavior::Auto;
+        if(token=="contain")return OverscrollBehavior::Contain;
+        if(token=="none")return OverscrollBehavior::None;
+        return {};
+    };
+    if(value=="initial"||value=="unset"||value=="revert")value="auto";
+    const auto split=value.find_first_of(" \t\r\n\f");
+    if(split!=Name::npos&&!(horizontal&&vertical))return;
+    const auto first=behavior(value.substr(0,split));
+    const auto second=split==Name::npos?first:behavior(trim(value.substr(split)));
+    if(!first||!second)return;
+    if(horizontal)item.overscrollX=*first;
+    if(vertical)item.overscrollY=*second;
+}
+
 void applyOverflow(Item& item,const Item& parent,Name key,Name value){
     const bool horizontal=key!="overflow-y",vertical=key!="overflow-x";
     if(value=="inherit"){
@@ -827,6 +850,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="ellipsis")item.textOverflowEllipsis=true;
             else if(value=="clip"||value=="initial"||value=="unset"||value=="revert")item.textOverflowEllipsis=false;
         }
+        else if(key=="overscroll-behavior"||key=="overscroll-behavior-x"||key=="overscroll-behavior-y")
+            applyOverscroll(item,parent,key,value);
         else if(key=="overflow"||key=="overflow-x"||key=="overflow-y")applyOverflow(item,parent,key,value);
         else if(key=="box-shadow"||key=="text-shadow")applyShadow(item,parent,value,key=="text-shadow");
         else if(key=="outline"||key=="outline-width"||key=="outline-style"||key=="outline-color"||key=="outline-offset")

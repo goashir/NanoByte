@@ -61,7 +61,10 @@ void Layout::finishPositioning(float flowBottom){
             if(box.style->flags&Rtl)minX=std::min(0.f,extent.left-(box.x+border));
             else maxX=std::max(0.f,extent.right-(box.x+box.width-border));
         }
-        if(minX<-.5f||maxX>.5f||maxY>.5f)scrollContainers.push_back({i,minX,maxX,maxY,{}});
+        const bool containsX=box.style->overflowX>=OverflowMode::Hidden&&box.style->overscrollX!=OverscrollBehavior::Auto;
+        const bool containsY=box.style->scrollContainerY()&&box.style->overscrollY!=OverscrollBehavior::Auto;
+        if(minX<-.5f||maxX>.5f||maxY>.5f||containsX||containsY)
+            scrollContainers.push_back({i,minX,maxX,maxY,{}});
         const auto parent=blocks[i].parent;
         if(parent!=Block::root&&box.style->position.mode!=PositionMode::Fixed){
             bottoms[parent]=std::max(bottoms[parent],box.style->clipsY()?box.y+box.height:bottoms[i]);
@@ -230,23 +233,40 @@ void Layout::syncPosition(float scrollY){
     }
     indexOverflowClips();
 }
-bool Layout::scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal){
+Layout::WheelResult Layout::scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal){
+    if(delta==0)return WheelResult::Unhandled;
+    bool started=false;
+    auto ancestor=LayoutBlock::root;
     for(auto& scroll:scrollContainers){
+        if(started){
+            while(ancestor!=LayoutBlock::root&&ancestor>scroll.box)ancestor=blocks[ancestor].parent;
+            if(ancestor==LayoutBlock::root)break;
+            if(ancestor!=scroll.box)continue;
+        }
         const auto& box=boxes[scroll.box];
         if(x<box.x||x>=box.x+box.width||y<box.y||y>=box.y+box.height||
            !pointVisible(doc,box.style->domNodeId,x,y,true))continue;
+        const auto& style=*box.style;
+        const auto overflow=horizontal?style.overflowX:style.overflowY;
+        const auto behavior=horizontal?style.overscrollX:style.overscrollY;
+        if(overflow<OverflowMode::Hidden)continue;
+        started=true;
+        ancestor=blocks[scroll.box].parent;
         float& axis=horizontal?scroll.offset.x:scroll.offset.y;
         const float next=horizontal?std::clamp(axis+delta,scroll.minX,scroll.maxX):
             std::clamp(axis+delta,0.f,scroll.maxY);
-        if(next==axis)continue;
+        if(next==axis){
+            if(behavior!=OverscrollBehavior::Auto)return WheelResult::Contained;
+            continue;
+        }
         axis=next;
         containerOffsets[scroll.box]=scroll.offset;
         const float pageScroll=std::max(0.f,positionScroll);
         positionScroll=-1;
         syncPosition(pageScroll);
-        return true;
+        return WheelResult::Scrolled;
     }
-    return false;
+    return WheelResult::Unhandled;
 }
 
 void Layout::inheritScroll(const Layout& previous){

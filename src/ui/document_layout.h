@@ -128,7 +128,8 @@ public:
     bool pointVisible(const Document& doc,DomNodeId id,float x,float y,bool includeSelf=false) const;
     bool hasScrollPositioning() const {return scrollPositioned;}
     void syncPosition(float scrollY);
-    bool scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal=false);
+    enum class WheelResult { Unhandled, Scrolled, Contained };
+    WheelResult scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal);
     void inheritScroll(const Layout& previous);
     const Item* topHit(const Document& doc,float x,float y) const;
     bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;

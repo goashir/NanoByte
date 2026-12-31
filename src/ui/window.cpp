@@ -86,8 +86,10 @@ bool scrollDocumentWheel(HWND window,LPARAM location,WPARAM wheel,bool horizonta
     auto& layout=*doc->layout;
     layout.syncPosition(view.offset/layout.scale);
     const float delta=direction*GET_WHEEL_DELTA_WPARAM(wheel)*px(88)/(WHEEL_DELTA*layout.scale);
-    if(!layout.scrollContainerAt(*doc,cursor.x/layout.scale,
-        (cursor.y-top+view.offset)/layout.scale,delta,horizontal))return false;
+    const auto result=layout.scrollContainerAt(*doc,cursor.x/layout.scale,
+        (cursor.y-top+view.offset)/layout.scale,delta,horizontal);
+    if(result==web::Layout::WheelResult::Unhandled)return false;
+    if(result==web::Layout::WheelResult::Contained)return true;
     RECT region{};
     GetClientRect(window,&region);
     region.top=top;
