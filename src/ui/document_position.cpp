@@ -32,7 +32,7 @@ void Layout::finishPositioning(float flowBottom){
     for(size_t i=0;i<boxes.size();++i){
         auto id=boxes[i].style->domNodeId;
         if(id)blocks[i].identity=(std::uint64_t(id)<<32)|++occurrences[id];
-        bottoms[i]=boxes[i].y+boxes[i].height;
+        bottoms[i]=boxes[i].y+boxes[i].height-boxes[i].style->border;
         if(horizontal){
             const auto& box=boxes[i];
             const float border=float(box.style->border);
@@ -63,11 +63,12 @@ void Layout::finishPositioning(float flowBottom){
         }
         const bool containsX=box.style->overflowX>=OverflowMode::Hidden&&box.style->overscrollX!=OverscrollBehavior::Auto;
         const bool containsY=box.style->scrollContainerY()&&box.style->overscrollY!=OverscrollBehavior::Auto;
-        if(minX<-.5f||maxX>.5f||maxY>.5f||containsX||containsY)
+        if(minX<-.5f||maxX>.5f||maxY>.5f||containsX||containsY||
+           box.style->overflowX==OverflowMode::Scroll||box.style->overflowY==OverflowMode::Scroll)
             scrollContainers.push_back({i,minX,maxX,maxY,{}});
         const auto parent=blocks[i].parent;
         if(parent!=Block::root&&box.style->position.mode!=PositionMode::Fixed){
-            bottoms[parent]=std::max(bottoms[parent],box.style->clipsY()?box.y+box.height:bottoms[i]);
+            bottoms[parent]=std::max(bottoms[parent],box.style->clipsY()?box.y+box.height:std::max(box.y+box.height,bottoms[i]));
             if(horizontal){
                 auto& outer=horizontalExtents[parent];
                 const auto& inner=horizontalExtents[i];

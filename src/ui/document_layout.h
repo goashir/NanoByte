@@ -82,7 +82,7 @@ struct LayoutBlock {
 
 struct PaintPass {
     std::vector<size_t> boxes,lines;
-    enum class Kind { Draw, PushOpacity, PopOpacity };
+    enum class Kind { Draw, PushOpacity, PopOpacity, Scrollbars };
     Kind kind=Kind::Draw;
     float opacity=1;
 };

@@ -812,7 +812,48 @@ void Layout::paint(const Document& doc,float first,float last){
             }
         }
     };
-    if(paintPasses.empty())drawPass(nullptr);
+    auto drawScrollbar=[&](const ScrollContainer& scroll){
+        const auto& box=boxes[scroll.box];
+        const auto& style=*box.style;
+        if(!style.visible||style.scrollbarWidth==ScrollbarWidth::None||box.y+box.height<first||box.y>last)return;
+        const bool horizontal=scroll.maxX-scroll.minX>.5f||style.overflowX==OverflowMode::Scroll;
+        const bool vertical=scroll.maxY>.5f||style.overflowY==OverflowMode::Scroll;
+        if(!horizontal&&!vertical)return;
+        const float thickness=style.scrollbarWidth==ScrollbarWidth::Thin?5.f:9.f;
+        const float border=float(style.border);
+        const auto area=D2D1::RectF(box.x+border,box.y+border,box.x+box.width-border,box.y+box.height-border);
+        const bool rtl=style.flags&Rtl;
+        PaintClip clip(target,clipBounds(doc,style.domNodeId,false));
+        auto draw=[&](D2D1_RECT_F track,bool sideways,float range,float offset){
+            const float length=sideways?track.right-track.left:track.bottom-track.top;
+            if(length<=0||track.right<=track.left||track.bottom<=track.top)return;
+            if(auto fill=brush(style.customScrollbarColors?style.scrollbarTrack:0x305b5964))
+                target->FillRectangle(track,fill);
+            const float thumbLength=std::clamp(length*length/(length+range),std::min(16.f,length),length);
+            const float start=range>0?(length-thumbLength)*std::clamp(offset/range,0.f,1.f):0.f;
+            const auto thumb=sideways?D2D1::RectF(track.left+start,track.top+1,track.left+start+thumbLength,track.bottom-1):
+                D2D1::RectF(track.left+1,track.top+start,track.right-1,track.top+start+thumbLength);
+            if(auto fill=brush(style.customScrollbarColors?style.scrollbarThumb:0xb0807b8b)){
+                const float radius=(thickness-2)*.5f;
+                target->FillRoundedRectangle(D2D1::RoundedRect(thumb,radius,radius),fill);
+            }
+        };
+        if(vertical&&area.right-area.left>=thickness){
+            const float left=rtl?area.left:area.right-thickness;
+            draw(D2D1::RectF(left,area.top,left+thickness,area.bottom-(horizontal?thickness:0.f)),
+                 false,scroll.maxY,scroll.offset.y);
+        }
+        if(horizontal&&area.bottom-area.top>=thickness){
+            const float left=area.left+(vertical&&rtl?thickness:0.f);
+            const float right=area.right-(vertical&&!rtl?thickness:0.f);
+            draw(D2D1::RectF(left,area.bottom-thickness,right,area.bottom),
+                 true,scroll.maxX-scroll.minX,scroll.offset.x-scroll.minX);
+        }
+    };
+    if(paintPasses.empty()){
+        drawPass(nullptr);
+        for(auto scroll=scrollContainers.rbegin();scroll!=scrollContainers.rend();++scroll)drawScrollbar(*scroll);
+    }
     else{
         std::vector<ComPtr<ID2D1Layer>> opacityLayers;
         size_t invisibleDepth=0;
@@ -835,7 +876,11 @@ void Layout::paint(const Document& doc,float first,float last){
                     if(opacityLayers.back())target->PopLayer();
                     opacityLayers.pop_back();
                 }
-            }else if(!invisibleDepth)drawPass(&pass);
+            }else if(!invisibleDepth){
+                if(pass.kind==PaintPass::Kind::Scrollbars){
+                    for(auto index:pass.boxes)drawScrollbar(scrollContainers[index]);
+                }else drawPass(&pass);
+            }
         }
     }
     if(last>=height-42&&truncated){

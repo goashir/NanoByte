@@ -72,6 +72,34 @@ std::optional<OverflowMode> overflowMode(Name value){
     return {};
 }
 
+void applyScrollbarColor(Item& item,const Item& parent,Name value){
+    if(value=="inherit"||value=="unset"){
+        item.customScrollbarColors=parent.customScrollbarColors;
+        item.scrollbarThumb=parent.scrollbarThumb;
+        item.scrollbarTrack=parent.scrollbarTrack;
+        return;
+    }
+    if(value=="auto"||value=="initial"||value=="revert"){
+        item.customScrollbarColors=false;
+        return;
+    }
+    size_t split=0;
+    int depth=0;
+    for(;split<value.size();++split){
+        const char c=value[split];
+        if(c=='(')++depth;
+        else if(c==')')--depth;
+        else if(!depth&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
+    }
+    if(split==value.size())return;
+    const auto thumb=trim(value.substr(0,split)),track=trim(value.substr(split));
+    const auto thumbColor=color(thumb,0,item.color),trackColor=color(track,0,item.color);
+    if((!thumbColor&&color(thumb,1,item.color)!=0)||(!trackColor&&color(track,1,item.color)!=0))return;
+    item.customScrollbarColors=true;
+    item.scrollbarThumb=thumbColor;
+    item.scrollbarTrack=trackColor;
+}
+
 void applyOverscroll(Item& item,const Item& parent,Name key,Name value){
     const bool horizontal=key!="overscroll-behavior-y",vertical=key!="overscroll-behavior-x";
     if(value=="inherit"){
@@ -288,6 +316,9 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
     item.visible=parent.visible;
+    item.customScrollbarColors=parent.customScrollbarColors;
+    item.scrollbarThumb=parent.scrollbarThumb;
+    item.scrollbarTrack=parent.scrollbarTrack;
     item.textShadows=parent.textShadows;
     item.textShadowCount=parent.textShadowCount;
     item.pointerEvents=parent.pointerEvents;
@@ -849,6 +880,13 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="inherit")item.textOverflowEllipsis=parent.textOverflowEllipsis;
             else if(value=="ellipsis")item.textOverflowEllipsis=true;
             else if(value=="clip"||value=="initial"||value=="unset"||value=="revert")item.textOverflowEllipsis=false;
+        }
+        else if(key=="scrollbar-color")applyScrollbarColor(item,parent,value);
+        else if(key=="scrollbar-width"){
+            if(value=="inherit")item.scrollbarWidth=parent.scrollbarWidth;
+            else if(value=="thin")item.scrollbarWidth=ScrollbarWidth::Thin;
+            else if(value=="none")item.scrollbarWidth=ScrollbarWidth::None;
+            else if(value=="auto"||value=="initial"||value=="unset"||value=="revert")item.scrollbarWidth=ScrollbarWidth::Auto;
         }
         else if(key=="overscroll-behavior"||key=="overscroll-behavior-x"||key=="overscroll-behavior-y")
             applyOverscroll(item,parent,key,value);

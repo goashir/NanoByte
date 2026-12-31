@@ -15,6 +15,7 @@ void Layout::buildPaintPasses(){
         int z=0;
         PaintPass normal;
         std::vector<size_t> children;
+        std::vector<size_t> scrollbars;
     };
     std::vector<Layer> layers(1);
     std::vector<size_t> owners(boxes.size()),contexts(boxes.size()),rank(boxes.size());
@@ -51,6 +52,7 @@ void Layout::buildPaintPasses(){
         const auto owner=lines[index].owner;
         layers[owner==Block::root?0:owners[owner]].normal.lines.push_back(index);
     }
+    for(size_t i=scrollContainers.size();i-->0;)layers[owners[scrollContainers[i].box]].scrollbars.push_back(i);
     for(auto& layer:layers)std::stable_sort(layer.children.begin(),layer.children.end(),[&](size_t a,size_t b){
         const auto& x=layers[a];const auto& y=layers[b];
         return x.z!=y.z?x.z<y.z:x.rank<y.rank;
@@ -64,6 +66,8 @@ void Layout::buildPaintPasses(){
         for(;child!=layer.children.end()&&layers[*child].z<0;++child)self(self,*child);
         if(!layer.normal.boxes.empty()||!layer.normal.lines.empty())paintPasses.push_back(std::move(layer.normal));
         for(;child!=layer.children.end();++child)self(self,*child);
+        if(!layer.scrollbars.empty())
+            paintPasses.push_back({std::move(layer.scrollbars),{},PaintPass::Kind::Scrollbars});
         if(opacity<1)paintPasses.push_back({{},{},PaintPass::Kind::PopOpacity});
     };
     emit(emit,0);
@@ -71,6 +75,7 @@ void Layout::buildPaintPasses(){
 
 const Item* Layout::topHit(const Document& doc,float x,float y) const{
     for(auto pass=paintPasses.rbegin();pass!=paintPasses.rend();++pass){
+        if(pass->kind!=PaintPass::Kind::Draw)continue;
         for(auto i=pass->lines.rbegin();i!=pass->lines.rend();++i){
             const auto& line=lines[*i];
             if(y<line.y||y>=line.y+line.height)continue;

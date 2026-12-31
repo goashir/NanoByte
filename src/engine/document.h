@@ -46,6 +46,7 @@ enum class TextTransform : unsigned { None,Capitalize,Uppercase,Lowercase };
 enum class WordBreak : unsigned char { Normal, BreakAll, BreakWord };
 enum class OverflowWrap : unsigned char { Normal, Anywhere, BreakWord };
 enum class OverscrollBehavior : unsigned char { Auto, Contain, None };
+enum class ScrollbarWidth : unsigned char { Auto, Thin, None };
 enum class OverflowMode : unsigned char { Visible, Clip, Hidden, Auto, Scroll };
 enum class WhiteSpaceMode : unsigned { Normal,NoWrap,Pre,PreWrap,PreLine,BreakSpaces };
 enum class FontVariantCaps : unsigned { Normal,SmallCaps,AllSmallCaps,PetiteCaps,AllPetiteCaps,Unicase,TitlingCaps };
@@ -174,6 +175,9 @@ struct Item {
     bool pointerTarget() const {return visible&&pointerEvents;}
     bool textOverflowEllipsis=false;
     OverscrollBehavior overscrollX=OverscrollBehavior::Auto,overscrollY=OverscrollBehavior::Auto;
+    ScrollbarWidth scrollbarWidth=ScrollbarWidth::Auto;
+    bool customScrollbarColors=false;
+    unsigned scrollbarThumb=0,scrollbarTrack=0;
     OverflowMode overflowX=OverflowMode::Visible,overflowY=OverflowMode::Visible;
     bool clipsX() const {return overflowX!=OverflowMode::Visible;}
     bool clipsY() const {return overflowY!=OverflowMode::Visible;}
@@ -205,7 +209,8 @@ struct Item {
     bool detailsElement=false,detailsOpen=false,summaryElement=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
-        return textShadowCount==other.textShadowCount&&textShadows==other.textShadows&&shadowCount==other.shadowCount&&shadows==other.shadows&&outline==other.outline&&position==other.position&&flex==other.flex&&grid==other.grid&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
+        return scrollbarWidth==other.scrollbarWidth&&customScrollbarColors==other.customScrollbarColors&&
+            scrollbarThumb==other.scrollbarThumb&&scrollbarTrack==other.scrollbarTrack&&textShadowCount==other.textShadowCount&&textShadows==other.textShadows&&shadowCount==other.shadowCount&&shadows==other.shadows&&outline==other.outline&&position==other.position&&flex==other.flex&&grid==other.grid&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
                         objectPositionX,objectPositionY,objectOffsetX,objectOffsetY,objectFromRight,objectFromBottom,
                         backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
                         gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,
