@@ -503,8 +503,10 @@ struct Tree {
                 number=name=="li"?listInteger(attr(e,"value"),list->next):list->next;
                 list->next=number+list->step;
             }
-            item.marker=writer.put(listMarker(item.listStyle,number));
-            item.markerInk=markerColor(writer,e,item.color);
+            auto presentation=markerPresentation(writer,e,item.color);
+            item.customMarkerContent=presentation.content.has_value();
+            item.marker=writer.put(presentation.content?*presentation.content:listMarker(item.listStyle,number));
+            item.markerInk=presentation.color;
         }
         if(name=="a"){
             item.link=writer.putUrl(urls.target(attr(e,"href")));

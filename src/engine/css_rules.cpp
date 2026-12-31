@@ -410,35 +410,109 @@ void Writer::indexSheets(lxb_html_document_t* doc,const SheetInputs& inputs){
     }
 }
 
-unsigned markerColor(const Writer& writer,Element* element,unsigned inherited){
+namespace {
+std::optional<std::wstring> markerText(Name raw){
+    std::string text;
+    auto hex=[](char c)->int{
+        if(c>='0'&&c<='9')return c-'0';
+        if(c>='A'&&c<='F')return c-'A'+10;
+        if(c>='a'&&c<='f')return c-'a'+10;
+        return -1;
+    };
+    constexpr Name whitespace=" \t\r\n\f";
+    raw=trim(raw);
+    if(raw.empty())return {};
+    while(!raw.empty()){
+        const char quote=raw.front();
+        if(quote!='\''&&quote!='"')return {};
+        size_t i=1;
+        for(;i<raw.size()&&raw[i]!=quote;++i){
+            char c=raw[i];
+            if(c=='\r'||c=='\n'||c=='\f')return {};
+            if(c!='\\'){
+                text+=c;
+                continue;
+            }
+            if(++i==raw.size())return {};
+            c=raw[i];
+            if(c=='\r'||c=='\n'||c=='\f'){
+                if(c=='\r'&&i+1<raw.size()&&raw[i+1]=='\n')++i;
+                continue;
+            }
+            if(hex(c)<0){
+                text+=c;
+                continue;
+            }
+            unsigned code=0,count=0;
+            while(i<raw.size()&&count<6&&hex(raw[i])>=0){
+                code=code*16+unsigned(hex(raw[i++]));
+                ++count;
+            }
+            if(i<raw.size()&&whitespace.find(raw[i])!=Name::npos){
+                if(raw[i]=='\r'&&i+1<raw.size()&&raw[i+1]=='\n')++i;
+                ++i;
+            }
+            --i;
+            if(code==0||code>0x10ffff||(code>=0xd800&&code<=0xdfff))code=0xfffd;
+            wchar_t characters[2]{};
+            size_t length=1;
+            if(code<=0xffff)characters[0]=wchar_t(code);
+            else{
+                code-=0x10000;
+                characters[0]=wchar_t(0xd800+(code>>10));
+                characters[1]=wchar_t(0xdc00+(code&0x3ff));
+                length=2;
+            }
+            text+=utf8(std::wstring_view(characters,length));
+        }
+        if(i==raw.size())return {};
+        raw=trim(raw.substr(i+1));
+    }
+    auto result=wide(text);
+    if(result.size()>markerTextLimit)return {};
+    return result;
+}
+}
+
+MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsigned inherited){
     const auto found=writer.markerRules.find(element);
-    if(found==writer.markerRules.end())return inherited;
-    unsigned ink=inherited;
-    std::tuple<lxb_css_selector_specificity_t,size_t,size_t> best{};
+    MarkerPresentation result{inherited,{}};
+    if(found==writer.markerRules.end())return result;
+    std::tuple<lxb_css_selector_specificity_t,size_t,size_t> bestColor{},bestContent{};
     for(const auto& entry:found->second){
         auto order=writer.order.find(&entry.declarations->rule);
         for(auto* rule=entry.declarations->first;rule;rule=rule->next){
             if(rule->type!=LXB_CSS_RULE_DECLARATION)continue;
             const auto* declaration=lxb_css_rule_declaration(rule);
             std::string name;
-            if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name)||name!="color")continue;
+            if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name)||(name!="color"&&name!="content"))continue;
             auto priority=entry.specificity;
             lxb_css_selector_sp_set_i(priority,declaration->important?1:0);
             auto rank=std::tuple{priority,order==writer.order.end()?0:order->second,declaration->offset.name_begin};
+            auto& best=name=="color"?bestColor:bestContent;
             if(rank<best)continue;
             std::string raw;
             if(lxb_css_property_serialize(declaration->u.user,declaration->type,append,&raw))continue;
             if(raw.find("var(")!=std::string::npos)raw=variable(writer,element,raw);
             const auto value=lower(trim(raw));
+            if(name=="content"){
+                if(value=="normal"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")
+                    result.content.reset();
+                else if(value=="none")result.content=std::wstring{};
+                else if(auto text=markerText(raw))result.content=std::move(*text);
+                else continue;
+                best=rank;
+                continue;
+            }
             unsigned candidate=color(value,0,inherited);
             if(value=="inherit"||value=="unset"||value=="revert")candidate=inherited;
             else if(value=="initial")candidate=0xff000000;
             else if(!candidate&&color(value,1,inherited)!=0)continue;
-            ink=candidate;
+            result.color=candidate;
             best=rank;
         }
     }
-    return ink;
+    return result;
 }
 
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* e){

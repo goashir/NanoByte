@@ -1483,13 +1483,16 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 spans.push_back(run);
                 text.push_back(L'￼');
                 ++used;
-            }else if(!marker.empty()&&marker.size()<=24&&used+marker.size()+1<=charLimit){
-                Run run{{UINT32(text.size()),UINT32(marker.size()+1)},&s};
-                run.textMarker=true;
-                spans.push_back(run);
-                text.append(marker);
-                text.push_back(L'\u00a0');
-                used+=marker.size()+1;
+            }else if(!marker.empty()&&marker.size()<=markerTextLimit){
+                const size_t length=marker.size()+(s.customMarkerContent?0:1);
+                if(used+length<=charLimit){
+                    Run run{{UINT32(text.size()),UINT32(length)},&s};
+                    run.textMarker=true;
+                    spans.push_back(run);
+                    text.append(marker);
+                    if(!s.customMarkerContent)text.push_back(L'\u00a0');
+                    used+=length;
+                }
             }
         }
         if(s.flex.container){

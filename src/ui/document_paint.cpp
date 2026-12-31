@@ -682,10 +682,11 @@ void Layout::paint(const Document& doc,float first,float last){
             if(!style.visible||style.listMarkerInside||(!style.marker.length&&!style.markerImage().length)||bottom<first||top>last)continue;
             bool rtl=style.flags&Rtl;
             float edge=rtl?box.x+box.width+7.f:box.x-7.f;
-            const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
+            const float markerWidth=std::max(40.f,float(marker.size())*style.size);
+            const auto rect=D2D1::RectF(rtl?edge:edge-markerWidth,top,rtl?edge+markerWidth:edge,bottom);
             PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
             if(drawMarkerImage(style,rtl?edge:edge-style.size,top))continue;
-            if(marker.empty()||marker.size()>24)continue;
+            if(marker.empty()||marker.size()>markerTextLimit)continue;
             if(auto ink=brush(style.markerInk)){
                 auto format=graphics.documentFormat.Get();
                 format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
