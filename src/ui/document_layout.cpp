@@ -375,6 +375,18 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 measure->DetermineMinWidth(&result.minWidth);
                 if(part.whiteSpace==WhiteSpaceMode::NoWrap||part.whiteSpace==WhiteSpaceMode::Pre)
                     result.minWidth=result.width;
+                else if(part.wordBreak!=WordBreak::Normal||part.overflowWrap==OverflowWrap::Anywhere){
+                    UINT32 count=0;
+                    measure->GetClusterMetrics(nullptr,0,&count);
+                    if(count&&count<=text.size()){
+                        std::vector<DWRITE_CLUSTER_METRICS> clusters(count);
+                        if(SUCCEEDED(measure->GetClusterMetrics(clusters.data(),count,&count))){
+                            result.minWidth=0;
+                            for(const auto& cluster:clusters)
+                                if(!cluster.isWhitespace)result.minWidth=std::max(result.minWidth,cluster.width);
+                        }
+                    }
+                }
             }
         }
         cached=result;
@@ -686,7 +698,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             mix(item.fontStretch);
             mix(unsigned(item.fontStyle));
             mix(unsigned(item.textTransform));
-            mix(unsigned(item.whiteSpace));
+            mix(unsigned(item.whiteSpace));mix(unsigned(item.wordBreak));mix(unsigned(item.overflowWrap));
             mix(unsigned(item.fontVariantCaps));
             mix(item.fontFeatureOn);mix(item.fontFeatureOff);
             mix(unsigned(item.lineHeightKind));mix(std::hash<float>{}(item.lineHeight));
@@ -772,7 +784,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                         a.fontStretch==b.fontStretch&&
                         a.fontStyle==b.fontStyle&&
                         a.textTransform==b.textTransform&&
-                        a.whiteSpace==b.whiteSpace&&
+                        a.whiteSpace==b.whiteSpace&&a.wordBreak==b.wordBreak&&a.overflowWrap==b.overflowWrap&&
                         a.fontVariantCaps==b.fontVariantCaps&&
                         a.fontFeatureOn==b.fontFeatureOn&&a.fontFeatureOff==b.fontFeatureOff&&
                         a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
@@ -794,10 +806,21 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             if(std::any_of(spans.begin(),spans.end(),[](const Run& run){
                 return run.item->letterSpacing!=0||run.item->wordSpacing!=0;
             }))line.layout.As(&spacing);
-            bool noWrap=!spans.empty()&&std::all_of(spans.begin(),spans.end(),[](const Run& run){
-                return run.item->whiteSpace==WhiteSpaceMode::NoWrap||run.item->whiteSpace==WhiteSpaceMode::Pre;
-            });
-            if(noWrap)layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            auto wrapping=DWRITE_WORD_WRAPPING_NO_WRAP;
+            // DirectWrite chooses one wrapping mode for the entire paragraph.
+            for(const auto& run:spans){
+                const auto& item=*run.item;
+                if(item.whiteSpace==WhiteSpaceMode::NoWrap||item.whiteSpace==WhiteSpaceMode::Pre)continue;
+                if(item.wordBreak==WordBreak::BreakAll){
+                    wrapping=DWRITE_WORD_WRAPPING_CHARACTER;
+                    break;
+                }
+                if(item.wordBreak==WordBreak::BreakWord||item.overflowWrap!=OverflowWrap::Normal)
+                    wrapping=DWRITE_WORD_WRAPPING_EMERGENCY_BREAK;
+                else if(wrapping==DWRITE_WORD_WRAPPING_NO_WRAP)
+                    wrapping=DWRITE_WORD_WRAPPING_WHOLE_WORD;
+            }
+            layout->SetWordWrapping(wrapping);
             bool rtl=flags&Rtl;
             if(flags&AutoDirection)rtl=firstStrongRtl(text,rtl);
             layout->SetReadingDirection(rtl?DWRITE_READING_DIRECTION_RIGHT_TO_LEFT:DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);

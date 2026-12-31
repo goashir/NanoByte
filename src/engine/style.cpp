@@ -210,6 +210,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.fontStyle=parent.fontStyle;
     item.textTransform=parent.textTransform;
     item.whiteSpace=parent.whiteSpace;
+    item.wordBreak=parent.wordBreak;
+    item.overflowWrap=parent.overflowWrap;
     item.fontVariantCaps=parent.fontVariantCaps;
     item.fontFeatureOn=parent.fontFeatureOn;
     item.fontFeatureOff=parent.fontFeatureOff;
@@ -676,7 +678,19 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="right")item.flags|=Right;
             if(value=="left")item.flags|=Left;
             if(value=="center")item.flags|=Center;
-        }else if(key=="white-space"){
+        }else if(key=="word-break"){
+            if(value=="inherit"||value=="unset")item.wordBreak=parent.wordBreak;
+            else if(value=="normal"||value=="initial"||value=="revert")item.wordBreak=WordBreak::Normal;
+            else if(value=="break-all")item.wordBreak=WordBreak::BreakAll;
+            else if(value=="break-word")item.wordBreak=WordBreak::BreakWord;
+        }
+        else if(key=="overflow-wrap"||key=="word-wrap"){
+            if(value=="inherit"||value=="unset")item.overflowWrap=parent.overflowWrap;
+            else if(value=="normal"||value=="initial"||value=="revert")item.overflowWrap=OverflowWrap::Normal;
+            else if(value=="anywhere")item.overflowWrap=OverflowWrap::Anywhere;
+            else if(value=="break-word")item.overflowWrap=OverflowWrap::BreakWord;
+        }
+        else if(key=="white-space"){
             if(value=="inherit"||value=="unset")item.whiteSpace=parent.whiteSpace;
             else if(value=="initial"||value=="revert")item.whiteSpace=WhiteSpaceMode::Normal;
             else if(auto mode=whiteSpaceValue(value))item.whiteSpace=*mode;

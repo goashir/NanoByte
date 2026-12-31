@@ -43,6 +43,8 @@ enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,
 enum class LineHeightKind : unsigned { Normal,Length,Number };
 enum class FontStyle : unsigned { Normal,Italic,Oblique };
 enum class TextTransform : unsigned { None,Capitalize,Uppercase,Lowercase };
+enum class WordBreak : unsigned char { Normal, BreakAll, BreakWord };
+enum class OverflowWrap : unsigned char { Normal, Anywhere, BreakWord };
 enum class WhiteSpaceMode : unsigned { Normal,NoWrap,Pre,PreWrap,PreLine,BreakSpaces };
 enum class FontVariantCaps : unsigned { Normal,SmallCaps,AllSmallCaps,PetiteCaps,AllPetiteCaps,Unicase,TitlingCaps };
 enum class FontVariantFeature : unsigned {
@@ -159,6 +161,8 @@ struct Item {
     FontStyle fontStyle=FontStyle::Normal;
     TextTransform textTransform=TextTransform::None;
     WhiteSpaceMode whiteSpace=WhiteSpaceMode::Normal;
+    WordBreak wordBreak=WordBreak::Normal;
+    OverflowWrap overflowWrap=OverflowWrap::Normal;
     FontVariantCaps fontVariantCaps=FontVariantCaps::Normal;
     std::uint64_t fontFeatureOn=0,fontFeatureOff=0;
     float borderRadius=0;
@@ -197,7 +201,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,opacity,overflowClip,overflowScrollContainer,overflowWheel,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,wordBreak,overflowWrap,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,opacity,overflowClip,overflowScrollContainer,overflowWheel,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
@@ -211,7 +215,7 @@ struct Item {
                         other.radialFromRight,other.radialFromBottom,other.radialExplicitRadius,other.radialEllipse,
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
-                        other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
+                        other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.wordBreak,other.overflowWrap,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.visible,other.pointerEvents,other.opacity,other.overflowClip,other.overflowScrollContainer,other.overflowWheel,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
