@@ -468,6 +468,19 @@ if(options.starts_with(L"--markup=")){
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);
     if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
+    navigate(w,base+L"/field-hints");
+    {
+        auto page=wait();
+        if(!page||text(*page)!=L"HintEntered")return 271;
+        unsigned hints=0;
+        for(const auto& item:page->items){
+            if(item.kind!=web::Kind::Open||!item.placeholder.length)continue;
+            const auto ink=item.control==web::Control::TextArea?0xff123456u:0xffff0000u;
+            if(item.color!=0xff123456u||item.placeholderInk!=ink)return 272;
+            ++hints;
+        }
+        if(hints!=3)return 273;
+    }
     navigate(w,base+L"/select-width");
     {
         auto page=wait();

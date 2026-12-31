@@ -432,6 +432,7 @@ struct SheetIndex {
             if(!tail||tail->type!=LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT)continue;
             GeneratedPart part;
             switch(tail->u.pseudo.type){
+            case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_PLACEHOLDER:part=GeneratedPart::Placeholder;break;
             case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER:part=GeneratedPart::Marker;break;
             case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE:part=GeneratedPart::Before;break;
             case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER:part=GeneratedPart::After;break;
@@ -672,6 +673,8 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
     const auto found=index.find(element);
     GeneratedPresentation result{host,{}};
     const unsigned inherited=host.color;
+    const bool hint=part==GeneratedPart::Placeholder;
+    if(hint)result.style.color=host.placeholderInk;
     if(found==index.end())return result;
     std::vector<Rule> typography,boxRules;
     std::tuple<lxb_css_selector_specificity_t,size_t,size_t> bestColor{},bestContent{};
@@ -682,6 +685,8 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
             const auto* declaration=lxb_css_rule_declaration(rule);
             std::string name;
             if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name))continue;
+            // Placeholder text belongs to the field, never to generated content.
+            if(hint&&name!="color")continue;
             const bool textStyle=part!=GeneratedPart::Marker&&
                 (name=="font-size"||name=="font-weight"||name=="font-style"||name=="letter-spacing");
             const bool boxStyle=part!=GeneratedPart::Marker&&isGeneratedBoxProperty(name);
@@ -715,7 +720,8 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
                 continue;
             }
             unsigned candidate=color(value,0,inherited);
-            if(value=="inherit"||value=="unset"||value=="revert")candidate=inherited;
+            if(hint&&value=="revert")candidate=host.placeholderInk;
+            else if(value=="inherit"||value=="unset"||value=="revert")candidate=inherited;
             else if(value=="initial")candidate=0xff000000;
             else if(!candidate&&color(value,1,inherited)!=0)continue;
             result.style.color=candidate;

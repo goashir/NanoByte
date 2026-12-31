@@ -27,3 +27,13 @@
 +                && token->type != LXB_CSS_SYNTAX_TOKEN_PERCENTAGE) {
                  rule->phase = lxb_css_syntax_parser_declarations_end;
              }
+--- a/source/lexbor/css/selectors/state.c
++++ b/source/lexbor/css/selectors/state.c
+@@ -1599,7 +1599,6 @@
+         case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_GRAMMAR_ERROR:
+         case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_INACTIVE_SELECTION:
+         case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER:
+-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_PLACEHOLDER:
+         case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_SELECTION:
+         case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_SPELLING_ERROR:
+         case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_TARGET_TEXT:

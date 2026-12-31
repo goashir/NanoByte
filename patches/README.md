@@ -20,3 +20,7 @@ The [pinned commit](https://github.com/lexbor/lexbor/commit/3a79abc17bacc2a4cec2
 ## Updating the pin
 
 Extract the new verified archive and check the [selector specificity fix](https://github.com/lexbor/lexbor/commit/5f42a61bb46b53f3430f199669940d984cd38dcb) and the CSS recovery cases. If upstream has fixed #389, remove the patch and its build references together. Otherwise rebase the patch. The build hashes both the script and the patch, so changing either triggers a rebuild. The local checks run with `./build.ps1 -TestBuild`, `python tests/markup.py` and `python tests/network.py`.
+
+## Form placeholder selectors
+
+The pinned selector parser rejects `::placeholder` before NanoByte can match the field. The local patch lets Lexbor retain that selector. NanoByte resolves its color separately from the field value and ignores generated content. Recheck the `/field-hints` fixture when rebasing the patch.

@@ -889,7 +889,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 auto edited=owner.formValues.find(field.domNodeId);
                 if(edited!=owner.formValues.end()?edited->second.empty():
                    (item.flags&Placeholder)||(item.control==Control::TextArea&&!item.text.length))
-                    return 0xff85828au;
+                    return field.placeholderInk;
             }
         }
         return item.color;

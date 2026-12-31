@@ -690,6 +690,8 @@ struct Tree {
                 }
             }
         }
+        if(item.placeholder.length&&!writer.generatedRules[static_cast<unsigned>(GeneratedPart::Placeholder)].empty())
+            item.placeholderInk=generatedPresentation(writer,e,GeneratedPart::Placeholder,item,0).style.color;
         if(item.control!=Control::None)item.controlId=writer.out.meta.count;
         if(item.control==Control::Hidden){item.kind=Kind::Text;writer.emit(item);return;}
         if((item.flags&TableCell)&&(name=="td"||name=="th")){

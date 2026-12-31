@@ -8,7 +8,7 @@
 
 namespace web::markup {
 using Element=lxb_dom_element_t;
-enum class GeneratedPart : unsigned { Marker, Before, After, Count };
+enum class GeneratedPart : unsigned { Marker, Before, After, Placeholder, Count };
 struct MediaViewport {double width=1280,height=720,density=1;};
 struct SheetInput {std::wstring url;std::vector<std::string> media;std::string source;};
 using FrameInputs=std::unordered_map<const lxb_dom_node_t*,std::string>;
