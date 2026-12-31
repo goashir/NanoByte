@@ -81,6 +81,15 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path in ('/missing', '/server-error'):
             status = 404 if self.path == '/missing' else 500
             body = f'<title>From site {status}</title><p>Site response {status}</p>'.encode()
+        elif self.path == '/compat':
+            body = (b'<link rel=stylesheet href=/limit.css><link rel=stylesheet href=/after.css>'
+                    b'<body><noscript><p class=probe>fallback</p></noscript>'
+                    b'<script>hiddenScript()</script></body>')
+        elif self.path == '/limit.css':
+            rule = b'p.probe{background-color:#123456;width:111px}'
+            mime, body = 'text/css', b' ' * (6 * 1024 * 1024 - len(rule)) + rule
+        elif self.path == '/after.css':
+            mime, body = 'text/css', b'p.probe{width:240px}'
         elif self.path == '/table':
             body = ('<html dir=rtl lang=fa><style>'
                     'body{margin:24px} table{width:480px} th,td{border:1px solid #816bad;padding:8px}'

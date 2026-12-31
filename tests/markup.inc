@@ -158,6 +158,18 @@ if(options.starts_with(L"--markup=")){
     SendMessage(w,WM_LBUTTONUP,0,MAKELPARAM(toggle.x,toggle.y));
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!handleDocumentKey(w,VK_TAB,false)||disclosure->focusedControl!=summary)return 169;
+    navigate(w,base+L"/compat");
+    auto compat=wait();
+    if(!compat||text(*compat)!=L"fallback")return 180;
+    auto probe=std::find_if(compat->items.begin(),compat->items.end(),[](const auto& item){
+        return item.kind==web::Kind::Open&&item.background==0xff123456&&item.width.value==240;
+    });
+    if(probe==compat->items.end())return 181;
+    web::Layout compatLayout;
+    compatLayout.build(*compat,800,600,1,nullptr);
+    if(!std::any_of(compatLayout.boxes.begin(),compatLayout.boxes.end(),[&](const auto& box){
+        return box.style==&*probe&&box.width==240;
+    }))return 182;
     navigate(w,base+L"/table");
     auto table=wait();
     extern bool checkTableLayout(const web::Document&);
