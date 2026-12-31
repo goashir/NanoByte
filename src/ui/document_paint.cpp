@@ -12,7 +12,17 @@ struct PaintClip {
     PaintClip(ID2D1RenderTarget* renderTarget,const std::optional<D2D1_RECT_F>& rect):target(renderTarget){
         if(rect){target->PushAxisAlignedClip(*rect,D2D1_ANTIALIAS_MODE_ALIASED);active=true;}
     }
-    ~PaintClip(){if(active)target->PopAxisAlignedClip();}
+    std::vector<ComPtr<ID2D1Layer>> masks;
+    void mask(ID2D1RoundedRectangleGeometry* geometry){
+        ComPtr<ID2D1Layer> layer;
+        if(!geometry||FAILED(target->CreateLayer(nullptr,layer.GetAddressOf())))return;
+        masks.push_back(std::move(layer));
+        target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry),masks.back().Get());
+    }
+    ~PaintClip(){
+        for(size_t n=masks.size();n;--n)target->PopLayer();
+        if(active)target->PopAxisAlignedClip();
+    }
 };
 D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
 
@@ -410,7 +420,9 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
         current->right=std::max(current->left,std::min(current->right,next.right));
         current->bottom=std::max(current->top,std::min(current->bottom,next.bottom));
     };
+    std::vector<DomNodeId> lineMasks;
     auto lineClip=[&](const Line& line){
+        lineMasks.clear();
         std::optional<D2D1_RECT_F> result;
         const Item* firstItem=nullptr;
         for(const auto& run:line.runs)if(run.item&&
@@ -439,7 +451,10 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
                 }
                 if(!found){common=false;break;}
             }
-            if(common)if(auto clip=clipRectFor(candidate))intersect(result,*clip);
+            if(common)if(auto clip=clipRectFor(candidate)){
+                intersect(result,*clip);
+                lineMasks.push_back(candidate);
+            }
         }
         return result;
     };
@@ -448,6 +463,38 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
         const float x=style.borderRadiusPercent?width*style.borderRadius*.01f:style.borderRadius;
         const float y=style.borderRadiusPercent?height*style.borderRadius*.01f:style.borderRadius;
         return D2D1_ROUNDED_RECT{rect,std::clamp(x,0.f,width*.5f),std::clamp(y,0.f,height*.5f)};
+    };
+    // Overflow clips at the padding edge. Reuse geometry for all descendants
+    // of a visible rounded container during this paint.
+    std::unordered_map<DomNodeId,ComPtr<ID2D1RoundedRectangleGeometry>> masks;
+    if(!overflowClips.empty())for(auto& box:boxes){
+        const auto& s=*box.style;
+        if(s.borderRadius<=0||!s.clipsX()||!s.clipsY()||box.y>last||box.y+box.height<first)continue;
+        auto found=overflowClips.find(s.domNodeId);
+        if(found==overflowClips.end()||masks.contains(s.domNodeId))continue;
+        auto r=roundedRect(s,D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height));
+        r.rect=found->second;
+        r.radiusX-=s.border;
+        r.radiusY-=s.border;
+        if(r.radiusX<=0||r.radiusY<=0)continue;
+        ComPtr<ID2D1RoundedRectangleGeometry> geometry;
+        if(SUCCEEDED(graphics.factory->CreateRoundedRectangleGeometry(r,geometry.GetAddressOf())))
+            masks.emplace(s.domNodeId,std::move(geometry));
+    }
+    auto maskNode=[&](PaintClip& clip,DomNodeId id){
+        auto it=masks.find(id);
+        if(it!=masks.end())clip.mask(it->second.Get());
+    };
+    auto maskBox=[&](PaintClip& clip,const Item& style){
+        if(!clip.active||masks.empty()||fixedNodes.contains(style.domNodeId))return;
+        auto node=doc.domNode(style.domNodeId);
+        auto id=node?node->parent:style.parentDomNodeId;
+        for(unsigned depth=0;id&&depth<=domDepthLimit;++depth){
+            maskNode(clip,id);
+            if(fixedNodes.contains(id))break;
+            node=doc.domNode(id);
+            id=node?node->parent:0;
+        }
     };
     auto shadowInk=[&](unsigned color,float weight,float& previous){
         const float alpha=float(color>>24)/255.f;
@@ -705,6 +752,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId?s.domNodeId:s.parentDomNodeId,!s.domNodeId));
+            maskBox(ancestorClip,s);
             drawShadows(s,rect);
             ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
             ComPtr<ID2D1Layer> roundedLayer;
@@ -824,6 +872,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             const float markerWidth=std::max(40.f,float(marker.size())*style.size);
             const auto rect=D2D1::RectF(rtl?edge:edge-markerWidth,top,rtl?edge+markerWidth:edge,bottom);
             PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
+            maskBox(ancestorClip,style);
             if(drawMarkerImage(style,rtl?edge:edge-style.size,top))continue;
             if(marker.empty()||marker.size()>markerTextLimit)continue;
             if(auto ink=brush(style.markerInk)){
@@ -842,6 +891,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
                 if(sorted&&line.y>last)break;
                 if(line.y+line.height<first||line.y>last)continue;
                 PaintClip ancestorClip(target,lineClip(line));
+                for(auto id:lineMasks)maskNode(ancestorClip,id);
                 for(const auto& run:line.runs){
                     if(run.imageMarker||!run.item->visible||(!doc.findActive&&!run.item->textSelectable))continue;
                     auto index=unsigned(run.item-doc.items.data());
@@ -870,6 +920,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
         auto paintLine=[&](const Line& line){
             if(line.y>last||line.y+line.height<first)return;
             PaintClip ancestorClip(target,lineClip(line));
+            for(auto id:lineMasks)maskNode(ancestorClip,id);
             if(std::any_of(line.runs.begin(),line.runs.end(),[](const Run& run){
                 return run.item->visible&&run.item->textShadowCount&&!run.object();
             })){
@@ -923,6 +974,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             if(sorted&&line.y>last)break;
             if(line.y>last||line.y+line.height<first)continue;
             PaintClip ancestorClip(target,lineClip(line));
+            for(auto id:lineMasks)maskNode(ancestorClip,id);
             for(const auto& run:line.runs){
                 if(!run.item->visible||(!run.imageMarker&&run.item->kind!=Kind::Image))continue;
                 const auto bounds=line.objectBounds(run);
@@ -969,6 +1021,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
                 if(sorted&&focused.y>last)break;
                 if(focused.y+focused.height<first||focused.y>last)continue;
                 PaintClip ancestorClip(target,lineClip(focused));
+                for(auto id:lineMasks)maskNode(ancestorClip,id);
                 float left=std::numeric_limits<float>::max(),top=left;
                 float right=std::numeric_limits<float>::lowest(),bottom=right;
                 for(const auto& run:focused.runs){

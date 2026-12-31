@@ -19,7 +19,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid')
+CASES = ('control', 'compat', 'table', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded')
 
 
 SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
@@ -28,6 +28,18 @@ SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'no
 class Handler(Site):
     def do_GET(self):
         if self.path == '/fixture':
+            if self.server.case == 'rounded':
+                page = b'''<!doctype html><style>
+                    body{margin:0;background:white}
+                    main{width:160px;height:120px;overflow:hidden;border-radius:32px}
+                    div{height:160px;background-color:#336699}
+                </style><main><div></div></main>'''
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.send_header('Content-Length', str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+                return
             if self.server.case == 'rtl-grid':
                 page = b'''<!doctype html><meta charset="utf-8"><style>
                     body{margin:0;background:white}
@@ -88,6 +100,10 @@ def compare(server, case, browsers, preset):
     (OUT / f'{case}-layout.txt').write_bytes(Path('build/comparison-layout.txt').read_bytes())
     native = Image.open('build/comparison.png').convert('RGB').crop((0, top, width, bottom))
     native.save(OUT / f'{case}-native.png')
+    if case == 'rounded':
+        for x, y, color in [(3, 3, 0xffffff), (80, 60, 0x336699), (156, 116, 0xffffff)]:
+            if native.getpixel((round(x*dpi/96), round(y*dpi/96))) != tuple(color.to_bytes(3, 'big')):
+                raise RuntimeError('Rounded overflow clip mismatch')
     result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)
     if case == 'rtl-grid':
         result['native_bounds'] = swatches(native)
