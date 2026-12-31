@@ -400,6 +400,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.height=dimension("height");
     }
     item.listStyle=parent.listStyle;
+    item.listMarkerInside=parent.listMarkerInside;
     result.listItem=tag=="li";
     if(tag=="ol"||tag=="ul"||tag=="menu"){
         item.listStyle=tag=="ol"?ListStyle::Decimal:ListStyle::Disc;
@@ -856,6 +857,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="initial"||value=="revert")item.whiteSpace=WhiteSpaceMode::Normal;
             else if(auto mode=whiteSpaceValue(value))item.whiteSpace=*mode;
         }
+        else if(key=="list-style-position"){
+            if(value=="inherit"||value=="unset")item.listMarkerInside=parent.listMarkerInside;
+            else if(value=="inside")item.listMarkerInside=true;
+            else if(value=="outside"||value=="initial"||value=="revert")item.listMarkerInside=false;
+        }
         else if(key=="list-style-type"||key=="list-style"){
             constexpr std::pair<Name,ListStyle> styles[]={
                 {"disc",ListStyle::Disc},{"circle",ListStyle::Circle},{"square",ListStyle::Square},
@@ -864,10 +870,46 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 {"upper-latin",ListStyle::UpperAlpha},{"lower-roman",ListStyle::LowerRoman},
                 {"upper-roman",ListStyle::UpperRoman},{"none",ListStyle::None}
             };
-            auto word=value.substr(0,value.find_first_of(" \t"));
-            for(auto [name,marker]:styles)if(word==name){item.listStyle=marker;break;}
-            if(value=="initial")item.listStyle=ListStyle::Disc;
-            else if(value=="inherit"||value=="unset")item.listStyle=parent.listStyle;
+            const bool shorthand=key=="list-style";
+            if(value=="initial"||value=="revert"||value=="inherit"||value=="unset"){
+                const bool inherit=value=="inherit"||value=="unset";
+                item.listStyle=inherit?parent.listStyle:ListStyle::Disc;
+                if(shorthand)item.listMarkerInside=inherit&&parent.listMarkerInside;
+                continue;
+            }
+            ListStyle type=ListStyle::Disc;
+            bool inside=false,hasType=false,hasPosition=false,hasImage=false,valid=true;
+            while(!value.empty()){
+                size_t split=0;
+                int depth=0;
+                for(;split<value.size();++split){
+                    const char c=value[split];
+                    if(c=='(')++depth;
+                    else if(c==')')--depth;
+                    else if(depth==0&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
+                }
+                const auto token=value.substr(0,split);
+                if(shorthand&&!hasImage&&(cssUrl(token)||(token=="none"&&hasType))){
+                    hasImage=true;
+                }else if(shorthand&&!hasPosition&&(token=="inside"||token=="outside")){
+                    inside=token=="inside";
+                    hasPosition=true;
+                }else if(auto found=std::find_if(std::begin(styles),std::end(styles),[&](const auto& entry){
+                    return entry.first==token;
+                });!hasType&&found!=std::end(styles)){
+                    type=found->second;
+                    hasType=true;
+                }else{
+                    valid=false;
+                    break;
+                }
+                if(split==Name::npos)break;
+                value=trim(value.substr(split));
+            }
+            if(valid&&(hasType||hasPosition||hasImage)){
+                item.listStyle=type;
+                if(shorthand)item.listMarkerInside=inside;
+            }
         }
         else if(key=="vertical-align"){
             if(value=="inherit"){

@@ -1472,6 +1472,15 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(s.position.mode!=PositionMode::Static)++positionDepth;
         if(s.wheelScrollY())++scrollDepth;
         frame.inlineFlow=std::move(inlineFlow);
+        if(s.listMarkerInside){
+            const auto marker=doc.read(s.marker);
+            if(!marker.empty()&&marker.size()<=24&&used+marker.size()+1<=charLimit){
+                spans.push_back({{UINT32(text.size()),UINT32(marker.size()+1)},&s});
+                text.append(marker);
+                text.push_back(L'\u00a0');
+                used+=marker.size()+1;
+            }
+        }
         if(s.flex.container){
             ++flexDepth;
             const bool shrinkToFit=frame.inlineFlow&&!frame.inlineFlow->detached&&s.width.unit==SizeUnit::Auto;

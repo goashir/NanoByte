@@ -663,7 +663,7 @@ void Layout::paint(const Document& doc,float first,float last){
             auto marker=doc.read(style.marker);
             float top=box.y+style.border+box.padding[0];
             float bottom=top+style.size*1.5f;
-            if(!style.visible||marker.empty()||marker.size()>24||bottom<first||top>last)continue;
+            if(!style.visible||style.listMarkerInside||marker.empty()||marker.size()>24||bottom<first||top>last)continue;
             bool rtl=style.flags&Rtl;
             float edge=rtl?box.x+box.width+7.f:box.x-7.f;
             const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
