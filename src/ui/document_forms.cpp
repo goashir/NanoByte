@@ -1,3 +1,4 @@
+#include "../engine/html_select.h"
 #include "../engine/html_radio.h"
 #include "document_forms.h"
 #include "../engine/html_time.h"
@@ -82,11 +83,9 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
     if(field.control==web::Control::Select){
         web::DomNodeId selected=0;
         if(auto value=doc.formSelections.find(field.domNodeId);value!=doc.formSelections.end())selected=value->second;
-        for(unsigned i=0;i<doc.items.size();++i){
+        for(auto i:web::selectOptionIndices(doc,index)){
             const auto& option=doc.items[i];
-            if(option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=field.controlId)continue;
-            if(!(option.flags&web::Disabled)&&
-               (selected==option.domNodeId||(!selected&&(option.flags&web::Checked))))
+            if(selected==option.domNodeId||(!selected&&(option.flags&web::Checked)))
                 return std::wstring(doc.read(option.optionValue));
         }
         return {};
@@ -252,14 +251,7 @@ int invalidFormField(const web::Document& doc,unsigned formId){
             if((field.flags&web::Required)&&value.empty())return int(i);
             if(!value.empty()&&value.size()<field.minLength&&doc.formValues.contains(field.domNodeId))return int(i);
         }else if(field.control==web::Control::Select&&(field.flags&web::Required)){
-            bool selected=false;
-            for(const auto& option:doc.items)
-                if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
-                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!(option.flags&web::Disabled)&&
-                   !doc.read(option.optionValue).empty()){
-                    selected=true;break;
-                }
-            if(!selected)return int(i);
+            if(web::selectValueMissing(doc,i))return int(i);
         }
     }
     return -1;
@@ -582,12 +574,9 @@ bool selectFormOption(int selectIndex,int optionIndex){
     if(option.flags&web::Checked)return true;
     auto current=doc->formSelections.find(select.domNodeId);
     if(current!=doc->formSelections.end()&&current->second==option.domNodeId)return true;
-    for(size_t i=0;i<doc->items.size();++i){
-        auto& candidate=doc->items[i];
-        if(candidate.control==web::Control::Select&&(candidate.flags&web::SelectOption)&&candidate.controlId==select.controlId){
-            if(int(i)==optionIndex)candidate.flags|=web::Checked;
-            else candidate.flags&=~web::Checked;
-        }
+    for(auto i:web::selectOptionIndices(*doc,selectIndex)){
+        if(int(i)==optionIndex)doc->items[i].flags|=web::Checked;
+        else doc->items[i].flags&=~web::Checked;
     }
     doc->formSelections[select.domNodeId]=option.domNodeId;
     notify();
@@ -605,9 +594,8 @@ bool openSelectMenu(HWND window,int selectIndex,int x,int y){
     unsigned selected=std::numeric_limits<unsigned>::max();
     web::DomNodeId selectedNode=0;
     if(!multiple)if(auto current=doc->formSelections.find(select.domNodeId);current!=doc->formSelections.end())selectedNode=current->second;
-    for(unsigned i=0;i<doc->items.size();++i){
+    for(auto i:web::selectOptionIndices(*doc,selectIndex)){
         const auto& item=doc->items[i];
-        if(item.control!=web::Control::Select||!(item.flags&web::SelectOption)||item.controlId!=select.controlId)continue;
         options.push_back(i);
         if(!multiple&&selected==std::numeric_limits<unsigned>::max()&&
            ((selectedNode&&item.domNodeId==selectedNode)||(!selectedNode&&(item.flags&web::Checked))))selected=i;

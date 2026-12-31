@@ -794,6 +794,7 @@ struct Tree {
                 writer.emit(gap);
             }
             item.kind=Kind::Open;
+            if(item.control==Control::Select)item.controlId=writer.out.meta.count;
             if(item.control==Control::Radio&&(item.flags&Checked)&&item.name.length){
                 auto& packet=writer.out;
                 RadioGroup key{item.formId,{packet.text+item.name.start,item.name.length}};
@@ -874,6 +875,8 @@ struct Tree {
                 entry.domNodeId=domId(options[i].first);
                 entry.parentDomNodeId=domParentId(options[i].first);
                 entry.flags|=SelectOption;
+                if(i==0&&!multiple&&rows<=1&&value.empty()&&options[i].first->parent==node)
+                    entry.flags|=Placeholder;
                 if(options[i].second||lxb_dom_element_has_attribute(option,bytes("disabled"),8))entry.flags|=Disabled;
                 entry.text=writer.put(wide(label));
                 entry.optionValue=writer.put(wide(value));
@@ -887,12 +890,13 @@ struct Tree {
                 }
                 writer.emit(entry);
             }
-            if(hasSelection){
+            // Keep a text run for the first user choice in an initially empty list.
+            if(!options.empty()){
                 Item visible=item;
                 visible.kind=Kind::Text;
                 visible.text=writer.put(selectedLabel);
                 writer.emit(visible);
-                atStart=false;space=false;
+                if(hasSelection){atStart=false;space=false;}
             }
         }else if(name!="svg"&&!hasPoster&&name!="progress"&&name!="meter"){
             lxb_dom_node_t* firstSummary=nullptr;

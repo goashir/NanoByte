@@ -173,6 +173,16 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<input name=t type=time min=22:00 max=02:00 step=900 value=23:30>'
                     b'<input name=l type=datetime-local step=0.001 value="2024-03-01 09:00:00.120">'
                     b'</form>')
+        elif self.path == '/select-required':
+            body = (b'<form method=post action="/submit">'
+                    b'<select name=a required><option value="">Pick</select>'
+                    b'<select name=b required><option>A<option selected value="">Blank</select>'
+                    b'<select name=c required><optgroup label="g"><option value="">Grouped</optgroup></select>'
+                    b'<select name=d multiple required><option selected value="">Multi</select>'
+                    b'<select name=e size=2 required><option selected value="">List</select>'
+                    b'<select name=f required><option selected disabled value=x>Locked</select>'
+                    b'<select name=g required size=2><option>None</select>'
+                    b'<select name=h required><option disabled value="">Pick<option>Yes</select><button>Send</button><button type=reset>Reset</button></form>')
         elif self.path == '/radio-groups':
             body = (b'<form id=f><input type=radio name=g checked><input type=radio name=g checked disabled>'
                     b'<input type=radio name=g required><input type=radio name=h disabled required>'

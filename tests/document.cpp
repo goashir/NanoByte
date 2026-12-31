@@ -1,3 +1,4 @@
+#include "../src/engine/html_select.h"
 #include "../src/ui/controls.h"
 #include "../src/ui/document_layout.h"
 #include "../src/ui/flex_layout.h"
@@ -51,6 +52,31 @@ bool checkFormControls(const web::Document& doc){
            controls[6]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
            controls[7]->style->control==web::Control::Button&&hasText(L"Send")&&
            controls[8]->style->control==web::Control::TextArea;
+}
+bool checkRequiredSelects(HWND window,web::Document& doc){
+    std::vector<size_t> fields;
+    int submit=-1,reset=-1;
+    for(size_t i=0;i<doc.items.size();++i){
+        const auto& item=doc.items[i];
+        if(item.kind!=web::Kind::Open)continue;
+        if(item.control==web::Control::Select)fields.push_back(i);
+        if(item.flags&web::Submit)submit=int(i);
+        if(item.flags&web::Reset)reset=int(i);
+    }
+    if(fields.size()!=8||submit<0||reset<0)return false;
+    for(size_t i=0;i<fields.size();++i)
+        if(web::selectValueMissing(doc,fields[i])!=(i==0||i==6))return false;
+    auto submitted=[&](std::string_view expected){
+        std::wstring url,method;
+        std::string body;
+        return buildFormRequest(doc,submit,url,method,body)&&body==expected;
+    };
+    const auto list=fields[6];
+    if(list+2>=doc.items.size()||!submitted("a=&b=&c=&d=&e=&h=Yes"))return false;
+    if(!selectFormOption(int(list),int(list+1))||web::selectValueMissing(doc,list)||
+       web::displayText(doc,doc.items[list+2])!=L"None"||!submitted("a=&b=&c=&d=&e=&g=None&h=Yes"))return false;
+    return resetForm(window,reset)&&web::selectValueMissing(doc,list)&&
+           web::displayText(doc,doc.items[list+2]).empty()&&submitted("a=&b=&c=&d=&e=&h=Yes");
 }
 bool checkFormSelectInteraction(HWND,web::Document& doc){
     int selectIndex=-1,red=-1,blue=-1;

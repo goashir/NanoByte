@@ -1,3 +1,4 @@
+#include "../engine/html_select.h"
 #include "../engine/html_radio.h"
 #include "document_forms.h"
 #include "document_layout.h"
@@ -308,9 +309,8 @@ bool moveSelectSelection(web::Document& doc,int index,WPARAM key){
     else if(!home&&!end)return false;
     if((key==VK_LEFT||key==VK_RIGHT)&&(select.flags&web::Rtl))step=-step;
     std::vector<unsigned> options,enabled;
-    for(unsigned i=0;i<doc.items.size();++i){
+    for(auto i:web::selectOptionIndices(doc,index)){
         const auto& option=doc.items[i];
-        if(option.control!=web::Control::Select||!(option.flags&web::SelectOption)||option.controlId!=select.controlId)continue;
         options.push_back(i);
         if(!(option.flags&web::Disabled))enabled.push_back(i);
     }

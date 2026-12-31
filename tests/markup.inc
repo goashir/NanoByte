@@ -468,6 +468,12 @@ if(options.starts_with(L"--markup=")){
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);
     if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
+    navigate(w,base+L"/select-required");
+    {
+        auto page=wait();
+        extern bool checkRequiredSelects(HWND,web::Document&);
+        if(!page||!checkRequiredSelects(w,*page))return 280;
+    }
     navigate(w,base+L"/radio-groups");
     {
         auto page=wait();

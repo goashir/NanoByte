@@ -1,3 +1,4 @@
+#include "../engine/html_select.h"
 #include "document_layout.h"
 #include "document_graphics.h"
 #include "../engine/web_font.h"
@@ -327,9 +328,9 @@ std::wstring displayText(const Document& doc,const Item& item){
     if(item.control==Control::Select&&!(item.flags&SelectOption)){
         if(item.flags&Multiple){
             bool first=true;
-            for(const auto& option:doc.items){
-                if(option.control!=Control::Select||!(option.flags&SelectOption)||
-                   option.controlId!=item.controlId||!(option.flags&Checked))continue;
+            for(auto i:selectOptionIndices(doc,item.controlId)){
+                const auto& option=doc.items[i];
+                if(!(option.flags&Checked))continue;
                 if(!first)result+=L", ";
                 result+=doc.read(option.text);
                 first=false;
@@ -338,13 +339,12 @@ std::wstring displayText(const Document& doc,const Item& item){
         }else{
             auto current=doc.formSelections.find(item.domNodeId);
             bool found=false;
-            if(current!=doc.formSelections.end())for(const auto& option:doc.items)
-                if(option.domNodeId==current->second&&option.control==Control::Select&&
-                   (option.flags&SelectOption)&&option.controlId==item.controlId){
-                    result=doc.read(option.text);
-                    found=true;
-                    break;
-                }
+            if(current!=doc.formSelections.end())for(auto i:selectOptionIndices(doc,item.controlId)){
+                if(doc.items[i].domNodeId!=current->second)continue;
+                result=doc.read(doc.items[i].text);
+                found=true;
+                break;
+            }
             if(!found)result=value;
         }
     }else if(item.control!=Control::Text)result=value;
@@ -523,12 +523,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         auto [it,inserted]=selectWidths.try_emplace(index,0.f);
         if(inserted){
             float widest=0;
-            for(size_t i=index+1;i<doc.items.size();++i){
-                const auto& part=doc.items[i];
-                if(part.kind==Kind::Close)break;
-                if((part.flags&SelectOption)&&part.controlId==field.controlId)
-                    widest=std::max(widest,measureRun(i).width);
-            }
+            for(auto i:selectOptionIndices(doc,index))
+                widest=std::max(widest,measureRun(i).width);
             it->second=std::min(8192.f,std::ceil(widest)+20.f);
         }
         return it->second;
