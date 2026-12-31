@@ -254,14 +254,46 @@ struct Tree {
 
     void emitPseudoText(Element* element,const Item& host,GeneratedPart part,long long number){
         auto generated=generatedPresentation(writer,element,part,host,number);
-        if(!generated.content||generated.content->empty())return;
+        if(!generated.content||generated.display==GeneratedDisplay::None)return;
         auto& item=generated.style;
         item.elementId={};
         item.namedAnchor=false;
         item.hasTabIndex=false;
         item.marker={};
         item.listItem=false;
-        emitText(item,utf8(*generated.content));
+        if(generated.display==GeneratedDisplay::Inline){
+            if(!generated.content->empty())emitText(item,utf8(*generated.content));
+            return;
+        }
+
+        Item box;
+        box.kind=Kind::Open;
+        box.parentDomNodeId=host.domNodeId;
+        box.inlineBlock=generated.display==GeneratedDisplay::InlineBlock;
+        box.visible=item.visible;
+        box.pointerEvents=item.pointerEvents;
+        box.flags=item.flags&(Rtl|AutoDirection|Center|Right|Left|Justify|AlignEnd|BorderBox);
+        box.size=item.size;
+        box.width=item.width;
+        box.height=item.height;
+        box.background=item.background;
+        box.link=item.link;
+        box.linkId=item.linkId;
+        std::copy(std::begin(item.padding),std::end(item.padding),std::begin(box.padding));
+        if(box.inlineBlock&&space&&!atStart){
+            Item gap=item;
+            gap.kind=Kind::Text;
+            gap.text=writer.put(L" ");
+            if(!writer.emit(gap))return;
+        }
+        if(!writer.emit(box))return;
+        atStart=true;
+        space=false;
+        if(!generated.content->empty())emitText(item,utf8(*generated.content));
+        box.kind=Kind::Close;
+        writer.emit(box);
+        atStart=!box.inlineBlock;
+        space=false;
     }
 
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false){

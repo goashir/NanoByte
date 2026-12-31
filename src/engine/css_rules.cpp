@@ -557,7 +557,7 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
     GeneratedPresentation result{host,{}};
     const unsigned inherited=host.color;
     if(found==index.end())return result;
-    std::vector<Rule> typography;
+    std::vector<Rule> typography,boxRules;
     std::tuple<lxb_css_selector_specificity_t,size_t,size_t> bestColor{},bestContent{};
     for(const auto& entry:found->second){
         auto order=writer.order.find(&entry.declarations->rule);
@@ -568,26 +568,32 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
             if(lxb_css_property_serialize_name(declaration->u.user,declaration->type,append,&name))continue;
             const bool textStyle=part!=GeneratedPart::Marker&&
                 (name=="font-size"||name=="font-weight"||name=="font-style"||name=="letter-spacing");
-            if(name!="color"&&name!="content"&&!textStyle)continue;
+            const bool boxStyle=part!=GeneratedPart::Marker&&(name=="display"||name=="background-color"||
+                name=="width"||name=="height"||name=="box-sizing"||name=="padding"||name.starts_with("padding-"));
+            if(name!="color"&&name!="content"&&!textStyle&&!boxStyle)continue;
             auto priority=entry.specificity;
             lxb_css_selector_sp_set_i(priority,declaration->important?1:0);
             auto rank=std::tuple{priority,order==writer.order.end()?0:order->second,declaration->offset.name_begin};
             auto& best=name=="color"?bestColor:bestContent;
-            if(!textStyle&&rank<best)continue;
+            if(!textStyle&&!boxStyle&&rank<best)continue;
             std::string raw;
             if(lxb_css_property_serialize(declaration->u.user,declaration->type,append,&raw))continue;
             if(raw.find("var(")!=std::string::npos)raw=variable(writer,element,raw);
             const auto value=lower(trim(raw));
-            if(textStyle){
-                if(typography.size()<96)
-                    typography.push_back({std::move(name),value,priority,&entry.declarations->rule,
+            if(textStyle||boxStyle){
+                auto& rules=textStyle?typography:boxRules;
+                if(rules.size()<96)
+                    rules.push_back({std::move(name),value,priority,&entry.declarations->rule,
                         declaration->offset.name_begin,std::get<1>(rank)});
                 continue;
             }
             if(name=="content"){
                 if(value=="normal"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")
                     result.content.reset();
-                else if(value=="none")result.content=std::wstring{};
+                else if(value=="none"){
+                    if(part==GeneratedPart::Marker)result.content=std::wstring{};
+                    else result.content.reset();
+                }
                 else if(auto text=generatedText(raw,element,number))result.content=std::move(*text);
                 else continue;
                 best=rank;
@@ -601,12 +607,20 @@ GeneratedPresentation generatedPresentation(const Writer& writer,Element* elemen
             best=rank;
         }
     }
-    if(result.content&&!result.content->empty()){
+    if(result.content&&part!=GeneratedPart::Marker){
+        result.style.background=0;
+        result.style.width=result.style.height={};
+        result.style.flags&=~BorderBox;
+        for(auto& padding:result.style.padding)padding=BoxLength{0};
         std::stable_sort(typography.begin(),typography.end(),[](const Rule& a,const Rule& b){
             return std::tuple{a.name!="font-size",a.priority,a.order,a.position}<
                    std::tuple{b.name!="font-size",b.priority,b.order,b.position};
         });
         for(const auto& rule:typography)applyTypographyProperty(writer,result.style,host,rule.name,rule.value);
+        std::stable_sort(boxRules.begin(),boxRules.end(),[](const Rule& a,const Rule& b){
+            return std::tie(a.priority,a.order,a.position)<std::tie(b.priority,b.order,b.position);
+        });
+        for(const auto& rule:boxRules)applyGeneratedBoxProperty(result,host,rule.name,rule.value);
     }
     return result;
 }

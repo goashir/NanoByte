@@ -392,6 +392,28 @@ void applyTypographyProperty(const Writer& writer,Item& item,const Item& parent,
     }
 }
 
+void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Name key,Name value){
+    auto& style=result.style;
+    if(key=="display"){
+        if(value=="none")result.display=GeneratedDisplay::None;
+        else if(value=="block")result.display=GeneratedDisplay::Block;
+        else if(value=="inline-block")result.display=GeneratedDisplay::InlineBlock;
+        else if(value=="inline"||value=="initial"||value=="unset"||value=="revert")result.display=GeneratedDisplay::Inline;
+    }else if(key=="background-color"){
+        if(value=="inherit")style.background=host.background;
+        else if(value=="initial"||value=="unset"||value=="revert")style.background=0;
+        else style.background=color(value,style.background,style.color);
+    }else if(key=="box-sizing"){
+        if(value=="inherit")flag(style,BorderBox,(host.flags&BorderBox)!=0);
+        else if(value=="border-box")flag(style,BorderBox,true);
+        else if(value=="content-box"||value=="initial"||value=="unset"||value=="revert")flag(style,BorderBox,false);
+    }else if(key=="width"||key=="height"){
+        auto member=key=="width"?&Item::width:&Item::height;
+        if(value=="inherit")style.*member=host.*member;
+        else if(auto length=boxSizingLength(value,style.size))style.*member=*length;
+    }else sides(style,host,key,value,false);
+}
+
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;

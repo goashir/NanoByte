@@ -17,14 +17,17 @@ bool supportsGridProperty(Name key,Name value);
 bool applyGridProperty(Writer& writer,Item& item,const Item& parent,Name key,Name value);
 bool isPositionProperty(Name key);
 bool applyPositionProperty(Item& item,const Item& parent,Name key,Name value);
+enum class GeneratedDisplay { Inline, Block, InlineBlock, None };
 struct GeneratedPresentation {
     Item style;
     std::optional<std::wstring> content;
+    GeneratedDisplay display=GeneratedDisplay::Inline;
 };
 std::optional<ListStyle> listStyleValue(Name value);
 std::wstring listMarker(ListStyle kind,long long number,bool suffix=true);
 GeneratedPresentation generatedPresentation(const Writer& writer,Element* element,GeneratedPart part,
                                              const Item& host,long long number);
+void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Name key,Name value);
 void applyTypographyProperty(const Writer& writer,Item& item,const Item& parent,Name key,Name value);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
 } // namespace web::markup
