@@ -1,7 +1,7 @@
 """Compare the native test renderer with script-free Firefox and Chromium.
 
 Run after build.ps1 -TestBuild. Requires Pillow and Playwright with both engines.
-Reports are diagnostic. Only the flat-color control must match exactly.
+Reports are diagnostic. Deterministic, text-free fixtures must match exactly.
 """
 import argparse
 from collections import Counter
@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media')
 
 
 SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
@@ -46,6 +46,12 @@ class Handler(Site):
                     div{height:40px;margin:32px 0 24px;background:#336699}
                     section{height:40px;margin-top:12px;background:#cc8844}
                 </style><main><div></div></main><section></section>'''
+            elif self.server.case == 'media':
+                page = b'''<!doctype html><style>
+                    body{margin:0;background:white}
+                    main{width:160px;height:80px;background:#336699 url(/styles/Tile.png) center / 40px 40px no-repeat}
+                    img{display:block;width:70px;height:420px}
+                </style><main></main><img src="/sprite.svg">'''
             elif self.server.case == 'rounded':
                 page = b'''<!doctype html><style>
                     body{margin:0;background:white}
@@ -122,7 +128,7 @@ def compare(server, case, browsers, preset, backend, binary):
             if native.getpixel((round(x*dpi/96), round(y*dpi/96))) != tuple(color.to_bytes(3, 'big')):
                 raise RuntimeError('Rounded overflow clip mismatch')
     result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)
-    if case in ('rtl-grid', 'nested', 'margins'):
+    if case in ('rtl-grid', 'nested', 'margins', 'media'):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
@@ -167,7 +173,7 @@ def compare(server, case, browsers, preset, backend, binary):
                                 words=sum(reference_words.values()),
                                 missing_words=sum((reference_words-native_words).values()),
                                 extra_words=sum((native_words-reference_words).values()))
-            if case in ('rtl-grid', 'nested', 'margins'):
+            if case in ('rtl-grid', 'nested', 'margins', 'media'):
                 result[name]['bounds'] = swatches(reference)
         except BrowserError as exc:
             if not live:
@@ -211,7 +217,10 @@ if __name__ == '__main__':
                 (OUT / ('live.json' if online else 'report.json')).write_text(json.dumps(rows, indent=2))
             if any('error' in row or any('error' in row[name] for name in browsers) for row in rows):
                 raise SystemExit('Some pages could not be compared. See live.json.')
-            if any(row[name]['changed'] for row in rows if row['case']=='control' for name in browsers):
-                raise SystemExit('Flat-color reference mismatch')
+            exact = {'control', 'nested', 'margins', 'rtl-grid', 'media'}
+            mismatches = [f"{row['case']}/{name}" for row in rows if row['case'] in exact
+                          for name in browsers if row[name]['changed']]
+            if mismatches:
+                raise SystemExit('Visual reference mismatch in ' + ', '.join(mismatches))
         finally:
             server.shutdown()
