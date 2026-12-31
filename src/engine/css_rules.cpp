@@ -34,7 +34,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
        !rule.name.starts_with("scroll-margin")&&!rule.name.starts_with("scroll-padding")&&
        rule.name!="list-style-image"&&rule.name!="list-style-position"&&rule.name!="list-style"&&rule.name!="scroll-behavior"&&rule.name!="scrollbar-width"&&rule.name!="scrollbar-color"&&
        !rule.name.starts_with("overscroll-behavior")&&rule.name!="overflow-x"&&rule.name!="overflow-y"&&rule.name!="aspect-ratio"&&rule.name!="text-overflow"&&rule.name!="word-break"&&rule.name!="overflow-wrap"&&rule.name!="word-wrap"&&
-       rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
+       rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
        trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
        lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
@@ -205,6 +205,9 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(colon==condition.npos)return false;
     auto property=lower(trim(condition.substr(0,colon)));
     auto value=lower(trim(condition.substr(colon+1)));
+    if(property=="accent-color")
+        return value=="auto"||value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
+            color(value,0)!=0||color(value,1)==0;
     if(property=="color"||property=="background-color"||property=="border-color")
         return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||
             color(value,0x01020304u)!=0x01020304u;

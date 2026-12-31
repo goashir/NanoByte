@@ -534,6 +534,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.customScrollbarColors=parent.customScrollbarColors;
     item.scrollbarThumb=parent.scrollbarThumb;
     item.scrollbarTrack=parent.scrollbarTrack;
+    item.accentMode=parent.accentMode;
+    item.accentColor=parent.accentColor;
     item.textShadows=parent.textShadows;
     item.textShadowCount=parent.textShadowCount;
     item.pointerEvents=parent.pointerEvents;
@@ -723,6 +725,24 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="hidden"||value=="collapse")item.visible=false;
             else if(value=="inherit"||value=="unset")item.visible=parent.visible;
         }else if(key=="cursor")applyCursor(item,parent,value);
+        else if(key=="accent-color"){
+            if(value=="inherit"||value=="unset"){
+                item.accentMode=parent.accentMode;
+                item.accentColor=parent.accentColor;
+            }else if(value=="auto"||value=="initial"||value=="revert"){
+                item.accentMode=AccentMode::Auto;
+                item.accentColor=0;
+            }else if(value=="currentcolor"){
+                item.accentMode=AccentMode::CurrentColor;
+                item.accentColor=0;
+            }else{
+                const auto accent=color(value,0,item.color);
+                if(accent||color(value,1,item.color)==0){
+                    item.accentMode=AccentMode::Color;
+                    item.accentColor=accent;
+                }
+            }
+        }
         else if(key=="user-select"||key=="-webkit-user-select"){
             if(value=="inherit")item.userSelect=parent.userSelect;
             else if(value=="auto"||value=="initial"||value=="unset"||value=="revert")item.userSelect=UserSelect::Auto;

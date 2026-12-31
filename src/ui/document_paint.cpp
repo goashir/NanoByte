@@ -612,15 +612,16 @@ void Layout::paint(const Document& doc,float first,float last){
                     }
                 }
             }
+            const auto markColor=s.flags&Disabled?s.color:s.controlAccent(s.color);
             if(s.control==Control::Checkbox&&(s.flags&Checked)){
-                if(auto b=brush(s.color)){
+                if(auto b=brush(markColor)){
                     auto x=box.x+box.width*.22f,y=box.y+box.height*.52f;
                     target->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),b,2);
                     target->DrawLine(D2D1::Point2F(box.x+box.width*.43f,box.y+box.height*.72f),
                                      D2D1::Point2F(box.x+box.width*.8f,box.y+box.height*.25f),b,2);
                 }
             }else if(s.control==Control::Radio&&(s.flags&Checked)){
-                if(auto b=brush(s.color)){
+                if(auto b=brush(markColor)){
                     auto center=D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f);
                     target->FillEllipse(D2D1::Ellipse(center,std::max(2.f,box.width*.24f),std::max(2.f,box.height*.24f)),b);
                 }
@@ -634,7 +635,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 float progress=float(std::clamp(ratio,0.0,1.0));
                 float thumb=left+(right-left)*std::clamp(progress,0.f,1.f);
                 auto trackColor=s.flags&Disabled?0xff77737b:0xff5b5662;
-                auto fillColor=s.flags&Disabled?0xff77737b:0xff9b6bff;
+                auto fillColor=s.flags&Disabled?0xff77737b:s.controlAccent(0xff9b6bff);
                 if(auto b=brush(trackColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(right,center),b,4);
                 if(auto b=brush(fillColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(thumb,center),b,4);
                 if(auto b=brush(s.flags&Disabled?0xffb0adb5:0xffeeeaf4))
