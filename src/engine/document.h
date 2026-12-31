@@ -205,7 +205,8 @@ struct Item {
     LineHeightKind lineHeightKind=LineHeightKind::Normal;
     float lineHeight=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
-    BoxLength scrollMarginTop,scrollPaddingTop;
+    BoxLength scrollMarginTop,scrollPaddingTop,tabStopLength;
+    float tabSpaceCount=8;
     bool smoothScroll=false;
     float aspectRatio=0;
     bool preferIntrinsicRatio=false;
@@ -240,7 +241,7 @@ struct Item {
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
                         backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,wordBreak,overflowWrap,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,cursor,accentMode,accentColor,userSelect,textSelectable,selectionGroup,opacity,textOverflowEllipsis,overflowX,overflowY,overscrollX,overscrollY,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
-                        minHeight,maxHeight,scrollMarginTop,scrollPaddingTop,smoothScroll,aspectRatio,preferIntrinsicRatio,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
+                        minHeight,maxHeight,scrollMarginTop,scrollPaddingTop,tabStopLength,tabSpaceCount,smoothScroll,aspectRatio,preferIntrinsicRatio,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,listMarkerInside,listItem,customMarkerContent,listStyleImage,markerInk,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
                         formPost,formValid,lazyImage,namedAnchor,detailsElement,detailsOpen,summaryElement)==
@@ -255,7 +256,7 @@ struct Item {
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.wordBreak,other.overflowWrap,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.visible,other.pointerEvents,other.cursor,other.accentMode,other.accentColor,other.userSelect,other.textSelectable,other.selectionGroup,other.opacity,other.textOverflowEllipsis,other.overflowX,other.overflowY,other.overscrollX,other.overscrollY,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
-                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.scrollMarginTop,other.scrollPaddingTop,other.smoothScroll,other.aspectRatio,other.preferIntrinsicRatio,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
+                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.scrollMarginTop,other.scrollPaddingTop,other.tabStopLength,other.tabSpaceCount,other.smoothScroll,other.aspectRatio,other.preferIntrinsicRatio,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
                         other.image,other.imageAlt,other.listStyle,other.listMarkerInside,other.listItem,other.customMarkerContent,other.listStyleImage,other.markerInk,other.columnSpan,other.linkId,other.implicitLabel,

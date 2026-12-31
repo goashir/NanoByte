@@ -553,6 +553,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.fontStyle=parent.fontStyle;
     item.textTransform=parent.textTransform;
     item.whiteSpace=parent.whiteSpace;
+    item.tabStopLength=parent.tabStopLength;
+    item.tabSpaceCount=parent.tabSpaceCount;
     item.wordBreak=parent.wordBreak;
     item.overflowWrap=parent.overflowWrap;
     item.fontVariantCaps=parent.fontVariantCaps;
@@ -1029,6 +1031,29 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="normal"||value=="initial"||value=="revert")item.overflowWrap=OverflowWrap::Normal;
             else if(value=="anywhere")item.overflowWrap=OverflowWrap::Anywhere;
             else if(value=="break-word")item.overflowWrap=OverflowWrap::BreakWord;
+        }
+        else if(key=="tab-size"){
+            if(value=="inherit"||value=="unset"){
+                item.tabStopLength=parent.tabStopLength;
+                item.tabSpaceCount=parent.tabSpaceCount;
+            }else if(value=="initial"||value=="revert"){
+                item.tabStopLength={};
+                item.tabSpaceCount=8;
+            }else{
+                auto numeric=value;
+                if(numeric.starts_with('+'))numeric.remove_prefix(1);
+                if(numeric.empty())continue;
+                float spaces=0;
+                const auto [end,error]=std::from_chars(numeric.data(),numeric.data()+numeric.size(),spaces);
+                if(error==std::errc{}&&end==numeric.data()+numeric.size()&&std::isfinite(spaces)&&spaces>=0){
+                    item.tabStopLength={};
+                    item.tabSpaceCount=std::min(spaces,1024.f);
+                }else if(auto length=boxLength(value,item.size);length&&
+                         length->unit!=SizeUnit::Auto&&length->unit!=SizeUnit::Percent&&length->percent==0){
+                    item.tabStopLength=*length;
+                    item.tabSpaceCount=0;
+                }
+            }
         }
         else if(key=="white-space"){
             if(value=="inherit"||value=="unset")item.whiteSpace=parent.whiteSpace;

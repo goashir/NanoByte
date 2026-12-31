@@ -386,6 +386,32 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     float y=0,extent=0;
     struct IntrinsicRun {float width=0,minWidth=0,height=0;bool visible=false;};
     std::vector<std::optional<IntrinsicRun>> intrinsicRuns;
+    auto setTabStop=[&](IDWriteTextLayout& layout,const Item& style){
+        float stop=0;
+        if(style.tabStopLength.unit!=SizeUnit::Auto)
+            stop=resolve(style.tabStopLength,0.f,width,viewportHeight,0.f);
+        else if(style.tabSpaceCount>0){
+            float advance=style.size*.25f;
+            ComPtr<IDWriteTextLayout> space;
+            if(SUCCEEDED(graphics.write->CreateTextLayout(L" ",1,format,8192.f,256.f,&space))){
+                constexpr DWRITE_TEXT_RANGE range{0,1};
+                space->SetFontSize(float(style.size),range);
+                applyDocumentFont(*space.Get(),doc,style,L" ",range);
+                const auto weight=std::max(style.fontWeight,(style.flags&Bold)?700u:1u);
+                space->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(std::clamp(weight,1u,999u)),range);
+                space->SetFontStretch(static_cast<DWRITE_FONT_STRETCH>(std::clamp(style.fontStretch,1u,9u)),range);
+                auto shape=style.fontStyle;
+                if(shape==FontStyle::Normal&&(style.flags&Italic))shape=FontStyle::Italic;
+                space->SetFontStyle(shape==FontStyle::Italic?DWRITE_FONT_STYLE_ITALIC:
+                    shape==FontStyle::Oblique?DWRITE_FONT_STYLE_OBLIQUE:DWRITE_FONT_STYLE_NORMAL,range);
+                DWRITE_TEXT_METRICS metrics{};
+                if(SUCCEEDED(space->GetMetrics(&metrics)))advance=metrics.widthIncludingTrailingWhitespace;
+            }
+            stop=style.tabSpaceCount*std::max(0.f,advance+style.letterSpacing+style.wordSpacing);
+        }
+        // DirectWrite requires a positive tab stop even for CSS tab-size: 0.
+        layout.SetIncrementalTabStop(std::clamp(stop,.01f,8192.f));
+    };
     auto measureText=[&](size_t index){
         auto& cached=intrinsicRuns[index];
         if(cached)return *cached;
@@ -401,6 +427,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 measure->SetFontSize(float(part.size),range);
                 applyDocumentFont(*measure.Get(),doc,part,text,range);
                 measure->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(std::clamp(part.fontWeight,1u,999u)),range);
+                if(text.find(L'\t')!=text.npos)setTabStop(*measure.Get(),part);
                 DWRITE_TEXT_METRICS metrics{};
                 measure->GetMetrics(&metrics);
                 result.width=metrics.widthIncludingTrailingWhitespace;
@@ -736,6 +763,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             mix(item.fontStretch);
             mix(unsigned(item.fontStyle));
             mix(unsigned(item.textTransform));
+            mix(std::hash<float>{}(item.tabSpaceCount));
             mix(unsigned(item.whiteSpace));mix(unsigned(item.wordBreak));mix(unsigned(item.overflowWrap));
             mix(unsigned(item.fontVariantCaps));
             mix(item.fontFeatureOn);mix(item.fontFeatureOff);
@@ -827,7 +855,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                         a.fontStretch==b.fontStretch&&
                         a.fontStyle==b.fontStyle&&
                         a.textTransform==b.textTransform&&
-                        a.whiteSpace==b.whiteSpace&&a.wordBreak==b.wordBreak&&a.overflowWrap==b.overflowWrap&&
+                        a.whiteSpace==b.whiteSpace&&a.tabSpaceCount==b.tabSpaceCount&&a.tabStopLength==b.tabStopLength&&a.wordBreak==b.wordBreak&&a.overflowWrap==b.overflowWrap&&
                         a.fontVariantCaps==b.fontVariantCaps&&
                         a.fontFeatureOn==b.fontFeatureOn&&a.fontFeatureOff==b.fontFeatureOff&&
                         a.lineHeightKind==b.lineHeightKind&&a.lineHeight==b.lineHeight&&
@@ -864,6 +892,12 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     wrapping=DWRITE_WORD_WRAPPING_WHOLE_WORD;
             }
             layout->SetWordWrapping(wrapping);
+            if(const auto tab=text.find(L'\t');tab!=text.npos){
+                auto run=std::lower_bound(spans.begin(),spans.end(),tab,[](const Run& candidate,size_t at){
+                    return size_t(candidate.range.startPosition)+candidate.range.length<=at;
+                });
+                if(run!=spans.end())setTabStop(*layout,*run->item);
+            }
             if(line.ellipsis){
                 if(!ellipsisSign)graphics.write->CreateEllipsisTrimmingSign(format,ellipsisSign.GetAddressOf());
                 if(ellipsisSign){
