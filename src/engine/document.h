@@ -114,7 +114,17 @@ struct Outline {
     bool operator==(const Outline&) const=default;
 };
 
+struct BoxShadow {
+    float x=0,y=0,blur=0,spread=0;
+    unsigned color=0;
+    bool currentColor=true;
+    bool operator==(const BoxShadow&) const=default;
+};
+constexpr unsigned boxShadowLimit=4;
+
 struct Item {
+    std::array<BoxShadow,boxShadowLimit> shadows{};
+    unsigned shadowCount=0;
     Outline outline;
     Kind kind=Kind::Text;
     DomNodeId domNodeId=0;
@@ -178,7 +188,7 @@ struct Item {
     bool detailsElement=false,detailsOpen=false,summaryElement=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
-        return outline==other.outline&&position==other.position&&flex==other.flex&&grid==other.grid&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
+        return shadowCount==other.shadowCount&&shadows==other.shadows&&outline==other.outline&&position==other.position&&flex==other.flex&&grid==other.grid&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
                         objectPositionX,objectPositionY,objectOffsetX,objectOffsetY,objectFromRight,objectFromBottom,
                         backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
                         gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,

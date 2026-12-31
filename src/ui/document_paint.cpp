@@ -313,6 +313,55 @@ void Layout::paint(const Document& doc,float first,float last){
         const float y=style.borderRadiusPercent?height*style.borderRadius*.01f:style.borderRadius;
         return D2D1_ROUNDED_RECT{rect,std::clamp(x,0.f,width*.5f),std::clamp(y,0.f,height*.5f)};
     };
+    auto drawShadows=[&](const Item& item,D2D1_RECT_F rect){
+        if(!item.shadowCount||rect.left>=rect.right||rect.top>=rect.bottom)return;
+        float reach=0;
+        for(unsigned i=0;i<item.shadowCount;++i){
+            const auto& shadow=item.shadows[i];
+            reach=std::max(reach,std::max(std::abs(shadow.x),std::abs(shadow.y))+shadow.blur+shadow.spread);
+        }
+        if(reach<=0)return;
+        const auto bounds=D2D1::RectF(rect.left-reach,rect.top-reach,rect.right+reach,rect.bottom+reach);
+        ComPtr<ID2D1RectangleGeometry> outer;
+        ComPtr<ID2D1RoundedRectangleGeometry> box;
+        ComPtr<ID2D1PathGeometry> outside;
+        ComPtr<ID2D1GeometrySink> sink;
+        ComPtr<ID2D1Layer> layer;
+        const auto base=roundedRect(item,rect);
+        if(FAILED(graphics.factory->CreateRectangleGeometry(bounds,outer.GetAddressOf()))||
+           FAILED(graphics.factory->CreateRoundedRectangleGeometry(base,box.GetAddressOf()))||
+           FAILED(graphics.factory->CreatePathGeometry(outside.GetAddressOf()))||
+           FAILED(outside->Open(sink.GetAddressOf()))||
+           FAILED(outer->CombineWithGeometry(box.Get(),D2D1_COMBINE_MODE_EXCLUDE,nullptr,D2D1_DEFAULT_FLATTENING_TOLERANCE,sink.Get()))||
+           FAILED(sink->Close())||FAILED(target->CreateLayer(nullptr,layer.GetAddressOf())))return;
+        target->PushLayer(D2D1::LayerParameters(bounds,outside.Get()),layer.Get());
+        for(unsigned i=item.shadowCount;i>0;--i){
+            const auto& shadow=item.shadows[i-1];
+            const unsigned color=shadow.currentColor?item.color:shadow.color;
+            const float alpha=float(color>>24)/255.f;
+            if(alpha<=0)continue;
+            const unsigned steps=shadow.blur>0?8u:1u;
+            float previous=0;
+            for(unsigned step=0;step<steps;++step){
+                const float weight=float(step+1)/steps;
+                const float spread=shadow.spread+shadow.blur*(.5f-(float(step)+.5f)/steps);
+                const auto shape=D2D1::RectF(rect.left+shadow.x-spread,rect.top+shadow.y-spread,
+                    rect.right+shadow.x+spread,rect.bottom+shadow.y+spread);
+                if(shape.left>=shape.right||shape.top>=shape.bottom)continue;
+                const float coverage=alpha*weight*weight*(3.f-2.f*weight);
+                const unsigned opacity=unsigned(255.f*(coverage-previous)/(1.f-previous)+.5f);
+                previous=coverage;
+                if(auto ink=brush((color&0xffffff)|(opacity<<24))){
+                    if(base.radiusX>0&&base.radiusY>0){
+                        const auto x=std::clamp(base.radiusX+spread,0.f,(shape.right-shape.left)*.5f);
+                        const auto y=std::clamp(base.radiusY+spread,0.f,(shape.bottom-shape.top)*.5f);
+                        target->FillRoundedRectangle(D2D1::RoundedRect(shape,x,y),ink);
+                    }else target->FillRectangle(shape,ink);
+                }
+            }
+        }
+        target->PopLayer();
+    };
     ComPtr<ID2D1StrokeStyle> dottedOutline,dashedOutline;
     auto drawOutline=[&](const Item& item,D2D1_RECT_F rect){
         using Style=Outline::Style;
@@ -370,11 +419,16 @@ void Layout::paint(const Document& doc,float first,float last){
             const size_t boxId=boxIndex(i);
             const auto& box=boxes[boxId];
             const auto& outline=box.style->outline;
-            const float outset=outline.style==Outline::Style::None?0.f:std::max(0.f,outline.offset+outline.width);
+            float outset=outline.style==Outline::Style::None?0.f:std::max(0.f,outline.offset+outline.width);
+            for(unsigned i=0;i<box.style->shadowCount;++i){
+                const auto& shadow=box.style->shadows[i];
+                outset=std::max(outset,std::abs(shadow.y)+shadow.blur+shadow.spread);
+            }
             if(!box.style->visible||box.y+box.height+outset<first||box.y-outset>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId,false));
+            drawShadows(s,rect);
             ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
             ComPtr<ID2D1Layer> roundedLayer;
             const bool rounded=pushRoundedClip(s,rect,roundedGeometry,roundedLayer);
@@ -573,6 +627,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 auto borderBox=D2D1::RectF(outer.left+run.margin[3],outer.top+run.margin[0],
                     outer.right-run.margin[1],outer.bottom-run.margin[2]);
                 PaintClip itemClip(target,clipBounds(doc,run.item->domNodeId,true));
+                drawShadows(*run.item,borderBox);
                 ComPtr<ID2D1RoundedRectangleGeometry> roundedGeometry;
                 ComPtr<ID2D1Layer> roundedLayer;
                 const bool rounded=pushRoundedClip(*run.item,borderBox,roundedGeometry,roundedLayer);

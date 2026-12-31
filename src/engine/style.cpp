@@ -63,6 +63,64 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 }
 } // namespace
 
+void applyBoxShadow(Item& item,const Item& parent,Name value){
+    if(value=="inherit"){
+        item.shadows=parent.shadows;
+        item.shadowCount=parent.shadowCount;
+        return;
+    }
+    if(value=="none"||value=="initial"||value=="unset"||value=="revert"){
+        item.shadows={};
+        item.shadowCount=0;
+        return;
+    }
+    std::array<BoxShadow,boxShadowLimit> parsed{};
+    unsigned count=0;
+    while(!value.empty()){
+        BoxShadow shadow;
+        float lengths[4]{};
+        unsigned lengthCount=0;
+        bool hasColor=false;
+        while(!value.empty()&&value.front()!=','){
+            size_t end=0;
+            int depth=0;
+            for(;end<value.size();++end){
+                const char c=value[end];
+                if(c=='(')++depth;
+                else if(c==')')--depth;
+                else if(depth==0&&(c==','||Name(" \t\r\n\f").find(c)!=Name::npos))break;
+            }
+            if(depth!=0)return;
+            const auto token=value.substr(0,end);
+            if(auto length=spacingLength(token,item.size)){
+                if(lengthCount==4)return;
+                lengths[lengthCount++]=*length;
+            }else{
+                if(hasColor)return;
+                hasColor=true;
+                shadow.currentColor=token=="currentcolor";
+                if(!shadow.currentColor){
+                    shadow.color=color(token,0,item.color);
+                    if(!shadow.color&&color(token,1,item.color)!=0)return;
+                }
+            }
+            value=trim(value.substr(end));
+        }
+        if(lengthCount<2||lengths[2]<0)return;
+        shadow.x=lengths[0];shadow.y=lengths[1];
+        shadow.blur=lengths[2];shadow.spread=lengths[3];
+        if(count<boxShadowLimit)parsed[count++]=shadow;
+        if(!value.empty()){
+            value=trim(value.substr(1));
+            if(value.empty())return;
+        }
+    }
+    if(count){
+        item.shadows=parsed;
+        item.shadowCount=count;
+    }
+}
+
 void applyOutline(Item& item,const Item& parent,Name key,Name value){
     auto& outline=item.outline;
     if(key=="outline-offset"){
@@ -686,6 +744,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.overflowWheel=false;
             }
         }
+        else if(key=="box-shadow")applyBoxShadow(item,parent,value);
         else if(key=="outline"||key=="outline-width"||key=="outline-style"||key=="outline-color"||key=="outline-offset")
             applyOutline(item,parent,key,value);
         else if(key=="border-color")item.borderColor=color(value,item.color,item.color);
