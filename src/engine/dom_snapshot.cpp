@@ -161,7 +161,7 @@ struct Tree {
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             auto element=lxb_dom_interface_element(node);
             auto name=tag(element);
-            if(name=="head"||name=="script"||name=="style"||name=="template"||name=="noscript"||
+            if(name=="head"||name=="script"||name=="style"||name=="template"||
                name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")
                 childFormsAllowed=false;
             if(name=="form"&&formsAllowed){
@@ -338,7 +338,7 @@ struct Tree {
             }
             return;
         }
-        if(name=="script"||name=="style"||name=="template"||name=="noscript"||name=="title"||
+        if(name=="script"||name=="style"||name=="template"||name=="title"||
            name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
         auto style=precomputed?*precomputed:computeStyle(e,name,parent);
         if(style.hidden)return;

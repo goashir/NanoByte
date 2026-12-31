@@ -178,6 +178,7 @@ struct Parser::State {
             if(html){
                 // Lexbor's document owns the node and string arenas for this navigation.
                 doc=lxb_html_document_create();
+                if(doc)lxb_html_document_scripting_set(doc,false);
                 if(!doc||lxb_style_init(doc)||lxb_html_document_parse_chunk_begin(doc))
                     throw std::runtime_error("DOM setup failed");
                 lxb_html_document_done_set(doc,nullptr);
