@@ -218,7 +218,7 @@ struct Process final : Worker {
             if(item.labelFor.start>meta.used||item.labelFor.length>meta.used-item.labelFor.start)item.labelFor={};
             for(auto* value:{&item.minValue,&item.maxValue,&item.stepValue})
                 if(value->start>meta.used||value->length>meta.used-value->start)*value={};
-            for(auto* value:{&item.image,&item.imageAlt,&item.backgroundImage})
+            for(auto* value:{&item.image,&item.imageAlt,&item.backgroundImage,&item.listStyleImage})
                 if(value->start>meta.used||value->length>meta.used-value->start)*value={};
             if(item.control>Control::Range)item.control=Control::None;
             if(item.textType>TextType::Search)item.textType=TextType::Plain;
@@ -373,7 +373,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=60;
+    p->data->version=61;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
@@ -425,7 +425,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=60||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=61||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
        !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{

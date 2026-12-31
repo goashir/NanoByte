@@ -10,7 +10,7 @@
 
 namespace {
 bool imageReferenced(const web::Document& doc,const std::wstring& url){
-    for(const auto& item:doc.items)for(auto reference:{item.image,item.backgroundImage})if(reference.length){
+    for(const auto& item:doc.items)for(auto reference:{item.image,item.backgroundImage,item.markerImage()})if(reference.length){
         auto raw=doc.read(reference);
         raw=raw.substr(0,raw.find(L'#'));
         if(raw==url)return true;
@@ -172,7 +172,7 @@ void requestEagerImages(const Tab& tab){
         const auto& item=items[index];
         if(item.kind!=web::Kind::Open&&item.kind!=web::Kind::Image)continue;
         if(item.lazyImage&&item.image.length)page.hasLazyImages=true;
-        if(item.backgroundImage.length||(item.image.length&&!item.lazyImage))needed.push_back(index);
+        if(item.backgroundImage.length||item.markerImage().length||(item.image.length&&!item.lazyImage))needed.push_back(index);
     }
     if(!needed.empty())net::requestImages(tab.response,tab.privateMode,needed);
 }

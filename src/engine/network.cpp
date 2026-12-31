@@ -733,7 +733,7 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
             const auto& item=page->document->items[index];
             if(item.kind!=web::Kind::Open&&item.kind!=web::Kind::Image)continue;
             bool full=false;
-            for(auto reference:{item.lazyImage&&!includeLazy?web::Span{}:item.image,item.backgroundImage}){
+            for(auto reference:{item.lazyImage&&!includeLazy?web::Span{}:item.image,item.backgroundImage,item.markerImage()}){
                 if(!reference.length)continue;
                 auto raw=page->document->read(reference);
                 if(raw.empty()||raw.size()>4096)continue;
@@ -745,7 +745,7 @@ void requestImages(const std::shared_ptr<Page>& page,bool priv,const std::vector
                     auto stale=std::find_if(page->images.begin(),page->images.end(),[&](const auto& image){
                         if(!image.ready)return false;
                         return !std::any_of(page->document->items.begin(),page->document->items.end(),[&](const auto& current){
-                            for(auto used:{current.image,current.backgroundImage})if(used.length){
+                            for(auto used:{current.image,current.backgroundImage,current.markerImage()})if(used.length){
                                 auto ref=page->document->read(used);
                                 ref=ref.substr(0,ref.find(L'#'));
                                 if(ref==image.url)return true;

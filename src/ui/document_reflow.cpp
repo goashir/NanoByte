@@ -10,7 +10,7 @@ bool equivalentItem(const Document& oldDoc,const Item& oldItem,
         &Item::font,&Item::fontList,&Item::link,&Item::text,&Item::marker,&Item::name,&Item::placeholder,
         &Item::optionValue,&Item::value,&Item::formAction,&Item::elementId,&Item::labelFor,
         &Item::minValue,&Item::maxValue,&Item::stepValue,&Item::image,&Item::imageAlt,
-        &Item::backgroundImage
+        &Item::backgroundImage,&Item::listStyleImage
     };
     Item normalized=oldItem;
     for(auto field:fields){
@@ -30,7 +30,7 @@ bool equivalentItem(const Document& oldDoc,const Item& oldItem,
 bool paintsBox(const Box& box,const Document& doc){
     const auto& style=*box.style;
     return style.background||style.backgroundKind!=BackgroundKind::Solid||style.backgroundImage.length||
-        style.border||style.image.length||style.imageAlt.length||style.marker.length||
+        style.border||style.image.length||style.imageAlt.length||style.marker.length||style.markerImage().length||
         style.control!=Control::None||style.summaryElement||style.clipsOverflow()||
         (doc.focusedNode&&doc.focusedNode==style.domNodeId);
 }
@@ -39,7 +39,7 @@ bool paintsBox(const Box& box,const Document& doc){
 bool Layout::independentItem(const Item& item){
     return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&!item.grid.container&&!item.inlineBlock&&!item.wheelScrollY()&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
         !item.detailsElement&&!item.summaryElement&&item.kind!=Kind::Image&&
-        !item.image.length&&!item.imageAlt.length&&!item.backgroundImage.length;
+        !item.image.length&&!item.imageAlt.length&&!item.backgroundImage.length&&!item.markerImage().length;
 }
 
 bool Layout::matchesSubtree(const Document& previous,const Document& doc,const LayoutBlock& block,

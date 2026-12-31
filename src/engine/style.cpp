@@ -401,6 +401,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     }
     item.listStyle=parent.listStyle;
     item.listMarkerInside=parent.listMarkerInside;
+    item.listStyleImage=parent.listStyleImage;
     result.listItem=tag=="li";
     if(tag=="ol"||tag=="ul"||tag=="menu"){
         item.listStyle=tag=="ol"?ListStyle::Decimal:ListStyle::Disc;
@@ -857,6 +858,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="initial"||value=="revert")item.whiteSpace=WhiteSpaceMode::Normal;
             else if(auto mode=whiteSpaceValue(value))item.whiteSpace=*mode;
         }
+        else if(key=="list-style-image"){
+            if(value=="inherit"||value=="unset")item.listStyleImage=parent.listStyleImage;
+            else if(value=="none"||value=="initial"||value=="revert")item.listStyleImage={};
+            else if(auto url=cssUrl(rule.value))item.listStyleImage=writer.putUrlReference(*url,rule.group);
+        }
         else if(key=="list-style-position"){
             if(value=="inherit"||value=="unset")item.listMarkerInside=parent.listMarkerInside;
             else if(value=="inside")item.listMarkerInside=true;
@@ -874,10 +880,14 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="initial"||value=="revert"||value=="inherit"||value=="unset"){
                 const bool inherit=value=="inherit"||value=="unset";
                 item.listStyle=inherit?parent.listStyle:ListStyle::Disc;
-                if(shorthand)item.listMarkerInside=inherit&&parent.listMarkerInside;
+                if(shorthand){
+                    item.listMarkerInside=inherit&&parent.listMarkerInside;
+                    item.listStyleImage=inherit?parent.listStyleImage:Span{};
+                }
                 continue;
             }
             ListStyle type=ListStyle::Disc;
+            std::optional<Name> image;
             bool inside=false,hasType=false,hasPosition=false,hasImage=false,valid=true;
             while(!value.empty()){
                 size_t split=0;
@@ -889,7 +899,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                     else if(depth==0&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
                 }
                 const auto token=value.substr(0,split);
-                if(shorthand&&!hasImage&&(cssUrl(token)||(token=="none"&&hasType))){
+                const auto raw=trim(rule.value).substr(size_t(value.data()-normalized.data()),split);
+                if(auto url=shorthand?cssUrl(raw):std::optional<Name>{};url&&!hasImage){
+                    image=url;
+                    hasImage=true;
+                }else if(shorthand&&!hasImage&&token=="none"&&hasType){
                     hasImage=true;
                 }else if(shorthand&&!hasPosition&&(token=="inside"||token=="outside")){
                     inside=token=="inside";
@@ -908,7 +922,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             }
             if(valid&&(hasType||hasPosition||hasImage)){
                 item.listStyle=type;
-                if(shorthand)item.listMarkerInside=inside;
+                if(shorthand){
+                    item.listMarkerInside=inside;
+                    item.listStyleImage=image?writer.putUrlReference(*image,rule.group):Span{};
+                }
             }
         }
         else if(key=="vertical-align"){

@@ -1472,9 +1472,20 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(s.position.mode!=PositionMode::Static)++positionDepth;
         if(s.wheelScrollY())++scrollDepth;
         frame.inlineFlow=std::move(inlineFlow);
-        if(s.listMarkerInside){
+        if(s.listMarkerInside&&s.listItem){
+            const auto reference=doc.read(s.markerImage());
+            const auto url=reference.substr(0,reference.find(L'#'));
+            const auto loaded=!url.empty()?doc.images.find(std::wstring(url)):doc.images.end();
             const auto marker=doc.read(s.marker);
-            if(!marker.empty()&&marker.size()<=24&&used+marker.size()+1<=charLimit){
+            if(loaded!=doc.images.end()&&loaded->second&&used<charLimit){
+                Run run{{UINT32(text.size()),1},&s};
+                run.imageMarker=true;
+                run.objectWidth=s.size*1.35f;
+                run.objectHeight=run.baseline=float(s.size);
+                spans.push_back(run);
+                text.push_back(L'￼');
+                ++used;
+            }else if(!marker.empty()&&marker.size()<=24&&used+marker.size()+1<=charLimit){
                 spans.push_back({{UINT32(text.size()),UINT32(marker.size()+1)},&s});
                 text.append(marker);
                 text.push_back(L'\u00a0');

@@ -17,7 +17,8 @@ struct Run {
     float imageLeft=0,imageTop=0,imageWidth=0,imageHeight=0;
     std::array<float,4> margin{};
     size_t inlineBox=0,inlineEndBox=0,inlineFirstLine=0,inlineEndLine=0;
-    bool object() const {return item->kind==Kind::Image||inlineEndBox!=0;}
+    bool imageMarker=false;
+    bool object() const {return imageMarker||item->kind==Kind::Image||inlineEndBox!=0;}
 };
 struct LineBox {
     DWRITE_TEXT_RANGE range;

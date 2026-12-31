@@ -529,6 +529,22 @@ void Layout::paint(const Document& doc,float first,float last){
         target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry.Get()),layer.Get());
         return true;
     };
+    auto drawMarkerImage=[&](const Item& item,float x,float y){
+        const auto reference=doc.read(item.markerImage());
+        if(reference.empty())return false;
+        const auto image=imageBitmaps.find(std::wstring(reference.substr(0,reference.find(L'#'))));
+        if(image==imageBitmaps.end())return false;
+        const auto size=image->second->GetSize();
+        if(size.width<=0||size.height<=0)return false;
+        const float side=float(item.size);
+        const float factor=side/std::max(size.width,size.height);
+        const float markerWidth=size.width*factor,markerHeight=size.height*factor;
+        x+=(side-markerWidth)*.5f;
+        y+=(side-markerHeight)*.5f;
+        target->DrawBitmap(image->second.Get(),D2D1::RectF(x,y,x+markerWidth,y+markerHeight),
+                           1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        return true;
+    };
     auto drawPass=[&](const PaintPass* pass){
         const size_t boxCount=pass?pass->boxes.size():boxes.size();
         const size_t lineCount=pass?pass->lines.size():lines.size();
@@ -663,11 +679,13 @@ void Layout::paint(const Document& doc,float first,float last){
             auto marker=doc.read(style.marker);
             float top=box.y+style.border+box.padding[0];
             float bottom=top+style.size*1.5f;
-            if(!style.visible||style.listMarkerInside||marker.empty()||marker.size()>24||bottom<first||top>last)continue;
+            if(!style.visible||style.listMarkerInside||(!style.marker.length&&!style.markerImage().length)||bottom<first||top>last)continue;
             bool rtl=style.flags&Rtl;
             float edge=rtl?box.x+box.width+7.f:box.x-7.f;
             const auto rect=D2D1::RectF(rtl?edge:edge-40.f,top,rtl?edge+40.f:edge,bottom);
             PaintClip ancestorClip(target,clipBounds(doc,style.domNodeId,false));
+            if(drawMarkerImage(style,rtl?edge:edge-style.size,top))continue;
+            if(marker.empty()||marker.size()>24)continue;
             if(auto ink=brush(style.color)){
                 auto format=graphics.documentFormat.Get();
                 format->SetTextAlignment(rtl?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -750,10 +768,15 @@ void Layout::paint(const Document& doc,float first,float last){
             if(line.y>last||line.y+line.height<first)continue;
             PaintClip ancestorClip(target,lineClip(line));
             for(const auto& run:line.runs){
-                if(!run.item->visible||run.item->kind!=Kind::Image)continue;
+                if(!run.item->visible||(!run.imageMarker&&run.item->kind!=Kind::Image))continue;
                 const auto bounds=line.objectBounds(run);
                 if(!bounds)continue;
                 const auto& outer=*bounds;
+                if(run.imageMarker){
+                    const float x=run.item->flags&Rtl?outer.right-run.item->size:outer.left;
+                    drawMarkerImage(*run.item,x,outer.top);
+                    continue;
+                }
                 auto borderBox=D2D1::RectF(outer.left+run.margin[3],outer.top+run.margin[0],
                     outer.right-run.margin[1],outer.bottom-run.margin[2]);
                 PaintClip itemClip(target,clipBounds(doc,run.item->domNodeId,true));

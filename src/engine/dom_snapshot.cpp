@@ -495,6 +495,7 @@ struct Tree {
             }
             list=&local;
         }
+        item.listItem=style.listItem;
         if(style.listItem){
             long long number=1;
             if(list&&list->ordered){
