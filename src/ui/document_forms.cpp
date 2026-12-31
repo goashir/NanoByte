@@ -2,6 +2,7 @@
 #include "../navigation.h"
 #include "../engine/network.h"
 #include "document_tasks.h"
+#include "../engine/markup_text.h"
 #include <charconv>
 #include <limits>
 
@@ -159,13 +160,19 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
 
 namespace {
 std::string formEncode(std::wstring_view input){
-    auto encoded=::encoded(std::wstring(input));
+    const auto bytes=web::markup::utf8(forms::normalizeFormText(input));
+    static constexpr char hex[]="0123456789ABCDEF";
     std::string output;
-    output.reserve(encoded.size());
-    for(size_t i=0;i<encoded.size();++i){
-        if(encoded[i]==L'%'&&i+2<encoded.size()&&encoded[i+1]==L'2'&&encoded[i+2]==L'0'){
-            output+='+';i+=2;
-        }else output+=char(encoded[i]);
+    output.reserve(bytes.size());
+    for(unsigned char c:bytes){
+        if(c==' ')output+='+';
+        else if((c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z')||
+                c=='*'||c=='-'||c=='.'||c=='_')output+=char(c);
+        else{
+            output+='%';
+            output+=hex[c>>4];
+            output+=hex[c&15];
+        }
     }
     return output;
 }
@@ -381,6 +388,12 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         const auto& field=doc.items[i];
         if(field.formId!=submitter.formId||doc.read(field.name).empty())continue;
         if(field.flags&web::Disabled)continue;
+        // Options carry the select's name and form owner in document order.
+        if(field.control==web::Control::Select){
+            if((field.flags&web::SelectOption)&&(field.flags&web::Checked)&&
+               !appendPair(doc.read(field.name),doc.read(field.optionValue)))return false;
+            continue;
+        }
         if((field.control==web::Control::Checkbox||field.control==web::Control::Radio)&&!(field.flags&web::Checked))continue;
         bool hidden=field.control==web::Control::Hidden&&field.kind==web::Kind::Text;
         if(!hidden&&field.kind!=web::Kind::Open)continue;
@@ -388,16 +401,8 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         if(field.control==web::Control::Button&&!(field.flags&web::Submit))continue;
         if(field.control!=web::Control::Text&&field.control!=web::Control::TextArea&&
            field.control!=web::Control::Checkbox&&field.control!=web::Control::Radio&&
-           field.control!=web::Control::Select&&field.control!=web::Control::Button&&field.control!=web::Control::Range&&
+           field.control!=web::Control::Button&&field.control!=web::Control::Range&&
            field.control!=web::Control::Hidden)continue;
-        if(field.control==web::Control::Select&&(field.flags&web::Multiple)){
-            for(const auto& option:doc.items){
-                if(option.control==web::Control::Select&&(option.flags&web::SelectOption)&&
-                   option.controlId==field.controlId&&(option.flags&web::Checked)&&!(option.flags&web::Disabled)&&
-                   !appendPair(doc.read(field.name),doc.read(option.optionValue)))return false;
-            }
-            continue;
-        }
         auto value=forms::formFieldValue(doc,field,i);
         if(field.control==web::Control::Text&&field.textType==web::TextType::Email){
             std::wstring normalized;
@@ -410,14 +415,16 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
             double number=0;
             if(normalizeNumberValue(value,normalized,number))value=std::move(normalized);
         }
-        if(field.control==web::Control::TextArea)value=forms::normalizeFormText(value);
+        if(hidden&&CompareStringOrdinal(doc.read(field.name).data(),int(field.name.length),L"_charset_",9,TRUE)==CSTR_EQUAL)value=L"UTF-8";
         if(!appendPair(doc.read(field.name),value))return false;
     }
-    if(method==L"GET"&&!body.empty()){
+    if(method==L"GET"){
         auto fragment=url.find(L'#');
         auto suffix=fragment==url.npos?std::wstring{}:url.substr(fragment);
         if(fragment!=url.npos)url.resize(fragment);
-        url+=url.find(L'?')==url.npos?L"?":L"&";
+        auto query=url.find(L'?');
+        if(query!=url.npos)url.resize(query);
+        url+=L'?';
         url.append(body.begin(),body.end());
         url+=suffix;
         body.clear();

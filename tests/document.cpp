@@ -97,16 +97,24 @@ bool checkFormSubmissionRequest(HWND,web::Document& doc){
     std::string body;
     if(!buildFormRequest(doc,submitIndex,url,method,body)||method!=L"POST"||!url.ends_with(L"/submit"))return false;
     constexpr std::string_view expected[]={"q=nanobyte","password=secret","agree=yes","choice=one",
-        "note=typed+first%0D%0Atyped+second","color=blue","go=send","empty=empty+area","token=abc",
+        "note=typed+first%0D%0Atyped+second","color=blue","go=send","empty=empty+area","token=abc","_charset_=UTF-8","special=*%7E+%2B%0D%0Aline",
         "fa=%D8%B3%D9%84%D8%A7%D9%85"};
     if(!std::all_of(std::begin(expected),std::end(expected),[&](auto field){return body.find(field)!=body.npos;}))return false;
     auto post=doc.items[submitIndex].formPost;
+    auto savedAction=doc.items[submitIndex].formAction;
+    auto oldLength=doc.text.size();
+    std::wstring action=url+L"?old=1#anchor";
+    doc.text.append(action);
+    doc.items[submitIndex].formAction={unsigned(oldLength),unsigned(action.size())};
     doc.items[submitIndex].formPost=false;
     std::wstring getUrl,getMethod;
     std::string getBody;
     bool getOk=buildFormRequest(doc,submitIndex,getUrl,getMethod,getBody)&&getMethod==L"GET"&&getBody.empty()&&
                getUrl.find(L"q=nanobyte")!=std::wstring::npos&&
                getUrl.find(L"color=blue")!=std::wstring::npos;
+    doc.items[submitIndex].formAction=savedAction;
+    doc.text.resize(oldLength);
+    getOk=getOk&&getUrl.find(L"old=1")==getUrl.npos&&getUrl.ends_with(L"#anchor");
     doc.items[submitIndex].formPost=post;
     return getOk;
 }

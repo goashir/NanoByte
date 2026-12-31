@@ -631,11 +631,15 @@ struct Tree {
                 }
             }
             bool multiple=item.flags&Multiple;
-            size_t chosen=0;
-            bool selected=false;
+            size_t chosen=options.size();
+            unsigned rows=0;
+            auto size=trim(attr(e,"size"));
+            if(!size.empty())std::from_chars(size.data(),size.data()+size.size(),rows);
             if(!multiple)for(size_t i=0;i<options.size();++i){
                 auto option=lxb_dom_interface_element(options[i].first);
-                if(lxb_dom_element_has_attribute(option,bytes("selected"),8)){chosen=i;selected=true;break;}
+                if(lxb_dom_element_has_attribute(option,bytes("selected"),8))chosen=i;
+                else if(chosen==options.size()&&rows<=1&&!options[i].second&&
+                        !lxb_dom_element_has_attribute(option,bytes("disabled"),8))chosen=i;
             }
             std::wstring selectedLabel;
             bool hasSelection=false;
@@ -652,7 +656,7 @@ struct Tree {
                 entry.text=writer.put(wide(label));
                 entry.optionValue=writer.put(wide(value));
                 bool optionSelected=multiple?lxb_dom_element_has_attribute(option,bytes("selected"),8):
-                    selected?i==chosen:i==0;
+                    i==chosen;
                 if(optionSelected){
                     entry.flags|=Checked|InitialChecked;
                     if(hasSelection)selectedLabel+=L", ";

@@ -124,9 +124,11 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<input type=radio name=choice value=one checked>'
                     '<input type=radio name=choice value=two>'
                     '<textarea name=note>first line\nsecond line</textarea>'
-                    '<select name=color><option value=red>Red<option value=blue selected>Blue</select>'
+                    '<select name=color><option value=red selected>Red<option value=blue selected>Blue</select>'
                     '<button type=submit name=go value=send>Send</button>'
                     '<textarea name=empty></textarea><input type=hidden name=token value=abc>'
+                    '<input type=hidden name=_charset_ value=wrong>'
+                    '<input type=hidden name=special value="*~ +&#10;line">'
                     '<input type=hidden name=fa value="سلام">'
                     '</form></html>').encode()
         elif self.path == '/logical':
