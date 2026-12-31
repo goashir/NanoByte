@@ -47,7 +47,7 @@ struct Style {
     bool block=false,hidden=false,listItem=false;
 };
 void indexFontFace(Writer& writer,Name source,size_t preludeEnd,const std::wstring* base);
-Style compute(Writer&,Element*,Name,const Item&);
+Style compute(Writer&,Element*,Name,const Item&,bool embeddedObject=false);
 bool matchesMedia(Name raw,MediaViewport viewport);
 // The returned view borrows the HTML attributes of the image or its picture.
 Name responsiveSource(lxb_dom_node_t* image,MediaViewport viewport);

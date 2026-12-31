@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame', 'frame-sizing')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame', 'frame-sizing', 'object-html')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -41,6 +41,14 @@ class Handler(Site):
                     <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
                     <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
                     <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'object-html':
+                page = b'''<!doctype html><style>
+                    body{margin:0}object{display:block;width:120px;height:60px}
+                </style><object type="text/html" data="data:text/html,%3Cb%3EChild%3C/b%3E">
+                    Hidden</object>
+                <object type="application/x-unknown">Fallback
+                    <object data="data:text/html,%3Cp%3ENested%3C/p%3E">HiddenNested</object>
+                </object>'''
             elif self.server.case == 'frame-sizing':
                 page = b'''<!doctype html><style>
                     body{margin:0} iframe{display:block;border:0;width:auto;height:auto}
@@ -197,6 +205,8 @@ def compare(server, case, browsers, preset, backend, binary):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
+    if case == 'object-html' and native_words != Counter(child=1, fallback=1, nested=1):
+        raise RuntimeError(f'Unexpected object fallback text: {native_words}')
     if case == 'frame-sizing':
         check_frame_sizing(native, dpi)
     if case == 'frame':

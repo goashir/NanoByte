@@ -650,7 +650,7 @@ void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Na
     else sides(style,host,key,value,key.starts_with("margin"));
 }
 
-Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
+Style compute(Writer& writer,Element* e,Name tag,const Item& parent,bool embeddedObject){
     Style result;
     auto& item=result.item;
     item.visible=parent.visible;
@@ -707,7 +707,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         "div","p","pre","ul","ol","li","dl","dt","dd","blockquote","form","fieldset","legend","hr","table","tr","th","td","caption","input","textarea","select","button","figure","figcaption","details","summary","address","hgroup","menu","dialog","search"};
     result.block=std::find(std::begin(blocks),std::end(blocks),tag)!=std::end(blocks);
     const bool imageButton=tag=="input"&&lower(attr(e,"type"))=="image";
-    if(tag=="img"||tag=="svg"||tag=="video"||tag=="iframe"||imageButton){
+    if(tag=="img"||tag=="svg"||tag=="video"||tag=="iframe"||embeddedObject||imageButton){
         if(tag=="video")item.objectFit=ObjectFit::Contain;
         result.block=false;
         auto dimension=[&](Name key){
@@ -722,8 +722,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         };
         item.width=dimension("width");
         item.height=dimension("height");
+        if(tag=="iframe"||embeddedObject)result.block=item.inlineBlock=true;
         if(tag=="iframe"){
-            result.block=item.inlineBlock=true;
             item.border=attr(e,"frameborder")=="0"?0:2;
             item.borderColor=0xff858585;
         }
@@ -1486,7 +1486,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.gradientColors={fill,fill,track,track};
         }
     }
-    if(tag=="iframe")resolveFrameDefaults(item.width,item.height,item.aspectRatio);
+    if(tag=="iframe"||embeddedObject)resolveFrameDefaults(item.width,item.height,item.aspectRatio);
     auto resolveOverflow=[](OverflowMode axis,OverflowMode other){
         if(other<OverflowMode::Hidden)return axis;
         if(axis==OverflowMode::Visible)return OverflowMode::Auto;

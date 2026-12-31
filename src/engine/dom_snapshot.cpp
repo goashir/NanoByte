@@ -78,6 +78,7 @@ struct Tree {
     size_t svgRemaining=96u<<10;
     size_t frameBytes=512u<<10;
     unsigned frameCount=0;
+    bool hasContentPolicy=false;
     bool embedded=false;
     const FrameInputs* frames=nullptr;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
@@ -178,6 +179,8 @@ struct Tree {
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             auto element=lxb_dom_interface_element(node);
             auto name=tag(element);
+            if(name=="meta"&&lower(trim(attr(element,"http-equiv")))=="content-security-policy")
+                hasContentPolicy=true;
             if(name=="base"&&node->ns==LXB_NS_HTML){
                 if(!baseFound&&lxb_dom_element_has_attribute(element,bytes("href"),4)){
                     baseFound=true;
@@ -338,16 +341,16 @@ struct Tree {
         space=false;
     }
 
-    Style computeStyle(Element* element,Name name,const Item& parent){
+    Style computeStyle(Element* element,Name name,const Item& parent,bool embeddedObject=false){
         const auto started=std::chrono::steady_clock::now();
-        auto style=compute(writer,element,name,parent);
+        auto style=compute(writer,element,name,parent,embeddedObject);
         writer.out.meta.styleMicros+=std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now()-started).count();
         return style;
     }
 
-    void staticFrame(Name source,const Item& host){
-        if(embedded||source.empty()||source.size()>frameBytes||frameCount>=16)return;
+    bool staticFrame(Name source,const Item& host){
+        if(embedded||source.empty()||source.size()>frameBytes||frameCount>=16)return false;
         frameBytes-=source.size();
         ++frameCount;
         auto destroy=[](lxb_html_document_t* d){
@@ -355,11 +358,11 @@ struct Tree {
             lxb_html_document_destroy(d);
         };
         std::unique_ptr<lxb_html_document_t,decltype(destroy)> child(lxb_html_document_create(),destroy);
-        if(!child)return;
+        if(!child)return false;
         lxb_html_document_scripting_set(child.get(),false);
-        if(lxb_style_init(child.get())||lxb_html_document_parse(child.get(),bytes(source),source.size()))return;
+        if(lxb_style_init(child.get())||lxb_html_document_parse(child.get(),bytes(source),source.size()))return false;
         auto root=lxb_dom_document_element(&child->dom_document);
-        if(!root)return;
+        if(!root)return false;
         const float vw=float(viewport.width),vh=float(viewport.height);
         float width=resolveBoxLength(host.width,vw,vw,vh,-1);
         float height=resolveBoxLength(host.height,vh,vw,vh,-1);
@@ -380,7 +383,7 @@ struct Tree {
         // references must never be treated as part of the outer document.
         if(packet.meta.limited||packet.meta.count+1>=itemLimit){
             packet.meta=saved;
-            return;
+            return false;
         }
         packet.meta.domCount=saved.domCount;
         packet.meta.fontCount=saved.fontCount;
@@ -399,6 +402,7 @@ struct Tree {
             part.flags|=host.flags&Inert;
             part.visible=part.visible&&host.visible;
         }
+        return true;
     }
 
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false,
@@ -428,7 +432,16 @@ struct Tree {
         }
         if(name=="script"||name=="style"||name=="template"||name=="title"||
            name=="link"||name=="base"||name=="meta"||(embedded&&name=="iframe"))return;
-        auto style=precomputed?*precomputed:computeStyle(e,name,parent);
+        // Only inert inline HTML is supported. Keep fallback children for
+        // unsupported formats, external URLs and documents with a CSP.
+        std::string objectSource;
+        if(name=="object"&&node->ns==LXB_NS_HTML&&!embedded&&!hasContentPolicy&&frameCount<16&&frameBytes){
+            auto type=trim(attr(e,"type"));
+            if(type.empty()||lower(trim(type.substr(0,type.find(';'))))=="text/html")
+                objectSource=frameData(attr(e,"data"),frameBytes);
+        }
+        const bool embeddedObject=!objectSource.empty();
+        auto style=precomputed?*precomputed:computeStyle(e,name,parent,embeddedObject);
         if(style.hidden)return;
         auto& item=style.item;
         item.domNodeId=domId(node);
@@ -477,10 +490,10 @@ struct Tree {
         }
         auto elementId=attr(e,"id");
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
-        if(name=="iframe"){
+        if(name=="iframe"||embeddedObject){
             if(!style.block)item.inlineBlock=true;
             style.block=true;
-            item.overflowX=item.overflowY=lower(attr(e,"scrolling"))=="no"?OverflowMode::Hidden:OverflowMode::Auto;
+            item.overflowX=item.overflowY=!embeddedObject&&lower(attr(e,"scrolling"))=="no"?OverflowMode::Hidden:OverflowMode::Auto;
         }
         item.dialogElement=name=="dialog";
         if(name=="details"){
@@ -780,7 +793,12 @@ struct Tree {
                 if(text.text.length)writer.emit(text);
             }
         }
-        if(name=="iframe"){
+        if(embeddedObject){
+            if(!staticFrame(objectSource,item)){
+                for(auto child=node->first_child;child&&!m.limited;child=child->next)
+                    walk(child,item,depth+1,list);
+            }
+        }else if(name=="iframe"){
             if(lxb_dom_element_has_attribute(e,bytes("srcdoc"),6))
                 staticFrame(attr(e,"srcdoc"),item);
             else if(frameCount<16&&frameBytes){
