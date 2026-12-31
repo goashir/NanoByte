@@ -50,6 +50,9 @@ if(options.starts_with(L"--markup=")){
     if(!box)return 114;
     if(!heading||!linkColor)return 115;
     if(!externalStyle)return 161;
+    if(!std::any_of(doc->items.begin(),doc->items.end(),[&](const auto& item){
+        return doc->read(item.backgroundImage)==base+L"/styles/Tile.png";
+    }))return 210;
     for(int i=0;i<200&&tabs[active].response->waitingIcon;i++){Sleep(10);maintainEngines(w);}
     auto& pixels=tabs[active].response->icon;
     if(pixels.size()!=web::iconSide*web::iconSide||pixels[0]!=0xff43b590)return 107;
@@ -360,16 +363,15 @@ if(options.starts_with(L"--markup=")){
     navigate(w,base+L"/missing");
     if(!waitError()||!tabs[active].response->failed||tabs[active].response->title!=L"Offline")return 137;
     paintContent(w,dc,{0,px(96),width,px(680)});
-    if(std::none_of(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;}))return 138;
+    if(std::none_of(links.begin(),links.end(),[](auto& link){return link.id==onlineFromErrorPage;}))return 138;
     if(!preview(dc,L"build/native-error.png",px(680)))return 140;
     SetWindowPos(w,nullptr,0,0,px(480),px(200),SWP_NOACTIVATE|SWP_NOZORDER);
     RECT compact{};
     GetClientRect(w,&compact);
     paintContent(w,dc,compact);
-    auto retry=std::find_if(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;});
+    auto retry=std::find_if(links.begin(),links.end(),[](auto& link){return link.id==onlineFromErrorPage;});
     if(retry==links.end())return 141;
     POINT point{(retry->r.left+retry->r.right)/2,(retry->r.top+retry->r.bottom)/2};
-    net::configure(false,L"direct");
     SendMessage(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(point.x,point.y));
     SendMessage(w,WM_LBUTTONUP,0,MAKELPARAM(point.x,point.y));
     auto siteResponse=[&](DWORD status){
@@ -378,7 +380,7 @@ if(options.starts_with(L"--markup=")){
            page->title!=L"From site "+std::to_wstring(status)||
            text(*page)!=L"Site response "+std::to_wstring(status))return false;
         paintContent(w,dc,compact);
-        return page->layout&&std::none_of(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage;});
+        return page->layout&&std::none_of(links.begin(),links.end(),[](auto& link){return link.id==retryErrorPage||link.id==onlineFromErrorPage;});
     };
     if(!siteResponse(404))return 139;
     navigate(w,base+L"/server-error");

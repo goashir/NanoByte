@@ -75,9 +75,13 @@ class Site(http.server.BaseHTTPRequestHandler):
             mime, body = 'text/css', b'article h1 {padding-right:17px}'
         elif self.path == '/redirect.css':
             self.send_response(302)
-            self.send_header('Location', '/unexpected.css')
+            self.send_header('Location', '/styles/final.css')
             self.end_headers()
             return
+        elif self.path == '/styles/final.css':
+            mime, body = 'text/css', b'article{background-image:url(Tile.png)}'
+        elif self.path == '/styles/Tile.png':
+            mime, body = 'image/png', icon
         elif self.path in ('/missing', '/server-error'):
             status = 404 if self.path == '/missing' else 500
             body = f'<title>From site {status}</title><p>Site response {status}</p>'.encode()
@@ -98,7 +102,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<thead><tr><th>نام<th>وضعیت</thead>'
                     '<tbody><tr><td>نانوبایت<br>سطر دوم<td>فعال'
                     '<tr><td colspan=2>جمع‌بندی</tbody></table>'
-                    '<table dir=ltr><tr><td>Left<td><a href=/sizing>Right</a></table>').encode()
+                    '<table dir=ltr style="table-layout:fixed"><tr><td>Left<td><a href=/sizing>Right</a></table>').encode()
         elif self.path == '/lists':
             body = ('<html dir=rtl lang=fa><style>ul {list-style-type:square}'
                     '.quiet {list-style-type:none}</style>'
@@ -307,7 +311,7 @@ if __name__ == '__main__':
                 assert hits['/missing'] == hits['/server-error'] == 1
                 assert hits['/docs/base.css'] == hits['/last.css'] == hits['/large'] == 1
                 assert hits['/responsive'] == hits['/responsive.css'] == 1
-                assert not hits['/unexpected.css'] and hits['/foreign.css'] == 1
+                assert hits['/styles/final.css'] == 1 and not hits['/Tile.png'] and hits['/foreign.css'] == 1
                 print(backend, 'sandboxed HTML, CSS, streaming, favicon, RTL, links and cache checks passed')
         finally:
             resume.set()

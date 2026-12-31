@@ -71,6 +71,7 @@ void drawErrorPage(HWND window,HDC dc){
     auto surface=appearance::color(RGB(39,32,55));
     auto edge=appearance::color(RGB(86,68,118));
     box({x,y,x+cardWidth,y+cardHeight},22,surface,edge);
+    const bool offline=net::offline();
     if(compact){
         int actionLeft=right-px(96);
         RECT action{actionLeft,y+px(7),right,y+px(43)};
@@ -78,9 +79,9 @@ void drawErrorPage(HWND window,HDC dc){
         text({left,y+px(7),actionLeft-px(8),y+px(43)},copy.title,ink,
              DT_SINGLELINE|DT_END_ELLIPSIS|DT_VCENTER);
         box(action,12,appearance::color(RGB(91,63,149)),accent);
-        text(action,L"Try again",ink,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+        text(action,offline?L"Go online":L"Try again",ink,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
         RECT visible{};
-        if(IntersectRect(&visible,&action,&client))links.push_back({visible,retryErrorPage,{}});
+        if(IntersectRect(&visible,&action,&client))links.push_back({visible,offline?onlineFromErrorPage:retryErrorPage,{}});
         RestoreDC(dc,saved);
         return;
     }
@@ -103,7 +104,7 @@ void drawErrorPage(HWND window,HDC dc){
         text(area,label,ink,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
         links.push_back({visible,id,{}});
     };
-    const bool offline=net::offline();
+
     button(left,std::min(right,left+px(120)),offline?onlineFromErrorPage:retryErrorPage,
         offline?L"Go online":L"Try again",true);
     if(!tab.back.empty()&&right-left>=px(218))
