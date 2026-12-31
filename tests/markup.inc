@@ -119,6 +119,10 @@ if(options.starts_with(L"--markup=")){
     navigate(w,base+L"/css");
     auto css=wait();
     if(!css)return 120;
+    if(!std::any_of(css->items.begin(),css->items.end(),[&](const auto& item){
+        return item.backgroundKind==web::BackgroundKind::LinearGradient&&
+               css->read(item.backgroundImage)==base+L"/mark.png";
+    }))return 221;
     bool shorthand=false,recovery=false;
     for(auto& item:css->items)if(item.kind==web::Kind::Text){
         if(css->read(item.text)==L"rules")
@@ -169,6 +173,11 @@ if(options.starts_with(L"--markup=")){
     navigate(w,base+L"/compat");
     auto compat=wait();
     if(!compat||text(*compat)!=L"fallback")return 180;
+    const auto sprite=base+L"/sprite.svg";
+    for(unsigned n=0;n<200&&!compat->images.contains(sprite);++n){Sleep(10);maintainEngines(w);}
+    if(!compat->images.contains(sprite))return 222;
+    const auto& bitmap=compat->images.at(sprite);
+    if(!bitmap||bitmap->width!=70||bitmap->height!=420||bitmap->pixels[310*70+12]!=0xffff0000)return 223;
     auto probe=std::find_if(compat->items.begin(),compat->items.end(),[](const auto& item){
         return item.kind==web::Kind::Open&&item.background==0xff123456&&item.width.value==240;
     });

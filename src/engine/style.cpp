@@ -952,7 +952,24 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         }else if(key=="background-image"){
             if(value=="none"){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage={};}
             else if(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||
-                    value.starts_with("radial-gradient("))gradient(rule.value,item,false,item.color);
+                    value.starts_with("radial-gradient(")){
+                // Keep one gradient overlay and one bitmap without duplicating
+                // the layout record. Commas inside stops do not split layers.
+                Name raw=trim(rule.value);
+                size_t split=Name::npos;
+                unsigned depth=0;
+                for(size_t i=0;i<raw.size();++i){
+                    if(raw[i]=='(')++depth;
+                    else if(raw[i]==')'&&depth)--depth;
+                    else if(!depth&&raw[i]==','){split=i;break;}
+                }
+                if(split==Name::npos)gradient(raw,item,false,item.color);
+                else if(auto ref=cssUrl(raw.substr(split+1))){
+                    auto image=writer.putUrlReference(*ref,rule.group);
+                    if(image.length&&gradient(raw.substr(0,split),item,false,item.color))
+                        item.backgroundImage=image;
+                }
+            }
             else if(auto reference=cssUrl(rule.value)){
                 auto image=writer.putUrlReference(*reference,rule.group);
                 if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}

@@ -81,6 +81,9 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/styles/final.css':
             mime, body = 'text/css', (b'article{background:white url("Tile.png") center / cover no-repeat '
                                       b'fixed padding-box content-box; background-position-x:25%}')
+        elif self.path == '/sprite.svg':
+            mime, body = 'image/svg+xml', (b'<svg xmlns="http://www.w3.org/2000/svg" width="70" height="420">'
+                                           b'<rect y="300" width="70" height="20" fill="red"/></svg>')
         elif self.path == '/styles/Tile.png':
             mime, body = 'image/png', icon
         elif self.path in ('/missing', '/server-error'):
@@ -89,7 +92,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif self.path == '/compat':
             body = (b'<style>html{font-size:62.5%} .probe{font-size:1.5rem;padding:calc(1rem + 2px);'
                     b'margin-left:-.5rem}</style><link rel=stylesheet href=/limit.css><link rel=stylesheet href=/after.css>'
-                    b'<body><noscript><p class=probe>fallback</p></noscript>'
+                    b'<body><noscript><p class=probe>fallback</p><img src=/sprite.svg></noscript>'
                     b'<script>hiddenScript()</script></body>')
         elif self.path == '/limit.css':
             rule = b'p.probe{background-color:#123456;width:111px}'
@@ -246,7 +249,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             p { color:var(--ink); width:var(--box); background:var(--missing, green);
                 font:italic 700 19px/1.5 Tahoma,serif; 23oops:red; margin:5px }
             div { 2wrong:red; padding: 8px; color: red; color: blue }
-            </style><p>rules</p><div>second</div>"""
+            .overlay{background-image:linear-gradient(rgba(0,0,0,0),transparent),url(/mark.png)}
+            </style><p>rules</p><div>second</div><div class=overlay></div>"""
         elif self.path == '/favicon.ico':
             self.send_response(204)
             self.end_headers()

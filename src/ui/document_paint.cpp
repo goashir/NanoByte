@@ -341,11 +341,9 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
     target->PopAxisAlignedClip();
 }
 
-void Layout::fillBackground(const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip,bool paintColor){
+void Layout::paintGradient(const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip){
     auto& graphics=documentGraphics();
     auto target=graphics.target.Get();
-    if(paintColor&&style.background)
-        if(auto solid=brush(style.background))target->FillRectangle(clip,solid);
     if(style.backgroundKind==BackgroundKind::LinearGradient||style.backgroundKind==BackgroundKind::RadialGradient){
         float width=origin.right-origin.left,height=origin.bottom-origin.top;
         if(width<=0||height<=0)return;
@@ -633,8 +631,10 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             const float radiusY=std::clamp(border.radiusY-insetY,0.f,(clip.bottom-clip.top)*.5f);
             rounded=pushRoundedClip(D2D1::RoundedRect(clip,radiusX,radiusY),geometry,layer);
         }
-        fillBackground(style,origin,clip,paintColor);
+        if(paintColor&&style.background)
+            if(auto solid=brush(style.background))target->FillRectangle(clip,solid);
         paintBackgroundImage(doc,style,origin,clip,first,last);
+        paintGradient(style,origin,clip);
         if(rounded)target->PopLayer();
     };
     auto drawDecoration=[&](float left,float right,float y,float thickness,DecorationStyle style,ID2D1Brush* ink){

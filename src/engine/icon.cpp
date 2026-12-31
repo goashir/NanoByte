@@ -150,49 +150,30 @@ ComPtr<ID2D1Device5> svgDevice(){
     }();
     return device;
 }
-std::wstring svgAttribute(ID2D1SvgElement* root,PCWSTR name){
-    UINT32 length=0;
-    if(FAILED(root->GetAttributeValueLength(name,D2D1_SVG_ATTRIBUTE_STRING_TYPE_SVG,&length))||!length||length>256)return {};
-    std::wstring value(size_t(length)+1,L'\0');
-    if(FAILED(root->GetAttributeValue(name,D2D1_SVG_ATTRIBUTE_STRING_TYPE_SVG,value.data(),UINT32(value.size()))))return {};
-    value.resize(wcsnlen(value.c_str(),value.size()));
-    return value;
-}
 bool svgDimensions(ID2D1SvgElement* root,unsigned& width,unsigned& height){
-    auto view=svgAttribute(root,L"viewBox");
-    if(!view.empty()){
-        const wchar_t* cursor=view.c_str();
-        double values[4]{};
-        for(double& value:values){
-            while(*cursor==L' '||*cursor==L'\t'||*cursor==L'\r'||*cursor==L'\n'||*cursor==L',')++cursor;
-            wchar_t* end=nullptr;
-            value=std::wcstod(cursor,&end);
-            if(end==cursor||!std::isfinite(value))return false;
-            cursor=end;
-        }
-        if(values[2]>0&&values[3]>0&&values[2]<=1e12&&values[3]<=1e12){
-            double ratio=std::min({1.0,1024.0/std::max(values[2],values[3]),
-                                   std::sqrt(1024.0*1024.0/(values[2]*values[3]))});
-            width=std::clamp(unsigned(std::floor(values[2]*ratio)),1u,1024u);
-            height=std::clamp(unsigned(std::floor(values[3]*ratio)),1u,1024u);
-            return true;
-        }
-    }
-    auto length=[](const std::wstring& text)->unsigned{
-        if(text.empty())return 0;
-        wchar_t* end=nullptr;
-        auto value=std::wcstod(text.c_str(),&end);
-        if(end==text.c_str()||!std::isfinite(value)||value<=0||value>32768)return 0;
-        auto unit=end;
-        while(*unit==L' '||*unit==L'\t')++unit;
-        if(*unit&&wcscmp(unit,L"px")&&wcscmp(unit,L"PX"))return 0;
-        return std::clamp(unsigned(std::lround(value)),1u,1024u);
+    // Direct2D stores geometry as typed attributes. Reading them as strings
+    // can silently lose the natural size and crop a sprite to 256x256.
+    auto dimension=[&](PCWSTR name)->double{
+        D2D1_SVG_LENGTH length{};
+        if(!root->IsAttributeSpecified(name)||FAILED(root->GetAttributeValue(name,&length))||
+           length.units!=D2D1_SVG_LENGTH_UNITS_NUMBER)return 0;
+        return length.value;
     };
-    width=length(svgAttribute(root,L"width"));
-    height=length(svgAttribute(root,L"height"));
-    if(!width&&!height){width=height=256;return true;}
-    if(!width)width=height;
-    if(!height)height=width;
+    double w=dimension(L"width"),h=dimension(L"height");
+    D2D1_SVG_VIEWBOX view{};
+    if(root->IsAttributeSpecified(L"viewBox")&&SUCCEEDED(root->GetAttributeValue(
+        L"viewBox",D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX,&view,sizeof(view)))){
+        if(!(view.width>0&&view.height>0))return false;
+        if(!w&&!h){w=view.width;h=view.height;}
+        else if(!w)w=h*view.width/view.height;
+        else if(!h)h=w*view.height/view.width;
+    }
+    if(!w)w=h?h:256;
+    if(!h)h=w;
+    if(!(w>0&&h>0&&w<=1e12&&h<=1e12))return false;
+    const auto scale=std::min(1.,1024./std::max(w,h));
+    width=std::clamp(unsigned(std::lround(w*scale)),1u,1024u);
+    height=std::clamp(unsigned(std::lround(h*scale)),1u,1024u);
     return true;
 }
 }
