@@ -61,6 +61,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             headers['Location'] = '/loop'
         elif path in ('/target', '/set'):
             headers['Set-Cookie'] = 'demo=1; Path=/; HttpOnly'
+        elif path.startswith('/hard-reload-'):
+            headers['Cache-Control'] = 'public, max-age=120'
+            if path == '/hard-reload-page' and hits[path] > 1:
+                if self.headers.get('Cache-Control') != 'no-cache':
+                    status = 400
+            data = str(hits[path]).encode()
         elif path == '/cookie':
             data = b'present' if 'demo=1' in self.headers.get('Cookie', '') else b'none'
         elif path == '/gzip':

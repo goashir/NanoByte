@@ -50,7 +50,7 @@ struct Context {
         tab->log.push_front({label,stamp});
         if(tab->log.size()>12)tab->log.pop_back();
     }
-    std::atomic<unsigned long long> generation=0;
+    std::atomic<unsigned long long> generation=0,cacheEpoch=0;
 };
 struct Work {
     std::weak_ptr<Page> page;
@@ -265,18 +265,21 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     std::wstring encoding;
     Cached old{};
     std::optional<Cached> saved;
+    unsigned long long cacheEpoch=0;
     {
         std::lock_guard lock(s.guard);
         // RAM is cleared on transport changes. The shared disk cache must
         // match the advertised encoding list for Vary: Accept-Encoding.
         encoding=previewEncoding(s.backend);
-        if(cacheable)if(auto item=ctx.cache.find(url))saved=*item;
+        cacheEpoch=ctx.cacheEpoch;
+        if(cacheable&&!page.bypassCache)if(auto item=ctx.cache.find(url))saved=*item;
     }
-    bool disk=cacheable&&!priv&&!saved;
+    bool disk=cacheable&&!page.bypassCache&&!priv&&!saved;
     if(disk)saved=s.disk.get(url,encoding);
     {
         std::lock_guard lock(s.guard);
         if(generation!=ctx.generation){page.failed=true;page.title=L"Session changed";return;}
+        if(ctx.cacheEpoch!=cacheEpoch)saved.reset();
         if(saved){
             if(disk)ctx.cache.put(url,*saved,saved->cost());
             if(saved->until>std::time(nullptr)||(s.disconnected&&!saved->revalidate)){
@@ -302,6 +305,7 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     auto requestHeaders=method==L"POST"?L"Content-Type: application/x-www-form-urlencoded\r\n":
         old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):
         L"If-None-Match: "+old.etag+L"\r\n";
+    if(page.bypassCache)requestHeaders+=L"Cache-Control: no-cache\r\nPragma: no-cache\r\n";
     if(!r.open(url,priv,requestHeaders,false,&generation,method,requestBody)){
         record(CacheResult::Miss);page.failed=true;page.title=r.error;return;
     }
@@ -326,9 +330,9 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     auto store=[&](Cached entry){
         if(!cacheable)return;
         auto cost=entry.cost();
-        if(!priv&&!page.cancel.stop_requested())s.disk.put(url,&entry,ctx.generation,generation);
         std::lock_guard lock(s.guard);
-        if(ctx.generation==generation&&ctx.session==r.session&&!page.cancel.stop_requested()){
+        if(ctx.cacheEpoch==cacheEpoch&&ctx.generation==generation&&ctx.session==r.session&&!page.cancel.stop_requested()){
+            if(!priv)s.disk.put(url,&entry,ctx.generation,generation);
             ctx.cache.put(url,std::move(entry),cost);
         }
     };
@@ -351,10 +355,11 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
         }
     }
     if(cacheable&&(r.status==200||r.status==304||r.status==404||r.status==410)){
-        if(!priv&&saved&&!page.cancel.stop_requested())s.disk.put(url,nullptr,ctx.generation,generation);
         std::lock_guard lock(s.guard);
+        if(ctx.cacheEpoch==cacheEpoch&&!priv&&saved&&!page.cancel.stop_requested())
+            s.disk.put(url,nullptr,ctx.generation,generation);
         if(ctx.generation!=generation||page.cancel.stop_requested())return;
-        ctx.cache.erase(url);
+        if(ctx.cacheEpoch==cacheEpoch)ctx.cache.erase(url);
         if(r.status==304)return;
     }
     // HTTP error responses can carry a complete site-provided document.
@@ -406,11 +411,13 @@ std::shared_ptr<const web::WebFont> fetchFont(Page& page,const Work& work,
     if(origin.empty())return {};
     const auto key=origin+L"\n"+std::to_wstring(unsigned(format))+L"\n"+url;
     auto& state=service();
+    unsigned long long cacheEpoch=0;
     {
         std::lock_guard lock(state.guard);
         auto& context=state.contexts[work.priv];
         if(context.generation!=work.generation)return {};
-        if(auto cached=context.fonts.find(key);cached&&cached->second>std::time(nullptr))return cached->first;
+        cacheEpoch=context.cacheEpoch;
+        if(!page.bypassCache)if(auto cached=context.fonts.find(key);cached&&cached->second>std::time(nullptr))return cached->first;
     }
     bool redirected=false,tainted=false;
     for(unsigned hop=0;hop<8;++hop){
@@ -421,7 +428,9 @@ std::shared_ptr<const web::WebFont> fetchFont(Page& page,const Work& work,
         Response response(page.cancel.get_token());
         response.noRedirect=true;
         response.omitCookies=cross;
-        if(!response.open(url,work.priv,cross?L"Origin: "+requestOrigin+L"\r\n":L"",false,&work.generation))return {};
+        std::wstring headers=cross?L"Origin: "+requestOrigin+L"\r\n":L"";
+        if(page.bypassCache)headers+=L"Cache-Control: no-cache\r\nPragma: no-cache\r\n";
+        if(!response.open(url,work.priv,headers,false,&work.generation))return {};
         const auto& allowed=response.header(Header::AllowOrigin);
         if(cross&&allowed!=L"*"&&allowed!=requestOrigin)return {};
         if(response.status==301||response.status==302||response.status==303||
@@ -451,13 +460,34 @@ std::shared_ptr<const web::WebFont> fetchFont(Page& page,const Work& work,
             if(until&&*until>std::time(nullptr)&&(vary.empty()||vary==L"origin")){
                 std::lock_guard lock(state.guard);
                 auto& context=state.contexts[work.priv];
-                if(context.generation==work.generation)context.fonts.put(key,{asset,*until},asset->bytes);
+                if(context.generation==work.generation&&context.cacheEpoch==cacheEpoch)context.fonts.put(key,{asset,*until},asset->bytes);
             }
         }
         return asset;
     }
     return {};
 }
+}
+
+void clearSiteCache(const std::wstring& url,bool priv,const std::shared_ptr<TabCache>& tab){
+    const auto origin=fontOrigin(url);
+    if(origin.empty())return;
+    auto& state=service();
+    std::lock_guard lock(state.guard);
+    auto& context=state.contexts[priv];
+    ++context.cacheEpoch;
+    auto belongs=[&](const std::wstring& key){return fontOrigin(key)==origin;};
+    context.cache.eraseIf(belongs);
+    context.fonts.eraseIf([&](const std::wstring& key){
+        if(key.starts_with(origin+L"\n"))return true;
+        const auto end=key.rfind(L'\n');
+        return end!=key.npos&&belongs(key.substr(end+1));
+    });
+    if(!priv)state.disk.eraseIf(belongs);
+    if(tab)*tab={};
+}
+
+namespace {
 void receiveFont(Page& page,const Work& work){
     std::shared_ptr<const web::WebFont> asset;
     try{
@@ -482,6 +512,7 @@ void receiveStyles(Page& page,const Work& work){
     if(!page.stylesCancel.stop_requested()){
         try{
             Page resource;
+            resource.bypassCache=page.bypassCache;
             resource.cancel=page.stylesCancel;
             resource.cache=page.cache;
             receive(resource,work.url,work.priv,work.generation,true);
@@ -500,7 +531,8 @@ void receiveIcon(Page& page,const Work& work){
     Response r(page.cancel.get_token());
     r.noRedirect=true;
     std::string data;
-    if(r.open(work.url,work.priv,L"",false,&work.generation)&&r.status==200){
+    const auto headers=page.bypassCache?L"Cache-Control: no-cache\r\nPragma: no-cache\r\n":L"";
+    if(r.open(work.url,work.priv,headers,false,&work.generation)&&r.status==200){
         char buffer[8192];DWORD n=0;
         for(;;){
             if(!r.read(buffer,sizeof(buffer),n)||data.size()+n>web::iconLimit){data.clear();break;}
@@ -513,6 +545,7 @@ void receiveIcon(Page& page,const Work& work){
 void receiveImage(Page& page,const Work& work){
     std::shared_ptr<web::ImageData> decoded;
     Page resource;
+    resource.bypassCache=page.bypassCache;
     resource.cache=page.cache;
     std::stop_callback stop(page.cancel.get_token(),[&]{resource.cancel.request_stop();});
     receive(resource,work.url,work.priv,work.generation);
@@ -590,7 +623,7 @@ bool external(std::wstring url){
     return true;
 }
 std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker> worker,std::shared_ptr<TabCache> cache,
-                            std::wstring method,std::string body){
+                            std::wstring method,std::string body,bool bypassCache){
     if(!external(url))return {};
     if((method!=L"GET"&&method!=L"POST")||body.size()>65536)return {};
     if(url.find(L"://")==url.npos)url=L"https://"+url;
@@ -601,6 +634,7 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker
     else if(url[path]==L'?')url.insert(path,1,L'/');
     auto& s=service();
     auto page=std::make_shared<Page>();
+    page->bypassCache=bypassCache;
     page->worker=std::move(worker);
     page->cache=std::move(cache);
     std::lock_guard lock(s.guard);

@@ -6,6 +6,7 @@
 #include <optional>
 #include <ctime>
 #include <atomic>
+#include <vector>
 
 namespace net {
 struct Cached {
@@ -49,6 +50,25 @@ public:
             exec("ALTER TABLE pages ADD COLUMN mime TEXT");
     }
     void clear(){std::lock_guard lock(guard);if(db)exec("DELETE FROM pages");}
+    template<class Predicate> void eraseIf(Predicate matches){
+        std::lock_guard lock(guard);
+        if(!db)return;
+        std::vector<std::wstring> keys;
+        {
+            Query query(db,"SELECT url FROM pages",L"");
+            if(!query.q)return;
+            while(sqlite3_step(query.q)==100){
+                auto key=query.text(0);
+                if(matches(key))keys.push_back(std::move(key));
+            }
+        }
+        if(sqlite3_exec(db,"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)!=0)return;
+        for(const auto& key:keys){
+            Query del(db,"DELETE FROM pages WHERE url=?",key);
+            if(!del.q||sqlite3_step(del.q)!=101){exec("ROLLBACK");return;}
+        }
+        if(sqlite3_exec(db,"COMMIT",nullptr,nullptr,nullptr)!=0)exec("ROLLBACK");
+    }
     std::optional<Cached> get(const std::wstring& key,const std::wstring& encoding){
         std::lock_guard lock(guard);
         if(!db)return {};

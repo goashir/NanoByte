@@ -188,6 +188,23 @@ if(options.starts_with(L"--network=")){
     if(!get(L"/promote").empty())return 204;
     net::configure(false,L"direct");
     if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 205;
+    // Give the same server two origins, then verify the other origin survives the purge.
+    const auto sibling=L"http://localhost:"+options.substr(10)+L"/hard-reload-sibling";
+    if(get(L"/hard-reload-page")!=L"1"||get(L"/hard-reload-resource")!=L"1")return 209;
+    auto siblingPage=net::fetch(sibling,false);
+    for(int i=0;i<500&&!siblingPage->done;++i)Sleep(10);
+    if(!siblingPage->done||siblingPage->bytes!="1")return 210;
+    net::clearSiteCache(base+L"/hard-reload-page",false);
+    net::trimCaches();
+    net::configure(true,L"direct");
+    if(!get(L"/hard-reload-page").empty()||!get(L"/hard-reload-resource").empty())return 211;
+    siblingPage=net::fetch(sibling,false);
+    for(int i=0;i<500&&!siblingPage->done;++i)Sleep(10);
+    if(!siblingPage->done||siblingPage->bytes!="1")return 212;
+    net::configure(false,L"direct");
+    auto fresh=net::fetch(base+L"/hard-reload-page",false,{},{},L"GET",{},true);
+    for(int i=0;i<500&&!fresh->done;++i)Sleep(10);
+    if(!fresh->done||fresh->bytes!="2")return 213;
     DestroyWindow(w);return 0;
 }
 if(options==L"--runtime"){

@@ -36,6 +36,14 @@ public:
         entries.erase(it->second);
         index.erase(it);
     }
+    template<class Predicate> void eraseIf(Predicate matches){
+        for(auto it=entries.begin();it!=entries.end();){
+            if(!matches(it->key)){++it;continue;}
+            used-=it->cost;
+            index.erase(it->key);
+            it=entries.erase(it);
+        }
+    }
     void put(const std::wstring& key,Value value,size_t payload){
         erase(key);
         size_t cost=payload+2*key.size()*sizeof(wchar_t);

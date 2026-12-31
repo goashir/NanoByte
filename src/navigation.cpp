@@ -216,7 +216,7 @@ void trim(HWND w,bool reserve){
         }
     }
 }
-void startLoading(HWND w){
+void startLoading(HWND w,bool bypassCache=false){
     auto& t=tabs[active];
     release(t);
     if(auto fragment=t.location.find(L'#');fragment!=t.location.npos&&t.viewport.offset==0){
@@ -256,7 +256,7 @@ void startLoading(HWND w){
         }
         if(network){
             if(!t.cache)t.cache=std::make_shared<net::TabCache>();
-            t.response=net::fetch(t.location,t.privateMode,t.worker,t.cache,std::move(method),std::move(body));
+            t.response=net::fetch(t.location,t.privateMode,t.worker,t.cache,std::move(method),std::move(body),bypassCache);
         }
         t.load.request=t.worker;
         t.load.fraction=.04f;
@@ -463,9 +463,15 @@ void stopLoading(HWND w){
     InvalidateRect(w,nullptr,FALSE);
     refresh(w);
 }
-void reloadPage(HWND w){
+void reloadPage(HWND w,bool bypassCache){
+    if(bypassCache){
+        const auto& tab=tabs[active];
+        net::clearSiteCache(tab.location,tab.privateMode,tab.cache);
+        if(tab.response&&tab.response->done&&tab.response->url!=tab.location)
+            net::clearSiteCache(tab.response->url,tab.privateMode,tab.cache);
+    }
     InvalidateRect(w,nullptr,FALSE);
-    startLoading(w);
+    startLoading(w,bypassCache);
     showInternal(w);
     permissions::navigated(w);
 }

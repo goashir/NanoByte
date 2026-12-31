@@ -6,7 +6,7 @@ std::wstring searchUrl(std::wstring);
 std::wstring encoded(std::wstring);
 void navigate(HWND,std::wstring,bool record=true,std::wstring method=L"GET",std::string body={});
 void travel(HWND,bool);
-void reloadPage(HWND);
+void reloadPage(HWND,bool bypassCache=false);
 void stopLoading(HWND);
 void maintainEngines(HWND);
 void scheduleEngines(HWND,web::Time now=GetTickCount64());

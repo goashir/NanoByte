@@ -92,7 +92,7 @@ void runLoop(HWND w){
             if(m.hwnd==w&&!ctrl&&!(GetKeyState(VK_MENU)&0x8000)&&!library::visible()&&
                scrollDocumentKey(w,m.wParam,shift))continue;
             if(m.wParam==VK_F5||(ctrl&&m.wParam=='R')){
-                if(!(m.lParam&(1L<<30))) reloadPage(w);
+                if(!(m.lParam&(1L<<30))) reloadPage(w,ctrl&&m.wParam==VK_F5);
                 continue;
             }
             if(m.wParam==VK_ESCAPE&&!dropdown&&!mode&&!library::visible()&&tabs[active].load){

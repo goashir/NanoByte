@@ -74,7 +74,7 @@ struct Page {
     std::shared_ptr<TabCache> cache;
     std::wstring title,body,url,mime;
     std::string bytes, source;
-    bool sourceLimited=false;
+    bool sourceLimited=false,bypassCache=false;
     bool truncated=false,failed=false;
     DWORD httpStatus=0;
     std::weak_ptr<web::Worker> worker;
@@ -100,6 +100,7 @@ void diskPath(std::wstring path);
 CacheStats stats(bool priv);
 void trimCaches();
 void clearCache(bool priv);
+void clearSiteCache(const std::wstring& url,bool priv,const std::shared_ptr<TabCache>& tab={});
 bool valid(const std::wstring&);
 bool offline();
 std::wstring proxy();
@@ -107,7 +108,7 @@ void configure(bool,const std::wstring&);
 void clear(bool priv);
 void shutdown();
 std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={},
-                            std::wstring method=L"GET",std::string body={});
+                            std::wstring method=L"GET",std::string body={},bool bypassCache=false);
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
 void requestImages(const std::shared_ptr<Page>&,bool,const std::vector<unsigned>&,bool includeLazy=false);
 void updateFonts(const std::shared_ptr<Page>&,bool);
