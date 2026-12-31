@@ -275,7 +275,7 @@ bool supportsCondition(Name condition,unsigned depth=0){
     return value=="inherit"||boxSizingLength(value,16).has_value();
 }
 struct ConditionalMatch {
-    std::unordered_map<Element*,std::vector<Writer::FilteredRule>>& index;
+    Writer::RuleIndex& index;
     const lxb_css_rule_declaration_list_t* declarations;
     size_t& budget;
 };
@@ -312,11 +312,18 @@ struct SheetIndex {
         return bool(selectors);
     }
 
-    void collectMarkers(const lxb_css_selector_list_t* list,const lxb_css_rule_declaration_list_t* declarations){
+    void collectGenerated(const lxb_css_selector_list_t* list,const lxb_css_rule_declaration_list_t* declarations){
         for(;list&&budget;list=list->next){
-            const auto* marker=list->last;
-            if(!marker||marker->type!=LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT||
-               marker->u.pseudo.type!=LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER||!ensureSelectors())continue;
+            const auto* tail=list->last;
+            if(!tail||tail->type!=LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT)continue;
+            GeneratedPart part;
+            switch(tail->u.pseudo.type){
+            case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER:part=GeneratedPart::Marker;break;
+            case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE:part=GeneratedPart::Before;break;
+            case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER:part=GeneratedPart::After;break;
+            default:continue;
+            }
+            if(!ensureSelectors())continue;
 
             // Match the originating element through Lexbor without mutating its stylesheet.
             auto host=*list;
@@ -332,7 +339,7 @@ struct SheetIndex {
             }
             host.first=&chain.front();
             host.last=&chain.back();
-            ConditionalMatch match{writer.markerRules,declarations,budget};
+            ConditionalMatch match{writer.generatedRules[static_cast<unsigned>(part)],declarations,budget};
             lxb_selectors_find(selectors.get(),root,&host,collectConditional,&match);
         }
     }
@@ -348,7 +355,7 @@ struct SheetIndex {
                     if(base)writer.urlBases.emplace(key,*base);
                     if(!enabled)writer.blocked.insert(key);
                     else{
-                        collectMarkers(style->selector,declarations);
+                        collectGenerated(style->selector,declarations);
                         if(nested&&budget&&ensureSelectors()){
                             ConditionalMatch match{writer.conditional,declarations,budget};
                             lxb_selectors_find(selectors.get(),root,style->selector,collectConditional,&match);
@@ -458,7 +465,7 @@ std::wstring listMarker(ListStyle kind,long long number,bool suffix){
     return std::to_wstring(number)+(suffix?L".":L"");
 }
 namespace {
-std::optional<std::wstring> markerText(Name raw,Element* element,long long number){
+std::optional<std::wstring> generatedText(Name raw,Element* element,long long number){
     std::string text;
     auto hex=[](char c)->int{
         if(c>='0'&&c<='9')return c-'0';
@@ -543,10 +550,12 @@ std::optional<std::wstring> markerText(Name raw,Element* element,long long numbe
 }
 }
 
-MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsigned inherited,long long number){
-    const auto found=writer.markerRules.find(element);
-    MarkerPresentation result{inherited,{}};
-    if(found==writer.markerRules.end())return result;
+GeneratedPresentation generatedPresentation(const Writer& writer,Element* element,GeneratedPart part,
+                                             unsigned inherited,long long number){
+    const auto& index=writer.generatedRules[static_cast<unsigned>(part)];
+    const auto found=index.find(element);
+    GeneratedPresentation result{inherited,{}};
+    if(found==index.end())return result;
     std::tuple<lxb_css_selector_specificity_t,size_t,size_t> bestColor{},bestContent{};
     for(const auto& entry:found->second){
         auto order=writer.order.find(&entry.declarations->rule);
@@ -568,7 +577,7 @@ MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsi
                 if(value=="normal"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")
                     result.content.reset();
                 else if(value=="none")result.content=std::wstring{};
-                else if(auto text=markerText(raw,element,number))result.content=std::move(*text);
+                else if(auto text=generatedText(raw,element,number))result.content=std::move(*text);
                 else continue;
                 best=rank;
                 continue;

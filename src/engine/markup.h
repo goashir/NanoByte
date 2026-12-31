@@ -8,6 +8,7 @@
 
 namespace web::markup {
 using Element=lxb_dom_element_t;
+enum class GeneratedPart : unsigned { Marker, Before, After, Count };
 struct MediaViewport {double width=1280,height=720,density=1;};
 struct SheetInput {std::wstring url;std::string media,source;};
 using SheetInputs=std::unordered_map<const lxb_css_stylesheet_t*,SheetInput>;
@@ -29,7 +30,9 @@ struct Writer {
     };
     MediaViewport viewport{};
     std::unordered_set<const lxb_css_rule_t*> blocked{};
-    std::unordered_map<Element*,std::vector<FilteredRule>> conditional{},markerRules{};
+    using RuleIndex=std::unordered_map<Element*,std::vector<FilteredRule>>;
+    RuleIndex conditional{};
+    std::array<RuleIndex,static_cast<unsigned>(GeneratedPart::Count)> generatedRules{};
     void indexSheets(lxb_html_document_t*,const SheetInputs&);
     std::unordered_map<std::string,Span> gridValues{};
     Span put(std::wstring_view);

@@ -216,6 +216,55 @@ struct Tree {
         }
         return false;
     }
+    void emitText(Item item,Name value){
+        std::string text;
+        auto mode=item.whiteSpace;
+        if(mode==WhiteSpaceMode::Pre||mode==WhiteSpaceMode::PreWrap||mode==WhiteSpaceMode::BreakSpaces){
+            if(space&&!atStart)text+=' ';
+            text+=value;
+            space=false;
+            if(!value.empty())atStart=value.back()=='\n'||value.back()=='\r';
+        }else if(mode==WhiteSpaceMode::PreLine){
+            for(size_t i=0;i<value.size();++i){
+                char c=value[i];
+                if(c=='\r'||c=='\n'||c=='\f'){
+                    if(c=='\r'&&i+1<value.size()&&value[i+1]=='\n')++i;
+                    text+='\n';space=false;atStart=true;
+                }else if(c==' '||c=='\t')space=!atStart;
+                else{
+                    if(space)text+=' ';
+                    space=false;atStart=false;text+=c;
+                }
+            }
+        }else for(char c:value){
+            if(c==' '||c=='\n'||c=='\r'||c=='\t'||c=='\f'){space=!atStart;continue;}
+            if(space)text+=' ';
+            space=atStart=false;
+            text+=c;
+        }
+        if(!text.empty()){
+            item.kind=Kind::Text;
+            auto rendered=wide(text);
+            if(mode==WhiteSpaceMode::NoWrap||mode==WhiteSpaceMode::Pre)
+                std::replace(rendered.begin(),rendered.end(),L' ',L'\u00a0');
+            item.text=writer.put(rendered);
+            writer.emit(item);
+        }
+    }
+
+    void emitPseudoText(Element* element,const Item& host,GeneratedPart part,long long number){
+        auto generated=generatedPresentation(writer,element,part,host.color,number);
+        if(!generated.content||generated.content->empty())return;
+        Item item=host;
+        item.color=generated.color;
+        item.elementId={};
+        item.namedAnchor=false;
+        item.hasTabIndex=false;
+        item.marker={};
+        item.listItem=false;
+        emitText(item,utf8(*generated.content));
+    }
+
     void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
@@ -223,40 +272,10 @@ struct Tree {
         if(node->type==LXB_DOM_NODE_TYPE_TEXT){
             auto& data=lxb_dom_interface_character_data(node)->data;
             auto value=str(data.data,data.length);
-            std::string text;
-            auto mode=parent.whiteSpace;
-            if(mode==WhiteSpaceMode::Pre||mode==WhiteSpaceMode::PreWrap||mode==WhiteSpaceMode::BreakSpaces){
-                if(space&&!atStart)text+=' ';
-                text+=value;
-                space=false;
-                if(!value.empty())atStart=value.back()=='\n'||value.back()=='\r';
-            }else if(mode==WhiteSpaceMode::PreLine){
-                for(size_t i=0;i<value.size();++i){
-                    char c=value[i];
-                    if(c=='\r'||c=='\n'||c=='\f'){
-                        if(c=='\r'&&i+1<value.size()&&value[i+1]=='\n')++i;
-                        text+='\n';space=false;atStart=true;
-                    }else if(c==' '||c=='\t')space=!atStart;
-                    else{
-                        if(space)text+=' ';
-                        space=false;atStart=false;text+=c;
-                    }
-                }
-            }else for(char c:value){
-                if(c==' '||c=='\n'||c=='\r'||c=='\t'||c=='\f'){space=!atStart;continue;}
-                if(space)text+=' ';
-                space=atStart=false;
-                text+=c;
-            }
-            if(!text.empty()){
-                Item item=parent;item.kind=Kind::Text;
-                item.domNodeId=domId(node);
-                item.parentDomNodeId=domParentId(node);
-                auto rendered=wide(text);
-                if(mode==WhiteSpaceMode::NoWrap||mode==WhiteSpaceMode::Pre)
-                    std::replace(rendered.begin(),rendered.end(),L' ',L'\u00a0');
-                item.text=writer.put(rendered);writer.emit(item);
-            }
+            Item item=parent;
+            item.domNodeId=domId(node);
+            item.parentDomNodeId=domParentId(node);
+            emitText(item,value);
             return;
         }
         if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)return;
@@ -462,13 +481,14 @@ struct Tree {
             list=&local;
         }
         item.listItem=style.listItem;
+        long long number=0;
         if(style.listItem){
-            long long number=1;
+            number=1;
             if(list){
                 number=list->ordered&&name=="li"?listInteger(attr(e,"value"),list->next):list->next;
                 list->next=number+list->step;
             }
-            auto presentation=markerPresentation(writer,e,item.color,number);
+            auto presentation=generatedPresentation(writer,e,GeneratedPart::Marker,item.color,number);
             item.customMarkerContent=presentation.content.has_value();
             item.marker=writer.put(presentation.content?*presentation.content:listMarker(item.listStyle,number));
             item.markerInk=presentation.color;
@@ -511,6 +531,8 @@ struct Tree {
             if(!writer.emit(item))return;
             if(!item.position.outOfFlow()){atStart=true;space=false;}
         }
+        const bool generatesText=item.control==Control::None&&!item.image.length&&!item.imageAlt.length;
+        if(generatesText)emitPseudoText(e,item,GeneratedPart::Before,number);
         if(name=="input"){
             auto value=inputValue.empty()?inputPlaceholder:inputValue;
             bool placeholder=inputValue.empty()&&!inputPlaceholder.empty();
@@ -607,6 +629,7 @@ struct Tree {
             for(auto child=node->first_child;child&&!m.limited;child=child->next)
                 walk(child,item,depth+1,list,child==firstSummary);
         }
+        if(generatesText&&!m.limited)emitPseudoText(e,item,GeneratedPart::After,number);
         if(name=="textarea"&&!m.limited){
             bool hasText=false;
             auto firstChild=item.controlId+(style.block?1u:0u);

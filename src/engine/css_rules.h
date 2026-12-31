@@ -17,12 +17,13 @@ bool supportsGridProperty(Name key,Name value);
 bool applyGridProperty(Writer& writer,Item& item,const Item& parent,Name key,Name value);
 bool isPositionProperty(Name key);
 bool applyPositionProperty(Item& item,const Item& parent,Name key,Name value);
-struct MarkerPresentation {
+struct GeneratedPresentation {
     unsigned color;
     std::optional<std::wstring> content;
 };
 std::optional<ListStyle> listStyleValue(Name value);
 std::wstring listMarker(ListStyle kind,long long number,bool suffix=true);
-MarkerPresentation markerPresentation(const Writer& writer,Element* element,unsigned inherited,long long number);
+GeneratedPresentation generatedPresentation(const Writer& writer,Element* element,GeneratedPart part,
+                                             unsigned inherited,long long number);
 std::vector<Rule> orderedDeclarations(const Writer& writer,Element* element);
 } // namespace web::markup
