@@ -28,6 +28,8 @@ std::optional<ListStyle> listStyleValue(Name value);
 std::wstring listMarker(ListStyle kind,long long number,bool suffix=true);
 GeneratedPresentation generatedPresentation(const Writer& writer,Element* element,GeneratedPart part,
                                              const Item& host,long long number);
+std::optional<DecorationStyle> decorationStyleValue(Name value);
+bool applyTextDecoration(Item& item,const Item& parent,Name value,bool shorthand);
 bool isGeneratedBoxProperty(Name key);
 void applyGeneratedBoxProperty(GeneratedPresentation& result,const Item& host,Name key,Name value);
 void applyTypographyProperty(const Writer& writer,Item& item,const Item& parent,Name key,Name value);

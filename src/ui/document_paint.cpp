@@ -484,25 +484,25 @@ void Layout::paint(const Document& doc,float first,float last){
             }
         }
     };
-    ComPtr<ID2D1StrokeStyle> dottedOutline,dashedOutline;
+    ComPtr<ID2D1StrokeStyle> dottedStroke,dashedStroke;
+    auto strokePattern=[&](bool dotted){
+        auto& cache=dotted?dottedStroke:dashedStroke;
+        if(!cache){
+            auto properties=D2D1::StrokeStyleProperties();
+            properties.dashStyle=dotted?D2D1_DASH_STYLE_DOT:D2D1_DASH_STYLE_DASH;
+            properties.dashCap=dotted?D2D1_CAP_STYLE_ROUND:D2D1_CAP_STYLE_FLAT;
+            graphics.factory->CreateStrokeStyle(properties,nullptr,0,cache.GetAddressOf());
+        }
+        return cache.Get();
+    };
     auto drawOutline=[&](const Item& item,D2D1_RECT_F rect){
         using Style=Outline::Style;
         const auto& outline=item.outline;
         if(outline.style==Style::None||outline.width<=0)return;
         auto ink=brush(outline.currentColor?item.color:outline.color);
         if(!ink)return;
-        ID2D1StrokeStyle* stroke=nullptr;
-        if(outline.style==Style::Dotted||outline.style==Style::Dashed){
-            const bool dotted=outline.style==Style::Dotted;
-            auto& cache=dotted?dottedOutline:dashedOutline;
-            if(!cache){
-                auto properties=D2D1::StrokeStyleProperties();
-                properties.dashStyle=dotted?D2D1_DASH_STYLE_DOT:D2D1_DASH_STYLE_DASH;
-                properties.dashCap=dotted?D2D1_CAP_STYLE_ROUND:D2D1_CAP_STYLE_FLAT;
-                graphics.factory->CreateStrokeStyle(properties,nullptr,0,cache.GetAddressOf());
-            }
-            stroke=cache.Get();
-        }
+        const auto stroke=outline.style==Style::Dotted||outline.style==Style::Dashed?
+            strokePattern(outline.style==Style::Dotted):nullptr;
         const auto base=roundedRect(item,rect);
         auto drawStroke=[&](float offset,float width){
             const auto expanded=D2D1::RectF(rect.left-offset,rect.top-offset,rect.right+offset,rect.bottom+offset);
@@ -528,6 +528,36 @@ void Layout::paint(const Document& doc,float first,float last){
            FAILED(target->CreateLayer(nullptr,layer.GetAddressOf())))return false;
         target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),geometry.Get()),layer.Get());
         return true;
+    };
+    auto drawDecoration=[&](float left,float right,float y,float thickness,DecorationStyle style,ID2D1Brush* ink){
+        const auto stroke=style==DecorationStyle::Dotted||style==DecorationStyle::Dashed?
+            strokePattern(style==DecorationStyle::Dotted):nullptr;
+        if(style==DecorationStyle::Wavy){
+            const float amplitude=std::clamp(thickness,1.f,8.f);
+            const float first=std::max(left,-amplitude),last=std::min(right,width+amplitude);
+            if(last<=first)return;
+            ComPtr<ID2D1PathGeometry> wave;
+            ComPtr<ID2D1GeometrySink> sink;
+            if(FAILED(graphics.factory->CreatePathGeometry(wave.GetAddressOf()))||
+               FAILED(wave->Open(sink.GetAddressOf())))return;
+            const float step=std::max(amplitude,(last-first)/2048.f);
+            const auto point=[&](float x){
+                return D2D1::Point2F(x,y+amplitude*std::sin((x-left)/amplitude*.78539816f));
+            };
+            sink->BeginFigure(point(first),D2D1_FIGURE_BEGIN_HOLLOW);
+            for(float x=first+step;x<last;x+=step)sink->AddLine(point(x));
+            sink->AddLine(point(last));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            if(SUCCEEDED(sink->Close()))target->DrawGeometry(wave.Get(),ink,thickness);
+            return;
+        }
+        auto draw=[&](float offset){
+            target->DrawLine(D2D1::Point2F(left,y+offset),D2D1::Point2F(right,y+offset),ink,thickness,stroke);
+        };
+        if(style==DecorationStyle::Double){
+            draw(-thickness);
+            draw(thickness);
+        }else draw(0.f);
     };
     auto drawMarkerImage=[&](const Item& item,float x,float y){
         const auto reference=doc.read(item.markerImage());
@@ -767,8 +797,7 @@ void Layout::paint(const Document& doc,float first,float last){
                     const float baseline=row==line.lineBoxes.begin()?hit.top+hit.height*.8f:
                         line.y+(row-1)->top+(row-1)->baseline;
                     const auto draw=[&](float y){
-                        target->DrawLine(D2D1::Point2F(hit.left,y),D2D1::Point2F(hit.left+hit.width,y),
-                                         decoration,thickness);
+                        drawDecoration(hit.left,hit.left+hit.width,y,thickness,item.decorationStyle,decoration);
                     };
                     if(underline)draw(baseline+underlineOffset+thickness*.5f);
                     if(strike)draw(baseline-em*.3f);

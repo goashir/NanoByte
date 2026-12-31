@@ -380,6 +380,75 @@ void applyOutline(Item& item,const Item& parent,Name key,Name value){
     outline=parsed;
 }
 
+std::optional<DecorationStyle> decorationStyleValue(Name value){
+    if(value=="solid")return DecorationStyle::Solid;
+    if(value=="double")return DecorationStyle::Double;
+    if(value=="dotted")return DecorationStyle::Dotted;
+    if(value=="dashed")return DecorationStyle::Dashed;
+    if(value=="wavy")return DecorationStyle::Wavy;
+    return {};
+}
+
+bool applyTextDecoration(Item& item,const Item& parent,Name value,bool shorthand){
+    if(value.empty())return false;
+    bool underline=false,strike=false,overline=false;
+    bool hasStyle=false,hasColor=false,hasThickness=false,none=false;
+    unsigned ink=0;
+    DecorationStyle style=DecorationStyle::Solid;
+    BoxLength thickness{};
+    if(value=="inherit"){
+        underline=(parent.flags&Underline)!=0;
+        strike=parent.strikeThrough;
+        overline=parent.overline;
+        hasColor=parent.customDecorationColor;
+        ink=parent.decorationColor;
+        style=parent.decorationStyle;
+        thickness=parent.decorationThickness;
+    }else if(value!="initial"&&value!="unset"&&value!="revert"){
+        while(!value.empty()){
+            size_t end=0;
+            int depth=0;
+            for(;end<value.size();++end){
+                const char c=value[end];
+                if(c=='(')++depth;
+                else if(c==')')--depth;
+                else if(!depth&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
+            }
+            if(depth!=0)return false;
+            const auto part=value.substr(0,end);
+            if(part=="none"&&!none)none=true;
+            else if(part=="underline"&&!underline)underline=true;
+            else if(part=="line-through"&&!strike)strike=true;
+            else if(part=="overline"&&!overline)overline=true;
+            else if(!shorthand)return false;
+            else if(auto parsed=decorationStyleValue(part);parsed&&!hasStyle){
+                style=*parsed;
+                hasStyle=true;
+            }else if(auto length=boxLength(part,item.size);!hasThickness&&
+                    ((length&&length->unit!=SizeUnit::Auto)||part=="auto"||part=="from-font")){
+                thickness=length.value_or(BoxLength{});
+                hasThickness=true;
+            }else if(!hasColor){
+                ink=color(part,0,item.color);
+                if(!ink&&color(part,1,item.color)!=0)return false;
+                hasColor=true;
+            }else return false;
+            value=trim(value.substr(end));
+        }
+        if(none&&(underline||strike||overline))return false;
+    }
+    flag(item,Underline,underline);
+    item.strikeThrough=strike;
+    item.overline=overline;
+    if(shorthand){
+        item.decorationStyle=style;
+        item.customDecorationColor=hasColor;
+        item.decorationColor=ink;
+        item.decorationThickness=thickness;
+    }
+    return true;
+}
+
 void applyTypographyProperty(const Writer& writer,Item& item,const Item& parent,Name key,Name value){
     if(key=="font-size"){
         if(auto size=fontSizeValue(value,parent.size))item.size=*size;
@@ -546,6 +615,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.customDecorationColor=parent.customDecorationColor;
     item.decorationColor=parent.decorationColor;
     item.decorationThickness=parent.decorationThickness;
+    item.decorationStyle=parent.decorationStyle;
     item.underlineOffset=parent.underlineOffset;
     item.letterSpacing=parent.letterSpacing;
     item.wordSpacing=parent.wordSpacing;
@@ -1008,43 +1078,12 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                     (!offset&&value=="from-font"))item.*member={};
             else if(auto length=boxLength(value,item.size,offset);length&&length->unit!=SizeUnit::Auto)
                 item.*member=*length;
+        }else if(key=="text-decoration-style"){
+            if(value=="inherit")item.decorationStyle=parent.decorationStyle;
+            else if(value=="initial"||value=="unset"||value=="revert")item.decorationStyle=DecorationStyle::Solid;
+            else if(auto parsed=decorationStyleValue(value))item.decorationStyle=*parsed;
         }else if(key=="text-decoration"||key=="text-decoration-line"){
-            auto applyShorthand=[&](bool inherit){
-                if(key!="text-decoration")return;
-                item.customDecorationColor=inherit&&parent.customDecorationColor;
-                item.decorationColor=inherit?parent.decorationColor:0;
-                item.decorationThickness=inherit?parent.decorationThickness:BoxLength{};
-            };
-            if(value=="inherit"){
-                applyShorthand(true);
-                flag(item,Underline,bool(parent.flags&Underline));
-                item.strikeThrough=parent.strikeThrough;
-                item.overline=parent.overline;
-            }else if(value=="none"||value=="initial"||value=="unset"||value=="revert"){
-                flag(item,Underline,false);
-                item.strikeThrough=false;
-                item.overline=false;
-                applyShorthand(false);
-            }else{
-                bool underline=false,strike=false,overline=false,supported=true;
-                auto remaining=Name(value);
-                while(!remaining.empty()){
-                    auto split=remaining.find_first_of(" \t\r\n\f");
-                    auto word=remaining.substr(0,split);
-                    if(word=="underline")underline=true;
-                    else if(word=="line-through")strike=true;
-                    else if(word=="overline")overline=true;
-                    else{supported=false;break;}
-                    if(split==remaining.npos)break;
-                    remaining=trim(remaining.substr(split));
-                }
-                if(supported&&(underline||strike||overline)){
-                    applyShorthand(false);
-                    flag(item,Underline,underline);
-                    item.strikeThrough=strike;
-                    item.overline=overline;
-                }
-            }
+            applyTextDecoration(item,parent,value,key=="text-decoration");
         }
         else if(key=="text-align"){
             constexpr unsigned align=Left|Right|Center|AlignEnd|Justify;

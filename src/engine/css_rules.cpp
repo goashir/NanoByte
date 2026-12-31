@@ -34,7 +34,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
        !rule.name.starts_with("scroll-margin")&&!rule.name.starts_with("scroll-padding")&&
        rule.name!="list-style-image"&&rule.name!="list-style-position"&&rule.name!="list-style"&&rule.name!="scroll-behavior"&&rule.name!="scrollbar-width"&&rule.name!="scrollbar-color"&&
        !rule.name.starts_with("overscroll-behavior")&&rule.name!="overflow-x"&&rule.name!="overflow-y"&&rule.name!="aspect-ratio"&&rule.name!="text-overflow"&&rule.name!="word-break"&&rule.name!="overflow-wrap"&&rule.name!="word-wrap"&&
-       rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="text-decoration-color"&&rule.name!="text-decoration-thickness"&&rule.name!="text-underline-offset"&&
+       rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="text-decoration-style"&&rule.name!="text-decoration-color"&&rule.name!="text-decoration-thickness"&&rule.name!="text-underline-offset"&&
        rule.name!="tab-size"&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
        trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
        lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
@@ -246,20 +246,11 @@ bool supportsCondition(Name condition,unsigned depth=0){
     if(property=="line-height")return value=="normal"||value=="inherit"||value=="initial"||
         value=="unset"||value=="revert"||lineHeightValue(value,16).has_value();
     if(property=="text-decoration"||property=="text-decoration-line"){
-        if(value=="none"||value=="inherit"||value=="initial"||value=="unset"||value=="revert")return true;
-        bool underline=false,strike=false,overline=false;
-        while(!value.empty()){
-            auto split=value.find_first_of(" \t\r\n\f");
-            auto word=value.substr(0,split);
-            if(word=="underline")underline=true;
-            else if(word=="line-through")strike=true;
-            else if(word=="overline")overline=true;
-            else return false;
-            if(split==value.npos)break;
-            value=trim(value.substr(split));
-        }
-        return underline||strike||overline;
+        Item item;
+        return applyTextDecoration(item,Item{},value,property=="text-decoration");
     }
+    if(property=="text-decoration-style")return value=="inherit"||value=="initial"||value=="unset"||
+        value=="revert"||decorationStyleValue(value).has_value();
     if(property=="overflow")return value=="visible"||value=="hidden"||value=="clip"||value=="auto"||value=="scroll"||value=="inherit"||
         value=="initial"||value=="unset"||value=="revert";
     if(property=="display")
