@@ -72,6 +72,42 @@ std::optional<OverflowMode> overflowMode(Name value){
     return {};
 }
 
+void applyScrollSpacing(Item& item,const Item& parent,Name key,Name value){
+    const bool margin=key.starts_with("scroll-margin");
+    auto& top=margin?item.scrollMarginTop:item.scrollPaddingTop;
+    if(value=="inherit"){
+        top=margin?parent.scrollMarginTop:parent.scrollPaddingTop;
+        return;
+    }
+    if(value=="initial"||value=="unset"||value=="revert"){
+        top={};
+        return;
+    }
+    const unsigned limit=key=="scroll-margin"||key=="scroll-padding"?4:
+        key.ends_with("-block")?2:1;
+    BoxLength first;
+    unsigned count=0;
+    while(!value.empty()){
+        if(count==limit)return;
+        size_t end=0;
+        int depth=0;
+        for(;end<value.size();++end){
+            const char c=value[end];
+            if(c=='(')++depth;
+            else if(c==')')--depth;
+            else if(depth==0&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
+        }
+        if(depth!=0)return;
+        const auto token=value.substr(0,end);
+        if(token=="none"||token=="inherit"||token=="initial"||token=="unset"||token=="revert")return;
+        const auto length=boxLength(token,item.size,margin);
+        if(!length||(margin&&(length->unit==SizeUnit::Auto||length->unit==SizeUnit::Percent||length->percent!=0)))return;
+        if(!count++)first=*length;
+        value=trim(value.substr(end));
+    }
+    if(count)top=first;
+}
+
 void applyScrollbarColor(Item& item,const Item& parent,Name value){
     if(value=="inherit"||value=="unset"){
         item.customScrollbarColors=parent.customScrollbarColors;
@@ -881,6 +917,9 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="ellipsis")item.textOverflowEllipsis=true;
             else if(value=="clip"||value=="initial"||value=="unset"||value=="revert")item.textOverflowEllipsis=false;
         }
+        else if(key=="scroll-margin"||key=="scroll-margin-top"||key=="scroll-margin-block"||key=="scroll-margin-block-start"||
+                key=="scroll-padding"||key=="scroll-padding-top"||key=="scroll-padding-block"||key=="scroll-padding-block-start")
+            applyScrollSpacing(item,parent,key,value);
         else if(key=="scrollbar-color")applyScrollbarColor(item,parent,value);
         else if(key=="scrollbar-width"){
             if(value=="inherit")item.scrollbarWidth=parent.scrollbarWidth;

@@ -103,16 +103,27 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
                     item=&candidate;
             }
             if(item){
+                layout->syncPosition(0);
                 float targetTop=std::numeric_limits<float>::infinity();
                 for(const auto& box:layout->boxes)if(box.style==item)targetTop=std::min(targetTop,box.y);
                 for(const auto& line:layout->lines)for(const auto& run:line.runs)
                     if(run.item==item)targetTop=std::min(targetTop,line.y);
-                if(std::isfinite(targetTop))view.offset=std::clamp(int(std::lround(targetTop*scale)),0,view.limit);
+                if(std::isfinite(targetTop)){
+                    const auto resolveSpacing=[&](web::BoxLength value){
+                        return web::positionInset(value,viewportHeight,available,viewportHeight).value_or(0.f);
+                    };
+                    const auto* root=doc.rootElement();
+                    const float padding=root?std::max(0.f,resolveSpacing(root->scrollPaddingTop)):0.f;
+                    const float margin=resolveSpacing(item->scrollMarginTop);
+                    view.offset=std::clamp(int(std::lround((targetTop-padding-margin)*scale)),0,view.limit);
+                }
             }else if(target.size()==3&&(target[0]==L't'||target[0]==L'T')&&
                      (target[1]==L'o'||target[1]==L'O')&&(target[2]==L'p'||target[2]==L'P')){
                 view.offset=0;
             }
         }
+        view.scrollStarted=0;
+        view.wheelRemainder=0;
         tab.pendingFragmentNavigation=false;
         tab.pendingFragment.clear();
     }

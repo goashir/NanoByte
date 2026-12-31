@@ -274,14 +274,7 @@ std::optional<Layout::ScrollbarGeometry> Layout::makeScrollbar(D2D1_RECT_F track
 std::optional<Layout::ViewportScrollbar> Layout::viewportScrollbar(const Document& doc,float offset) const{
     const float range=std::max(0.f,height-viewportHeight);
     if(range<=.5f)return {};
-    const Item* root=nullptr;
-    for(const auto& item:doc.items){
-        if(item.kind!=Kind::Open)continue;
-        const auto node=doc.domNode(item.domNodeId);
-        const auto parent=node?doc.domNode(node->parent):nullptr;
-        if(parent&&parent->kind==DomNodeKind::Document)root=&item;
-        break;
-    }
+    const auto* root=doc.rootElement();
     if(root&&root->scrollbarWidth==ScrollbarWidth::None)return {};
     const float thickness=root&&root->scrollbarWidth==ScrollbarWidth::Thin?5.f:9.f;
     if(width<thickness)return {};
