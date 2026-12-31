@@ -756,7 +756,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const auto& item=*run.item;
             mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
             mix(item.size);mix(effectiveColor(owner,run));mix(item.flags&appearance);
-            mix(item.strikeThrough);mix(item.overline);mix(item.textShadowCount!=0);
+            mix(item.strikeThrough);mix(item.overline);mix(item.customDecoration());mix(item.customUnderline());mix(item.textShadowCount!=0);
             mix(std::hash<float>{}(item.letterSpacing));
             mix(std::hash<float>{}(item.wordSpacing));
             mix(item.fontWeight);
@@ -847,7 +847,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                         effectiveColor(*previous,oldRun)==effectiveColor(doc,currentRun)&&
                         (a.flags&appearance)==(b.flags&appearance)&&
                         a.strikeThrough==b.strikeThrough&&
-                        a.overline==b.overline&&
+                        a.overline==b.overline&&a.customDecoration()==b.customDecoration()&&a.customUnderline()==b.customUnderline()&&
                         (a.textShadowCount!=0)==(b.textShadowCount!=0)&&
                         a.letterSpacing==b.letterSpacing&&
                         a.wordSpacing==b.wordSpacing&&
@@ -948,8 +948,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     layout->SetTypography(variant,range);
                 if(style.fontStyle==FontStyle::Italic)layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
                 else if(style.fontStyle==FontStyle::Oblique)layout->SetFontStyle(DWRITE_FONT_STYLE_OBLIQUE,range);
-                if(style.flags&Underline)layout->SetUnderline(TRUE,range);
-                if(style.strikeThrough)layout->SetStrikethrough(TRUE,range);
+                if((style.flags&Underline)&&!style.customUnderline())layout->SetUnderline(TRUE,range);
+                if(style.strikeThrough&&!style.customDecoration())layout->SetStrikethrough(TRUE,range);
                 if(auto b=brush(effectiveColor(doc,run))){
                     ComPtr<ID2D1SolidColorBrush> distinct;
                     // Keep DirectWrite glyph callbacks within each shadowed style range.

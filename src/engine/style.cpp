@@ -543,6 +543,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext|NoValidate);
     item.strikeThrough=parent.strikeThrough;
     item.overline=parent.overline;
+    item.customDecorationColor=parent.customDecorationColor;
+    item.decorationColor=parent.decorationColor;
+    item.decorationThickness=parent.decorationThickness;
+    item.underlineOffset=parent.underlineOffset;
     item.letterSpacing=parent.letterSpacing;
     item.wordSpacing=parent.wordSpacing;
     item.lineHeightKind=parent.lineHeightKind;
@@ -982,8 +986,37 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.lineHeightKind=LineHeightKind::Length;
                 item.lineHeight=std::clamp(*height,0.f,8192.f);
             }
-        }else if(key=="text-decoration"||key=="text-decoration-line"){
+        }else if(key=="text-decoration-color"){
             if(value=="inherit"){
+                item.customDecorationColor=parent.customDecorationColor;
+                item.decorationColor=parent.decorationColor;
+            }else if(value=="initial"||value=="unset"||value=="revert"){
+                item.customDecorationColor=false;
+                item.decorationColor=0;
+            }else{
+                const auto ink=color(value,0,item.color);
+                if(ink||color(value,1,item.color)==0){
+                    item.customDecorationColor=true;
+                    item.decorationColor=ink;
+                }
+            }
+        }else if(key=="text-decoration-thickness"||key=="text-underline-offset"){
+            const bool offset=key=="text-underline-offset";
+            auto member=offset?&Item::underlineOffset:&Item::decorationThickness;
+            if(value=="inherit"||(offset&&value=="unset"))item.*member=parent.*member;
+            else if(value=="auto"||value=="initial"||value=="unset"||value=="revert"||
+                    (!offset&&value=="from-font"))item.*member={};
+            else if(auto length=boxLength(value,item.size,offset);length&&length->unit!=SizeUnit::Auto)
+                item.*member=*length;
+        }else if(key=="text-decoration"||key=="text-decoration-line"){
+            auto applyShorthand=[&](bool inherit){
+                if(key!="text-decoration")return;
+                item.customDecorationColor=inherit&&parent.customDecorationColor;
+                item.decorationColor=inherit?parent.decorationColor:0;
+                item.decorationThickness=inherit?parent.decorationThickness:BoxLength{};
+            };
+            if(value=="inherit"){
+                applyShorthand(true);
                 flag(item,Underline,bool(parent.flags&Underline));
                 item.strikeThrough=parent.strikeThrough;
                 item.overline=parent.overline;
@@ -991,6 +1024,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 flag(item,Underline,false);
                 item.strikeThrough=false;
                 item.overline=false;
+                applyShorthand(false);
             }else{
                 bool underline=false,strike=false,overline=false,supported=true;
                 auto remaining=Name(value);
@@ -1005,6 +1039,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                     remaining=trim(remaining.substr(split));
                 }
                 if(supported&&(underline||strike||overline)){
+                    applyShorthand(false);
                     flag(item,Underline,underline);
                     item.strikeThrough=strike;
                     item.overline=overline;

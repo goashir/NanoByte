@@ -740,7 +740,15 @@ void Layout::paint(const Document& doc,float first,float last){
             }
             target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
             for(const auto& run:line.runs){
-                if(!run.item->visible||!run.item->overline||run.object()||!run.range.length)continue;
+                const auto& item=*run.item;
+                if(!item.visible||run.object()||!run.range.length)continue;
+                const bool underline=(item.flags&Underline)&&item.customUnderline();
+                const bool strike=item.strikeThrough&&item.customDecoration();
+                if(!underline&&!strike&&!item.overline)continue;
+                const float em=float(item.size);
+                const auto thickness=positionInset(item.decorationThickness,em,width,viewportHeight).value_or(std::max(1.f,em/16.f));
+                if(thickness<=0)continue;
+                const auto underlineOffset=positionInset(item.underlineOffset,em,width,viewportHeight).value_or(em*.1f);
                 UINT32 count=0;
                 line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
                     line.x,line.y,nullptr,0,&count);
@@ -748,14 +756,23 @@ void Layout::paint(const Document& doc,float first,float last){
                 std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
                 if(FAILED(line.layout->HitTestTextRange(run.range.startPosition,run.range.length,
                     line.x,line.y,metrics.data(),count,&count)))continue;
-                auto decoration=brush(run.item->color);
+                auto decoration=brush(item.customDecorationColor?item.decorationColor:item.color);
                 if(!decoration)continue;
-                const float thickness=std::max(1.f,float(run.item->size)/16.f);
                 for(UINT32 i=0;i<count;++i){
                     const auto& hit=metrics[i];
-                    const float top=hit.top+1.f+std::max(0.f,(hit.height-float(run.item->size))*.5f);
-                    target->DrawLine(D2D1::Point2F(hit.left,top),D2D1::Point2F(hit.left+hit.width,top),
-                        decoration,thickness);
+                    if(hit.isTrimmed||hit.width<=0)continue;
+                    const float relativeTop=hit.top-line.y;
+                    auto row=std::upper_bound(line.lineBoxes.begin(),line.lineBoxes.end(),relativeTop+.01f,
+                        [](float top,const LineBox& candidate){return top<candidate.top;});
+                    const float baseline=row==line.lineBoxes.begin()?hit.top+hit.height*.8f:
+                        line.y+(row-1)->top+(row-1)->baseline;
+                    const auto draw=[&](float y){
+                        target->DrawLine(D2D1::Point2F(hit.left,y),D2D1::Point2F(hit.left+hit.width,y),
+                                         decoration,thickness);
+                    };
+                    if(underline)draw(baseline+underlineOffset+thickness*.5f);
+                    if(strike)draw(baseline-em*.3f);
+                    if(item.overline)draw(hit.top+1.f+std::max(0.f,(hit.height-em)*.5f));
                 }
             }
         };
