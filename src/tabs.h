@@ -72,6 +72,7 @@ struct Tab {
     std::vector<std::wstring> back,forward;
     std::wstring requestMethod=L"GET";
     std::string requestBody;
+    web::FormEncoding requestEncoding=web::FormEncoding::Url;
     Loading load;
     bool pinned=false,sleeping=false,collapsed=false;
     unsigned long long used=0,cpuTicks=0,backgroundSince=0;

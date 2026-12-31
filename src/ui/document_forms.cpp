@@ -4,6 +4,8 @@
 #include "document_tasks.h"
 #include "../engine/markup_text.h"
 #include <charconv>
+#include <commdlg.h>
+#include <bcrypt.h>
 #include <limits>
 
 namespace {
@@ -270,7 +272,9 @@ int invalidFormField(const web::Document& doc,unsigned formId){
         const auto& field=doc.items[i];
         if(field.kind!=web::Kind::Open||field.formId!=formId||
            (field.flags&(web::Disabled|web::ReadOnly)))continue;
-        if(field.control==web::Control::Checkbox){
+        if(field.fileInput){
+            if((field.flags&web::Required)&&!doc.formFiles.contains(field.domNodeId))return int(i);
+        }else if(field.control==web::Control::Checkbox){
             if((field.flags&web::Required)&&!(field.flags&web::Checked))return int(i);
         }else if(field.control==web::Control::Radio&&(field.flags&web::Required)){
             auto name=doc.read(field.name);
@@ -375,8 +379,40 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
     if(url.empty()&&!tabs.empty())url=tabs[active].location;
     if(!net::valid(url))return false;
     body.clear();
+    auto encoding=submitter.formPost?submitter.formEncoding:web::FormEncoding::Url;
+    std::string boundary;
+    if(encoding==web::FormEncoding::Multipart){
+        unsigned char random[16];
+        if(BCryptGenRandom(nullptr,random,sizeof(random),BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)return false;
+        constexpr char hex[]="0123456789abcdef";
+        for(auto byte:random){boundary+=hex[byte>>4];boundary+=hex[byte&15];}
+    }
+    auto quote=[](std::wstring_view name){
+        std::string result;
+        for(char c:web::markup::utf8(name)){
+            if(c=='"')result+="%22";
+            else if(c=='\r')result+="%0D";
+            else if(c=='\n')result+="%0A";
+            else result+=c;
+        }
+        return result;
+    };
     bool first=true;
-    auto appendPair=[&](std::wstring_view name,std::wstring_view value){
+    auto appendPair=[&](std::wstring_view name,std::wstring_view value,const web::FileSelection* file=nullptr){
+        if(encoding==web::FormEncoding::Multipart){
+            body+="--"+boundary+"\r\nContent-Disposition: form-data; name=\""+quote(forms::normalizeFormText(name))+"\"";
+            if(file){
+                body+="; filename=\""+quote(file->name)+"\"\r\nContent-Type: application/octet-stream\r\n\r\n";
+                if(file->bytes.size()>web::formLimit||body.size()>web::formLimit-file->bytes.size())return false;
+                body+=file->bytes;
+            }else body+="\r\n\r\n"+web::markup::utf8(forms::normalizeFormText(value));
+            body+="\r\n";
+            return body.size()<=web::formLimit;
+        }
+        if(encoding==web::FormEncoding::Plain){
+            body+=web::markup::utf8(forms::normalizeFormText(name))+"="+web::markup::utf8(forms::normalizeFormText(value))+"\r\n";
+            return body.size()<=65536;
+        }
         if(!first)body+='&';
         first=false;
         body+=formEncode(name);
@@ -397,6 +433,13 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         if((field.control==web::Control::Checkbox||field.control==web::Control::Radio)&&!(field.flags&web::Checked))continue;
         bool hidden=field.control==web::Control::Hidden&&field.kind==web::Kind::Text;
         if(!hidden&&field.kind!=web::Kind::Open)continue;
+        if(field.fileInput){
+            const web::FileSelection empty;
+            auto found=doc.formFiles.find(field.domNodeId);
+            const auto& file=found==doc.formFiles.end()?empty:found->second;
+            if(!appendPair(doc.read(field.name),file.name,&file))return false;
+            continue;
+        }
         if(field.control==web::Control::Button&&int(i)!=submitIndex)continue;
         if(field.control==web::Control::Button&&!(field.flags&web::Submit))continue;
         if(field.control!=web::Control::Text&&field.control!=web::Control::TextArea&&
@@ -417,6 +460,10 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
         }
         if(hidden&&CompareStringOrdinal(doc.read(field.name).data(),int(field.name.length),L"_charset_",9,TRUE)==CSTR_EQUAL)value=L"UTF-8";
         if(!appendPair(doc.read(field.name),value))return false;
+    }
+    if(!boundary.empty()){
+        body+="--"+boundary+"--\r\n";
+        if(body.size()>web::formLimit)return false;
     }
     if(method==L"GET"){
         auto fragment=url.find(L'#');
@@ -466,10 +513,11 @@ bool submitForm(HWND window,int submitIndex){
         MessageBoxW(window,L"This form cannot be submitted by the current preview.",L"NanoByte",MB_OK|MB_ICONWARNING);
         return true;
     }
+    auto encoding=submitter.formPost?submitter.formEncoding:web::FormEncoding::Url;
     bool newContext=bool(submitter.flags&web::FormNewContext);
     bool privateMode=tab.privateMode;
     if(newContext)newTab(window,false,privateMode);
-    navigate(window,std::move(url),true,std::move(method),std::move(body));
+    navigate(window,std::move(url),true,std::move(method),std::move(body),encoding);
     return true;
 }
 
@@ -510,6 +558,7 @@ bool resetForm(HWND window,int resetIndex){
     hideFormEditor(window);
     for(auto& item:doc.items){
         if(item.formId!=formId)continue;
+        if(item.fileInput)doc.formFiles.erase(item.domNodeId);
         if(item.control==web::Control::Text||item.control==web::Control::TextArea||item.control==web::Control::Range)
             doc.formValues.erase(item.domNodeId);
         if(item.control==web::Control::Select&&item.kind==web::Kind::Open)
@@ -605,6 +654,48 @@ bool openSelectMenu(HWND window,int selectIndex,int x,int y){
     if(command>0)InvalidateRect(window,nullptr,FALSE);
     return true;
 }
+namespace {
+bool readSelectedFile(const wchar_t* path,size_t remaining,web::FileSelection& selected){
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return false;
+    struct Close { HANDLE h; ~Close(){CloseHandle(h);} } close{file};
+    LARGE_INTEGER size{};
+    if(GetFileType(file)!=FILE_TYPE_DISK||!GetFileSizeEx(file,&size)||size.QuadPart<0||
+       static_cast<unsigned long long>(size.QuadPart)>remaining)return false;
+    selected.bytes.resize(size_t(size.QuadPart));
+    DWORD n=0;
+    if(!ReadFile(file,selected.bytes.data(),DWORD(selected.bytes.size()),&n,nullptr)||n!=selected.bytes.size())return false;
+    std::wstring_view full(path);
+    selected.name=full.substr(full.find_last_of(L"\\/")+1);
+    return !selected.name.empty();
+}
+void pickFile(HWND window,const std::shared_ptr<web::Document>& doc,web::DomNodeId id){
+    wchar_t path[32768]{};
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize=sizeof(dialog);
+    dialog.hwndOwner=window;
+    dialog.lpstrFile=path;
+    dialog.nMaxFile=DWORD(std::size(path));
+    dialog.lpstrTitle=L"Choose a file for this form";
+    dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_DONTADDTORECENT;
+    if(!GetOpenFileNameW(&dialog))return;
+    // The modal dialog pumps messages. Discard the selection after navigation.
+    if(size_t(active)>=tabs.size()||!tabs[active].response||tabs[active].response->document!=doc)return;
+    size_t remaining=web::formLimit-4096;
+    for(auto& [key,entry]:doc->formFiles)if(key!=id)remaining-=std::min(remaining,entry.bytes.size());
+    web::FileSelection selected;
+    if(!readSelectedFile(path,remaining,selected)){
+        MessageBoxW(window,L"Cannot read the file or the form exceeds its 4 MiB limit.",L"NanoByte",MB_OK|MB_ICONWARNING);
+        return;
+    }
+    doc->formFiles.insert_or_assign(id,std::move(selected));
+    doc->invalidateLayout();
+    doc->dispatch(id,web::DomEventType::Input);
+    doc->dispatch(id,web::DomEventType::Change);
+    InvalidateRect(window,nullptr,FALSE);
+}
+}
 bool activateFormControl(int index){
     auto& tab=tabs[active];
     if(!tab.response)return false;
@@ -614,6 +705,10 @@ bool activateFormControl(int index){
     if(control.kind!=web::Kind::Open||(control.flags&web::Disabled))return false;
     const auto target=control.domNodeId;
     using E=web::DomEventType;
+    if(control.fileInput){
+        if(target&&doc->dispatch(target,E::Click))pickFile(GetParent(edit),doc,target);
+        return true;
+    }
     if(control.summaryElement){
         if(!doc->dispatch(target,E::Click))return true;
         for(int i=index-1;i>=0;--i){

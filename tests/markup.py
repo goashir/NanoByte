@@ -48,7 +48,21 @@ second = b'\xb3' + """ایت &#x1f680; &copy; 2026<br>بخش دوم صفحه
 class Site(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get('Content-Length', '0'))
-        payload = self.rfile.read(length).decode('ascii', errors='replace')
+        raw = self.rfile.read(length)
+        payload = raw.decode('ascii', errors='replace')
+        if self.path == '/upload':
+            from email.parser import BytesParser
+            from email.policy import default
+            header = self.headers.get("Content-Type", "").encode('ascii')
+            message = BytesParser(policy=default).parsebytes(b'Content-Type: '+header+b'\r\n\r\n'+raw)
+            parts = list(message.iter_parts())
+            valid = (message.get_content_type() == "multipart/form-data" and not message.defects
+                     and len(parts) == 2 and parts[0].get_param('name',header='content-disposition') == 'note'
+                     and parts[0].get_payload(decode=True) == 'سلام'.encode()
+                     and parts[1].get_filename() == 'fixture.bin'
+                     and parts[1].get_param('name',header='content-disposition') == 'asset'
+                     and parts[1].get_payload(decode=True) == b'ab\0cd\xff')
+            payload = 'upload-ok' if valid else 'upload-failed'
         body = ('<html><title>POST received</title><p>POST: ' + escape(payload) + '</p></html>').encode()
         self.send_response(200)
         self.send_header('Content-Type', 'text/html; charset=UTF-8')
@@ -142,6 +156,11 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<input type=hidden name=special value="*~ +&#10;line">'
                     '<input type=hidden name=fa value="سلام">'
                     '</form></html>').encode()
+        elif self.path == '/upload-form':
+            body = ('<form action=/upload method=post enctype=text/plain>'
+                    '<input name=note value="سلام">'
+                    '<input type=file name=asset required value="never-open.bin">'
+                    '<button type=submit formenctype=multipart/form-data>Send</button></form>').encode()
         elif self.path == '/logical':
             body = ('<style>'
                     '.sample {margin-inline:12px 26px;padding-inline-start:19px;'

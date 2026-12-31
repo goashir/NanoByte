@@ -65,6 +65,7 @@ struct Work {
     unsigned sheetSlots=0;
     std::shared_ptr<StylesheetBatch> batch;
     unsigned imageSlot=0;
+    web::FormEncoding encoding=web::FormEncoding::Url;
     std::wstring method=L"GET";
     std::string body;
     Work(std::weak_ptr<Page> owner={},std::wstring target={},bool privateMode=false,unsigned long long epoch=0,
@@ -218,7 +219,7 @@ bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool 
     session.reset();
     static_cast<Metadata&>(*this)={};
     error.clear();
-    if((method!=L"GET"&&method!=L"POST")||body.size()>65536){error=L"Unsupported request";return false;}
+    if((method!=L"GET"&&method!=L"POST")||body.size()>web::formLimit){error=L"Unsupported request";return false;}
     if(!split(url,u)){error=L"Invalid HTTP or HTTPS address";return false;}
     auto& s=service();
     {
@@ -259,7 +260,7 @@ bool imageMedia(std::wstring_view media){
 }
 bool sameOrigin(const std::wstring&,const std::wstring&);
 void receive(Page& page,const std::wstring& url,bool priv,unsigned long long generation,bool css=false,
-             const std::wstring& method=L"GET",std::string_view requestBody={}){
+             const std::wstring& method=L"GET",std::string_view requestBody={},web::FormEncoding formEncoding=web::FormEncoding::Url){
     auto& s=service();
     auto& ctx=s.contexts[priv];
     const bool cacheable=method==L"GET";
@@ -308,6 +309,17 @@ void receive(Page& page,const std::wstring& url,bool priv,unsigned long long gen
     auto requestHeaders=method==L"POST"?L"Content-Type: application/x-www-form-urlencoded\r\n":
         old.etag.empty()?(old.modified.empty()?L"":L"If-Modified-Since: "+old.modified+L"\r\n"):
         L"If-None-Match: "+old.etag+L"\r\n";
+    if(method==L"POST"&&formEncoding==web::FormEncoding::Plain)
+        requestHeaders=L"Content-Type: text/plain\r\n";
+    if(method==L"POST"&&formEncoding==web::FormEncoding::Multipart){
+        // Only a locally generated ASCII delimiter can become a header.
+        auto end=requestBody.find("\r\n");
+        auto boundary=requestBody.substr(0,end);
+        if(end!=34||!boundary.starts_with("--")||boundary.substr(2).find_first_not_of("0123456789abcdef")!=boundary.npos){
+            page.failed=true;page.title=L"Invalid form boundary";return;
+        }
+        requestHeaders=L"Content-Type: multipart/form-data; boundary="+std::wstring(boundary.begin()+2,boundary.end())+L"\r\n";
+    }
     if(page.bypassCache)requestHeaders+=L"Cache-Control: no-cache\r\nPragma: no-cache\r\n";
     if(!r.open(url,priv,requestHeaders,false,&generation,method,requestBody)){
         record(CacheResult::Miss);page.failed=true;page.title=r.error;return;
@@ -628,7 +640,7 @@ void run(std::stop_token stop){
                 continue;
             }
             try{
-                receive(*page,work.url,work.priv,work.generation,false,work.method,work.body);
+                receive(*page,work.url,work.priv,work.generation,false,work.method,work.body,work.encoding);
                 if(auto worker=page->worker.lock();worker&&!page->bytes.empty()&&
                    !worker->submit(page->bytes,page->url,page->mime,true)){
                     page->failed=true;page->title=L"Unable to deliver document";page->bytes.clear();
@@ -656,9 +668,9 @@ bool external(std::wstring url){
     return true;
 }
 std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker> worker,std::shared_ptr<TabCache> cache,
-                            std::wstring method,std::string body,bool bypassCache){
+                            std::wstring method,std::string body,bool bypassCache,web::FormEncoding encoding){
     if(!external(url))return {};
-    if((method!=L"GET"&&method!=L"POST")||body.size()>65536)return {};
+    if((method!=L"GET"&&method!=L"POST")||body.size()>web::formLimit)return {};
     if(url.find(L"://")==url.npos)url=L"https://"+url;
     if(auto pos=url.find(L'#');pos!=url.npos)url.resize(pos);
     // Match the request target and effective URL for bare origins.
@@ -679,6 +691,7 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker
     Work work{page,std::move(url),priv,page->generation};
     work.method=std::move(method);
     work.body=std::move(body);
+    work.encoding=encoding;
     enqueue(s,std::move(work));
     return page;
 }

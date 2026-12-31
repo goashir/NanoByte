@@ -127,6 +127,12 @@ void adoptDocument(net::Page& page,web::Document update){
                 }
             }
         }
+        for(auto& [node,selection]:old->formFiles){
+            auto found=controlItems.find(node);
+            if(found!=controlItems.end()&&update.items[found->second].fileInput)
+                update.formFiles.emplace(node,std::move(selection));
+        }
+        old->formFiles.clear();
         for(const auto& [node,value]:old->formValues)
             if(node&&valueNodes.contains(node))update.formValues.emplace(node,value);
         for(const auto& [select,option]:old->formSelections)
@@ -241,6 +247,8 @@ void startLoading(HWND w,bool bypassCache=false){
         const bool network=net::external(t.location);
         auto method=std::move(t.requestMethod);
         auto body=std::move(t.requestBody);
+        auto encoding=t.requestEncoding;
+        t.requestEncoding=web::FormEncoding::Url;
         t.requestMethod=L"GET";
         t.requestBody.clear();
         const float imageDensity=(dpi/96.f)*(t.zoom/100.f);
@@ -258,7 +266,7 @@ void startLoading(HWND w,bool bypassCache=false){
         }
         if(network){
             if(!t.cache)t.cache=std::make_shared<net::TabCache>();
-            t.response=net::fetch(t.location,t.privateMode,t.worker,t.cache,std::move(method),std::move(body),bypassCache);
+            t.response=net::fetch(t.location,t.privateMode,t.worker,t.cache,std::move(method),std::move(body),bypassCache,encoding);
         }
         t.load.request=t.worker;
         t.load.fraction=.04f;
@@ -504,8 +512,8 @@ std::wstring searchUrl(std::wstring q){
     }
     return urls[provider]+encoded(q);
 }
-void navigate(HWND w,std::wstring url,bool record,std::wstring method,std::string body){
-    if(url.empty()||url.size()>32767||(method!=L"GET"&&method!=L"POST")||body.size()>65536)return;
+void navigate(HWND w,std::wstring url,bool record,std::wstring method,std::string body,web::FormEncoding encoding){
+    if(url.empty()||url.size()>32767||(method!=L"GET"&&method!=L"POST")||body.size()>web::formLimit)return;
     auto& t=tabs[active];
     auto withoutFragment=[](const std::wstring& value){
         auto fragment=value.find(L'#');
@@ -548,6 +556,7 @@ void navigate(HWND w,std::wstring url,bool record,std::wstring method,std::strin
     t.address=url;
     t.requestMethod=std::move(method);
     t.requestBody=std::move(body);
+    t.requestEncoding=encoding;
     t.googleSearch=false;
     activate(w,active);
     SetFocus(w);

@@ -4,7 +4,7 @@
 
 std::wstring searchUrl(std::wstring);
 std::wstring encoded(std::wstring);
-void navigate(HWND,std::wstring,bool record=true,std::wstring method=L"GET",std::string body={});
+void navigate(HWND,std::wstring,bool record=true,std::wstring method=L"GET",std::string body={},web::FormEncoding encoding=web::FormEncoding::Url);
 void travel(HWND,bool);
 void reloadPage(HWND,bool bypassCache=false);
 void stopLoading(HWND);

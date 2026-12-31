@@ -28,6 +28,12 @@ void appendOptionText(lxb_dom_node_t* node,std::string& value,unsigned depth=0){
     }
     for(auto child=node->first_child;child;child=child->next)appendOptionText(child,value,depth+1);
 }
+FormEncoding formEncoding(Name value){
+    auto type=lower(value);
+    if(type=="multipart/form-data")return FormEncoding::Multipart;
+    if(type=="text/plain")return FormEncoding::Plain;
+    return FormEncoding::Url;
+}
 std::string optionLabel(lxb_dom_node_t* option){
     std::string raw,result;
     appendOptionText(option,raw);
@@ -183,6 +189,7 @@ struct Tree {
         item.formId=id;
         item.formAction={};
         item.formPost=lower(attr(element,"method"))=="post";
+        item.formEncoding=formEncoding(attr(element,"enctype"));
         item.formValid=true;
         item.flags&=~(FormNewContext|NoValidate);
         if(lxb_dom_element_has_attribute(element,bytes("novalidate"),10))item.flags|=NoValidate;
@@ -408,6 +415,7 @@ struct Tree {
         item.formId=parent.formId;
         item.formAction=parent.formAction;
         item.formPost=parent.formPost;
+        item.formEncoding=parent.formEncoding;
         item.formValid=parent.formValid;
         if(name=="form"){
             auto form=formNumbers.find(node);
@@ -426,7 +434,12 @@ struct Tree {
         Name inputValue{},inputPlaceholder{};
         if(name=="input"){
             const auto type=lower(attr(e,"type"));
-            if(type=="hidden")item.control=Control::Hidden;
+            if(type=="file"){
+                item.control=Control::Button;
+                item.fileInput=true;
+                item.flags|=HasValue;
+                item.value=writer.put(L"Choose file...");
+            }else if(type=="hidden")item.control=Control::Hidden;
             else if(type=="checkbox")item.control=Control::Checkbox;
             else if(type=="radio")item.control=Control::Radio;
             else if(type=="range"){
@@ -464,10 +477,10 @@ struct Tree {
                 item.stepValue=writer.put(wide(attr(e,"step")));
             }
             if(type=="password")item.flags|=Password;
-            inputValue=attr(e,"value");
+            if(!item.fileInput)inputValue=attr(e,"value");
             inputPlaceholder=attr(e,"placeholder");
             item.name=writer.put(wide(attr(e,"name")));
-            if(lxb_dom_element_has_attribute(e,bytes("value"),5)){
+            if(!item.fileInput&&lxb_dom_element_has_attribute(e,bytes("value"),5)){
                 item.flags|=HasValue;
                 item.value=writer.put(wide(inputValue));
             }
@@ -506,6 +519,8 @@ struct Tree {
                         if(item.formValid)item.formAction=writer.putUrl(target);
                     }
                 }
+                if(lxb_dom_element_has_attribute(e,bytes("formenctype"),11))
+                    item.formEncoding=formEncoding(attr(e,"formenctype"));
                 if(lxb_dom_element_has_attribute(e,bytes("formmethod"),10))
                     item.formPost=lower(attr(e,"formmethod"))=="post";
                 if(lxb_dom_element_has_attribute(e,bytes("formtarget"),10)){

@@ -23,7 +23,7 @@ int formControlAt(int x,int y){
            (control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
             control==web::Control::Text||control==web::Control::TextArea||
             control==web::Control::Range||
-            box.style->summaryElement||
+            box.style->summaryElement||box.style->fileInput||
             (control==web::Control::Button&&(box.style->flags&(web::Submit|web::Reset))))&&
            horizontal>=box.x&&horizontal<=box.x+box.width&&position>=box.y&&position<=box.y+box.height&&
            view.pointVisible(*doc,box.style->domNodeId,horizontal,position,false)&&
@@ -54,7 +54,7 @@ int formControlAt(int x,int y){
                 if(!associated)continue;
                 auto control=item.control;
                 if(item.flags&web::Disabled)return -1;
-                if(control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
+                if(item.fileInput||control==web::Control::Checkbox||control==web::Control::Radio||control==web::Control::Select||
                    control==web::Control::Text||control==web::Control::TextArea||
                    control==web::Control::Range||
                    (control==web::Control::Button&&(item.flags&(web::Submit|web::Reset))))return int(i);
@@ -147,7 +147,7 @@ bool keyboardFocusable(const web::Item& item){
     return item.control==web::Control::Text||item.control==web::Control::TextArea||
            item.control==web::Control::Checkbox||item.control==web::Control::Radio||
            item.control==web::Control::Select||item.control==web::Control::Range||
-           (item.control==web::Control::Button&&(item.flags&(web::Submit|web::Reset)));
+           item.fileInput||(item.control==web::Control::Button&&(item.flags&(web::Submit|web::Reset)));
 }
 bool sameRadioGroup(const web::Document& doc,unsigned a,unsigned b){
     if(a>=doc.items.size()||b>=doc.items.size())return false;
@@ -463,6 +463,7 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
         return true;
     }
     if((key==VK_RETURN||key==VK_SPACE)&&item.control==web::Control::Button){
+        if(item.fileInput)return activateFormControl(int(doc.focusedControl));
         if(item.flags&web::Submit)return submitForm(window,int(doc.focusedControl));
         if(item.flags&web::Reset)return resetForm(window,int(doc.focusedControl));
     }

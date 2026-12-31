@@ -274,6 +274,25 @@ if(options.starts_with(L"--markup=")){
     if(!submitted||responseText.find(L"POST: q=nanobyte") == std::wstring::npos||
        responseText.find(L"note=typed+first%0D%0Atyped+second")==std::wstring::npos||
        responseText.find(L"token=abc")==std::wstring::npos)return 160;
+    navigate(w,base+L"/upload-form");
+    auto upload=wait();
+    if(!upload)return 233;
+    int send=-1;
+    web::DomNodeId fileNode=0;
+    for(size_t n=0;n<upload->items.size();++n){
+        const auto& item=upload->items[n];
+        if(item.kind!=web::Kind::Open)continue;
+        if(item.fileInput){
+            if(item.formEncoding!=web::FormEncoding::Plain||upload->read(item.value)!=L"Choose file...")return 234;
+            fileNode=item.domNodeId;
+        }
+        if(item.flags&web::Submit)send=int(n);
+    }
+    if(!fileNode||send<0||upload->items[send].formEncoding!=web::FormEncoding::Multipart)return 235;
+    upload->formFiles[fileNode]={L"fixture.bin",std::string("ab\0cd\xff",6)};
+    if(!submitForm(w,send))return 236;
+    auto uploaded=wait();
+    if(!uploaded||text(*uploaded).find(L"upload-ok")==std::wstring::npos)return 237;
     navigate(w,base+L"/lists");
     auto listed=wait();
     if(!listed)return 143;

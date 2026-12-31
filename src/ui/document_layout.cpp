@@ -329,6 +329,10 @@ public:
 } // namespace
 
 std::wstring displayText(const Document& doc,const Item& item){
+    if(item.fileInput){
+        auto file=doc.formFiles.find(item.domNodeId);
+        if(file!=doc.formFiles.end())return file->second.name;
+    }
     auto value=doc.read(item.text);
     std::wstring result;
     if(item.control==Control::Select&&!(item.flags&SelectOption)){

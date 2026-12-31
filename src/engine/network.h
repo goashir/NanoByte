@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "dns.h"
 #include "budget.h"
+#include "form_data.h"
 #include "cachelog.h"
 #include <array>
 #include <atomic>
@@ -111,7 +112,7 @@ void configure(bool,const std::wstring&);
 void clear(bool priv);
 void shutdown();
 std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker={},std::shared_ptr<TabCache> cache={},
-                            std::wstring method=L"GET",std::string body={},bool bypassCache=false);
+                            std::wstring method=L"GET",std::string body={},bool bypassCache=false,web::FormEncoding encoding=web::FormEncoding::Url);
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
 void requestImages(const std::shared_ptr<Page>&,bool,const std::vector<unsigned>&,bool includeLazy=false);
 void updateFonts(const std::shared_ptr<Page>&,bool);
