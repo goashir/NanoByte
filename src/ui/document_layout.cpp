@@ -42,12 +42,12 @@ struct TableTracks {
     struct Cell {unsigned column=0;size_t lastRow=0;};
     std::vector<unsigned> columns;
     std::vector<Cell> cells;
-    std::unordered_map<size_t,std::vector<size_t>> firstRows;
+    std::unordered_map<size_t,std::vector<size_t>> firstRows,columnHints;
 };
 
 TableTracks planTableTracks(const Document& doc){
     struct Row {size_t item;DomNodeId group;std::vector<size_t> cells;};
-    struct TablePlan {size_t item;std::vector<Row> rows;};
+    struct TablePlan {size_t item;std::vector<Row> rows;std::vector<size_t> columns;};
     constexpr size_t noScope=std::numeric_limits<size_t>::max();
     struct Scope {size_t table=noScope,row=noScope;};
     std::vector<Scope> stack(1);
@@ -62,7 +62,7 @@ TableTracks planTableTracks(const Document& doc){
             auto scope=stack.back();
             if(item.flags&Table){
                 scope={tables.size(),noScope};
-                tables.push_back({i,{}});
+                tables.push_back({i,{},{}});
             }else if(scope.table!=noScope){
                 auto& rows=tables[scope.table].rows;
                 if(item.flags&TableRow){
@@ -74,7 +74,8 @@ TableTracks planTableTracks(const Document& doc){
                 }
             }
             stack.push_back(scope);
-        }
+        }else if(item.kind==Kind::TableColumn&&stack.back().table!=noScope)
+            tables[stack.back().table].columns.push_back(i);
     }
     TableTracks result;
     result.columns.resize(doc.items.size());
@@ -82,6 +83,7 @@ TableTracks planTableTracks(const Document& doc){
     for(auto& table:tables){
         const auto& rows=table.rows;
         auto& columns=result.columns[table.item];
+        for(auto index:table.columns)columns+=doc.items[index].columnSpan;
         for(size_t first=0;first<rows.size();){
             size_t end=first+1;
             while(end<rows.size()&&rows[end].group==rows[first].group)++end;
@@ -110,6 +112,8 @@ TableTracks planTableTracks(const Document& doc){
         }
         if(!rows.empty()&&doc.items[table.item].fixedTableLayout)
             result.firstRows.emplace(table.item,std::move(table.rows.front().cells));
+        if(!table.columns.empty()&&doc.items[table.item].fixedTableLayout)
+            result.columnHints.emplace(table.item,std::move(table.columns));
     }
     return result;
 }
@@ -1355,7 +1359,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     for(size_t index=0;index<doc.items.size();++index){
         const auto& s=doc.items[index];
         if(stack.back().style&&!independentItem(s))blocks[stack.back().box].reusable=false;
-        if(!disclosure.visit(s))continue;
+        if(!disclosure.visit(s)||s.kind==Kind::TableColumn)continue;
         const bool imageElement=s.image.length||s.imageAlt.length;
         if(s.kind==Kind::Image){
             if(used>=charLimit)break;
@@ -1593,12 +1597,26 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         }
         if((s.flags&Table)&&tracks&&s.fixedTableLayout&&s.width.unit!=SizeUnit::Auto){
             const auto first=tableTracks.firstRows.find(index);
-            if(first!=tableTracks.firstRows.end()){
+            const auto columnHints=tableTracks.columnHints.find(index);
+            if(first!=tableTracks.firstRows.end()||columnHints!=tableTracks.columnHints.end()){
                 const float trackWidth=std::max(0.f,frame.width-frame.columnSpacing*(tracks+1));
                 std::vector<float> widths(tracks,-1.f);
                 float specified=0;
                 unsigned assigned=0;
-                for(auto cellIndex:first->second){
+                if(columnHints!=tableTracks.columnHints.end()){
+                    unsigned start=0;
+                    for(auto columnIndex:columnHints->second){
+                        const auto& column=doc.items[columnIndex];
+                        const float hint=resolve(column.width,trackWidth,width,viewportHeight,-1.f);
+                        if(hint>=0){
+                            std::fill_n(widths.begin()+start,column.columnSpan,hint);
+                            specified+=hint*column.columnSpan;
+                            assigned+=column.columnSpan;
+                        }
+                        start+=column.columnSpan;
+                    }
+                }
+                if(first!=tableTracks.firstRows.end())for(auto cellIndex:first->second){
                     const auto& cell=doc.items[cellIndex];
                     const float hint=resolve(cell.width,frame.width,width,viewportHeight,-1.f);
                     if(hint<0)continue;
@@ -1606,10 +1624,19 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     if(!(cell.flags&BorderBox))outer+=2*cell.border+
                         resolve(cell.padding[1],frame.width,width,viewportHeight,0.f)+
                         resolve(cell.padding[3],frame.width,width,viewportHeight,0.f);
-                    const auto start=tableTracks.cells[cellIndex].column;
-                    std::fill_n(widths.begin()+start,cell.columnSpan,outer/cell.columnSpan);
-                    specified+=outer;
-                    assigned+=cell.columnSpan;
+                    const auto start=tableTracks.cells[cellIndex].column,end=start+cell.columnSpan;
+                    unsigned unset=0;
+                    float remaining=outer-frame.columnSpacing*(cell.columnSpan-1);
+                    for(unsigned column=start;column<end;++column){
+                        if(widths[column]<0)++unset;
+                        else remaining-=widths[column];
+                    }
+                    if(!unset)continue;
+                    remaining=std::max(0.f,remaining);
+                    for(unsigned column=start;column<end;++column)
+                        if(widths[column]<0)widths[column]=remaining/unset;
+                    specified+=remaining;
+                    assigned+=unset;
                 }
                 const float extra=std::max(0.f,trackWidth-specified)/std::max(1u,tracks-assigned);
                 const float ratio=specified>trackWidth&&specified>0?trackWidth/specified:1.f;

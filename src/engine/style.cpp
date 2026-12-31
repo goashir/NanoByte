@@ -659,6 +659,17 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.width=dimension("width");
         item.height=dimension("height");
     }
+    if(tag=="col"||tag=="colgroup"){
+        auto raw=trim(attr(e,"width"));
+        const bool percentage=raw.ends_with('%');
+        if(percentage)raw.remove_suffix(1);
+        if(!raw.empty()){
+            unsigned value=0;
+            const auto parsed=std::from_chars(raw.data(),raw.data()+raw.size(),value);
+            if(parsed.ec==std::errc{}&&parsed.ptr==raw.data()+raw.size()&&value<=8192)
+                item.width={float(value),percentage?SizeUnit::Percent:SizeUnit::Pixels};
+        }
+    }
     item.listStyle=parent.listStyle;
     item.listMarkerInside=parent.listMarkerInside;
     item.listStyleImage=parent.listStyleImage;

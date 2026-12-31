@@ -32,7 +32,7 @@ struct DomMutation {
     DomNodeId node=0,oldParent=0,newParent=0,oldPreviousSibling=0,newPreviousSibling=0;
     unsigned subtreeSize=0;
 };
-enum class Kind : unsigned { Open,Close,Text,Break,Image };
+enum class Kind : unsigned { Open,Close,Text,Break,Image,TableColumn };
 enum class Control : unsigned { None,Text,Checkbox,Radio,TextArea,Select,Button,Hidden,Range };
 enum class TextType : unsigned { Plain,Email,Url,Number,Search };
 enum class ObjectFit : unsigned { Fill,Contain,Cover };

@@ -339,6 +339,24 @@ struct Tree {
         auto& item=style.item;
         item.domNodeId=domId(node);
         item.parentDomNodeId=domParentId(node);
+        if(name=="col"||name=="colgroup"){
+            item.kind=Kind::TableColumn;
+            item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"span"),1),1LL,64LL));
+            if(name=="colgroup"){
+                bool hasColumns=false;
+                for(auto child=node->first_child;child&&!m.limited;child=child->next){
+                    if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="col"){
+                        hasColumns=true;
+                        walk(child,item,depth+1,list);
+                    }
+                }
+                if(hasColumns)return;
+            }else if(item.width.unit==SizeUnit::Auto&&parent.kind==Kind::TableColumn){
+                item.width=parent.width;
+            }
+            writer.emit(item);
+            return;
+        }
         item.textSelectable=item.userSelect==UserSelect::Auto?parent.textSelectable:item.userSelect!=UserSelect::None;
         if(item.userSelect==UserSelect::Auto)item.selectionGroup=parent.selectionGroup;
         else if(item.userSelect==UserSelect::All)
