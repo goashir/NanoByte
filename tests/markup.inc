@@ -298,7 +298,10 @@ if(options.starts_with(L"--markup=")){
             if(run==L"OuterLink")outer=item.domNodeId&&item.link.length;
             if(run==L"ScriptText")return 250;
         }
-        if(!child||!outer)return 251;
+        auto visibleText=text(*framed);
+        if(!child||!outer||visibleText.find(L"A+B")==visibleText.npos||
+           visibleText.find(L"Encoded")==visibleText.npos||visibleText.find(L"Ignored")!=visibleText.npos||
+           visibleText.find(L"ShouldNotRender")!=visibleText.npos||visibleText.find(L"WrongMime")!=visibleText.npos)return 251;
     }
     navigate(w,base+L"/colors");
     {

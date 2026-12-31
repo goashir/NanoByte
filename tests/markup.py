@@ -313,6 +313,11 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<p><a id=inner href=/ignored>ChildLink</a></p>'
                     b'<form action=/ignored><input name=q value=child></form>'
                     b'<img src=/ignored.jpg><script>ScriptText</script>"></iframe>'
+                    b'<iframe src="data:text/html;charset=UTF-8,%3Cp%3EA+B%3C/p%3E#Ignored"></iframe>'
+                    b'<iframe src="data:text/html;base64,PGI%2BRW5jb2RlZDwvYj4="></iframe>'
+                    b'<iframe srcdoc="" src="data:text/html,ShouldNotRender"></iframe>'
+                    b'<iframe src="data:text/html;base64,invalid!"></iframe>'
+                    b'<iframe src="data:text/plain,WrongMime"></iframe>'
                     b'<a href=/sizing>OuterLink</a>')
         elif self.path == '/colors':
             body = (b'<form method=post action="/submit"><input type=color name=c value="#AB35Fe">'

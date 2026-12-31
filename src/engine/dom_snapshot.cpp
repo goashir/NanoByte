@@ -1,6 +1,7 @@
 #include <chrono>
 #include <unordered_set>
 #include "markup_urls.h"
+#include "frame_data.h"
 #include "html_time.h"
 #include "html_color.h"
 #include "inline_svg.h"
@@ -770,7 +771,10 @@ struct Tree {
             }
         }
         if(name=="iframe"){
-            staticFrame(attr(e,"srcdoc"),item);
+            if(lxb_dom_element_has_attribute(e,bytes("srcdoc"),6))
+                staticFrame(attr(e,"srcdoc"),item);
+            else if(frameCount<16&&frameBytes)
+                staticFrame(frameData(attr(e,"src"),frameBytes),item);
         }else if(name=="select"){
             std::vector<std::pair<lxb_dom_node_t*,bool>> options;
             for(auto child=node->first_child;child;child=child->next){
