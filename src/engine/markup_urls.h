@@ -20,15 +20,21 @@ struct Urls {
         lxb_url_parser_clean(&parser);
         return lxb_url_parse(&parser,from,bytes(ref),ref.size());
     }
-    std::wstring target(Name ref,bool root=false){
-        auto url=resolve(ref,root?origin:base);
+    void setBase(Name href){
+        if(auto resolved=resolve(href,origin)){
+            if(resolved->scheme.type==LXB_URL_SCHEMEL_TYPE_HTTP||resolved->scheme.type==LXB_URL_SCHEMEL_TYPE_HTTPS)
+                base=resolved;
+        }
+    }
+    std::wstring target(Name ref,bool root=false,bool emptyHref=false){
+        auto url=ref.empty()&&emptyHref?base:resolve(ref,root?origin:base);
         if(!url)return {};
         std::string result;
         auto append=[](const lxb_char_t* p,size_t n,void* context)->lxb_status_t{
             static_cast<std::string*>(context)->append(str(p,n));
             return LXB_STATUS_OK;
         };
-        lxb_url_serialize(url,append,&result,false);
+        lxb_url_serialize(url,append,&result,ref.empty()&&emptyHref);
         if(result.size()>4096||(!result.starts_with("https://")&&!result.starts_with("http://")))return {};
         return wide(result);
     }

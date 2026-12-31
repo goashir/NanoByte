@@ -842,7 +842,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         if(tag=="sub")item.inlineAlign=InlineAlign::Sub;
         if(tag=="sup")item.inlineAlign=InlineAlign::Super;
     }
-    if(tag=="a"&&!attr(e,"href").empty()){item.color=0xff255ec4;item.flags|=Underline;}
+    if(tag=="a"&&lxb_dom_element_has_attribute(e,bytes("href"),4)){item.color=0xff255ec4;item.flags|=Underline;}
     if(tag=="hr"){item.border=1;item.borderColor=0xffbbbbbb;}
     auto rules=orderedDeclarations(writer,e);
     // Resolve direction before applying logical properties in cascade order.

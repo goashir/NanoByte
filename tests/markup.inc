@@ -307,6 +307,23 @@ if(options.starts_with(L"--markup=")){
         for(int x=20;x<width;x+=6)
             if(documentLink(x,y)==base+L"/sizing"){cellLink=true;break;}
     if(!cellLink)return 148;
+    navigate(w,base+L"/base-links");
+    {
+        auto links=wait();
+        if(!links)return 232;
+        unsigned checked=0;
+        for(auto& item:links->items){
+            if(item.kind==web::Kind::Text){
+                auto text=links->read(item.text);
+                if(text==L"Empty"&&links->read(item.link)==base+L"/section/"&&(item.flags&web::LinkNewContext))checked|=1;
+                if(text==L"Self"&&links->read(item.link)==base+L"/section/page"&&!(item.flags&web::LinkNewContext))checked|=2;
+                if(text==L"Missing"&&!item.link.length)checked|=4;
+            }
+            if(item.kind==web::Kind::Open&&item.control==web::Control::Button&&
+               links->read(item.formAction)==base+L"/section/send")checked|=(item.flags&web::FormNewContext)?8:16;
+        }
+        if(checked!=31)return 233;
+    }
     navigate(w,base+L"/temporal");
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);

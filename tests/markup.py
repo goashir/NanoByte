@@ -161,6 +161,10 @@ class Site(http.server.BaseHTTPRequestHandler):
                     '<li value=9>نهم<li>دهم</ol>'
                     '<ol reversed type=A dir=ltr><li>First<li>Second</ol>'
                     '<ol reversed dir=ltr><li>Two<li>One</ol>').encode()
+        elif self.path == '/base-links':
+            body = (b'<base target=_blank><base href="/section/#fragment"><base href="/ignored/">'
+                    b'<a href="">Empty</a><a href=page target=_self>Self</a><a>Missing</a>'
+                    b'<form action=send><button>Default</button><button formtarget=_self>Override</button></form>')
         elif self.path == '/temporal':
             body = (b'<form method=post action="/submit">'
                     b'<input name=d type=date min=2024-02-27 max=2024-03-02 step=2 value=2024-02-29 required>'

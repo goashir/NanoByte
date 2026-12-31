@@ -145,8 +145,10 @@ struct Parser::State {
         auto head=lxb_dom_interface_node(doc->head);
         for(auto node=head->first_child;node;node=node->next){
             if(node->local_name!=LXB_TAG_BASE)continue;
-            auto href=attr(lxb_dom_interface_element(node),"href");
-            if(auto base=urls.resolve(href,urls.origin)){urls.base=base;break;}
+            auto element=lxb_dom_interface_element(node);
+            if(!lxb_dom_element_has_attribute(element,bytes("href"),4))continue;
+            urls.setBase(attr(element,"href"));
+            break;
         }
         size_t index=0;
         auto root=lxb_dom_interface_node(doc);

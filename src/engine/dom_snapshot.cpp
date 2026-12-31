@@ -74,7 +74,7 @@ struct Tree {
     MediaViewport viewport;
     size_t svgRemaining=96u<<10;
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
-    bool space=false,atStart=true,baseFound=false;
+    bool space=false,atStart=true,baseFound=false,targetFound=false,defaultBlank=false;
     Name icon;
     unsigned nodes=0,forms=0,implicitLabels=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
@@ -170,6 +170,17 @@ struct Tree {
         if(node->type==LXB_DOM_NODE_TYPE_ELEMENT){
             auto element=lxb_dom_interface_element(node);
             auto name=tag(element);
+            if(name=="base"&&node->ns==LXB_NS_HTML){
+                if(!baseFound&&lxb_dom_element_has_attribute(element,bytes("href"),4)){
+                    baseFound=true;
+                    urls.setBase(attr(element,"href"));
+                }
+                if(!targetFound&&lxb_dom_element_has_attribute(element,bytes("target"),6)){
+                    targetFound=true;
+                    auto target=attr(element,"target");
+                    defaultBlank=blankTarget(target)||target.find_first_of("\t\r\n<")!=Name::npos;
+                }
+            }
             if(name=="head"||name=="script"||name=="style"||name=="template"||
                name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")
                 childFormsAllowed=false;
@@ -187,6 +198,10 @@ struct Tree {
         }
         return nodeId;
     }
+    bool opensNewContext(Element* element)const{
+        return lxb_dom_element_has_attribute(element,bytes("target"),6)?
+            blankTarget(attr(element,"target")):defaultBlank;
+    }
     void bindForm(Item& item,lxb_dom_node_t* node,unsigned id){
         auto element=lxb_dom_interface_element(node);
         item.formId=id;
@@ -196,7 +211,7 @@ struct Tree {
         item.formValid=true;
         item.flags&=~(FormNewContext|NoValidate);
         if(lxb_dom_element_has_attribute(element,bytes("novalidate"),10))item.flags|=NoValidate;
-        if(blankTarget(attr(element,"target")))item.flags|=FormNewContext;
+        if(opensNewContext(element))item.flags|=FormNewContext;
         auto action=attr(element,"action");
         if(!action.empty()){
             auto target=urls.target(action);
@@ -337,9 +352,6 @@ struct Tree {
         if(node->type!=LXB_DOM_NODE_TYPE_ELEMENT)return;
         auto e=lxb_dom_interface_element(node);
         auto name=tag(e);
-        if(name=="base"&&!baseFound){
-            if(auto url=urls.resolve(attr(e,"href"),urls.origin)){urls.base=url;baseFound=true;}
-        }
         if(name=="link"&&icon.empty()&&relContains(e,"icon"))icon=attr(e,"href");
         if(name=="head"){
             for(auto child=node->first_child;child;child=child->next){
@@ -592,14 +604,16 @@ struct Tree {
             item.markerInk=presentation.style.color;
         }
         if(name=="a"){
-            item.link=writer.putUrl(urls.target(attr(e,"href")));
+            if(lxb_dom_element_has_attribute(e,bytes("href"),4))
+                item.link=writer.putUrl(urls.target(attr(e,"href"),false,true));
+            else item.link={};
             item.linkId=item.link.length?item.domNodeId:0;
             auto anchorName=attr(e,"name");
             if(!anchorName.empty()){
                 item.name=writer.put(wide(anchorName));
                 item.namedAnchor=true;
             }
-            if(blankTarget(attr(e,"target")))item.flags|=LinkNewContext;
+            if(item.link.length&&opensNewContext(e))item.flags|=LinkNewContext;
         }
         if(name=="svg"){
             if(!svgRemaining||node->ns!=LXB_NS_SVG)return;
