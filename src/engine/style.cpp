@@ -704,19 +704,32 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.flags|=Center;
         item.margin[2]=4;
     }
-    if(tag=="input"||tag=="textarea"||tag=="select"||tag=="button"){
+    const bool formBox=tag=="input"||tag=="textarea"||tag=="select"||tag=="button";
+    if(formBox){
+        item.inlineBlock=true;
+        item.size=13;
+        auto countAttribute=[&](Name key,unsigned fallback){
+            auto raw=trim(attr(e,key));
+            if(raw.empty())return fallback;
+            unsigned n=0;
+            auto [end,error]=std::from_chars(raw.data(),raw.data()+raw.size(),n);
+            return error==std::errc{}&&end==raw.data()+raw.size()&&n?std::min(n,512u):fallback;
+        };
         item.flags|=BorderBox;
         item.border=1;
         item.borderColor=0xff85828a;
         item.background=0xfffaf9fc;
-        std::fill_n(item.padding,4,5);
-        item.width={tag=="textarea"?320.f:220.f,SizeUnit::Pixels};
-        item.height={tag=="textarea"?84.f:32.f,SizeUnit::Pixels};
+        std::fill_n(item.padding,4,2);
+        const bool multi=tag=="textarea";
+        const float fieldWidth=multi?countAttribute("cols",20)*7.5f+6:
+            tag=="select"?72.f:countAttribute("size",20)*8.f+6;
+        item.width={fieldWidth,SizeUnit::Pixels};
+        item.height={multi?countAttribute("rows",2)*17.f+6:23.f,SizeUnit::Pixels};
         if(tag=="input"){
             const auto type=lower(attr(e,"type"));
             if(type=="checkbox"||type=="radio"){
-                item.width={18,SizeUnit::Pixels};
-                item.height={18,SizeUnit::Pixels};
+                item.width={14,SizeUnit::Pixels};
+                item.height={14,SizeUnit::Pixels};
                 std::fill_n(item.padding,4,0);
             }else if(type=="range"){
                 item.width={180,SizeUnit::Pixels};
@@ -727,14 +740,14 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             }else if(type=="button"||type=="submit"||type=="reset"){
                 item.flags&=~(Left|Right|AlignEnd);
                 item.flags|=Center|Bold;
-                item.width={100,SizeUnit::Pixels};
+                item.width={64,SizeUnit::Pixels};
                 item.background=0xffeeeaf4;
             }
         }
         if(tag=="button"){
             item.flags&=~(Left|Right|AlignEnd);
             item.flags|=Center|Bold;
-            item.width={100,SizeUnit::Pixels};
+            item.width={64,SizeUnit::Pixels};
             item.background=0xffeeeaf4;
         }
     }
@@ -810,7 +823,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 else if(value=="table-cell")item.flags|=TableCell;
                 else if(value=="inherit")item.flags|=parent.flags&tableRoles;
             }
-            item.inlineBlock=value=="inline-block"||value=="inline-table"||(value=="inherit"&&parent.inlineBlock);
+            item.inlineBlock=(formBox&&value=="inline")||value=="inline-block"||value=="inline-table"||(value=="inherit"&&parent.inlineBlock);
             item.grid.container=value=="grid"||value=="inline-grid"||
                 (value=="inherit"&&parent.grid.container);
             item.grid.inlineContainer=value=="inline-grid"||(value=="inherit"&&parent.grid.inlineContainer);

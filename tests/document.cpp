@@ -30,17 +30,24 @@ bool checkFormControls(const web::Document& doc){
     std::vector<const web::Box*> controls;
     for(const auto& box:layout.boxes)if(box.style->control!=web::Control::None)controls.push_back(&box);
     if(controls.size()!=9)return false;
+    // Inline controls wrap at the line boundary, and textarea baselines are
+    // independent of the current text and selection.
+    web::Layout wide;
+    wide.build(doc,960,600,1,nullptr);
+    std::vector<const web::Box*> areas;
+    for(const auto& box:wide.boxes)if(box.style->control==web::Control::TextArea)areas.push_back(&box);
+    if(areas.size()!=2||areas[0]->y!=areas[1]->y||areas[0]->x>=areas[1]->x)return false;
     auto hasText=[&](std::wstring_view value){
         return std::any_of(doc.items.begin(),doc.items.end(),[&](const auto& item){
             return item.kind==web::Kind::Text&&!(item.flags&web::SelectOption)&&doc.read(item.text)==value;
         });
     };
-    return controls[0]->style->control==web::Control::Text&&controls[0]->width==220&&hasText(L"nanobyte")&&
+    return controls[0]->style->control==web::Control::Text&&controls[0]->width==166&&controls[1]->x>=controls[0]->x+controls[0]->width&&controls[0]->y==controls[1]->y&&hasText(L"nanobyte")&&
            controls[1]->style->control==web::Control::Text&&hasText(L"••••••")&&!hasText(L"secret")&&
-           controls[2]->style->control==web::Control::Checkbox&&(controls[2]->style->flags&web::Checked)&&controls[2]->width==18&&
+           controls[2]->style->control==web::Control::Checkbox&&(controls[2]->style->flags&web::Checked)&&controls[2]->width==14&&
            controls[3]->style->control==web::Control::Radio&&(controls[3]->style->flags&web::Checked)&&
            controls[4]->style->control==web::Control::Radio&&!(controls[4]->style->flags&web::Checked)&&
-           controls[5]->style->control==web::Control::TextArea&&controls[5]->width==320&&hasText(L"first line\nsecond line")&&
+           controls[5]->style->control==web::Control::TextArea&&controls[5]->width==156&&controls[5]->height==40&&hasText(L"first line\nsecond line")&&
            controls[6]->style->control==web::Control::Select&&hasText(L"Blue")&&!hasText(L"Red")&&
            controls[7]->style->control==web::Control::Button&&hasText(L"Send")&&
            controls[8]->style->control==web::Control::TextArea;
@@ -233,7 +240,7 @@ bool checkFormTextareaRendered(const web::Document& doc){
         if(value==doc.formValues.end())return false;
         std::wstring rendered;
         for(const auto& line:doc.layout->lines)for(const auto& run:line.runs)
-            if(run.item->controlId==item.controlId)
+            if(!run.object()&&run.item->controlId==item.controlId)
                 rendered.append(line.text,run.range.startPosition,run.range.length);
         if(rendered!=value->second)return false;
         ++checked;

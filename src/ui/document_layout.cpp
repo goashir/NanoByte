@@ -1377,7 +1377,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             run.objectWidth=std::max(0.f,box.width+flow.margin[1]+flow.margin[3]);
             run.objectHeight=std::max(0.f,box.height+flow.margin[0]+flow.margin[2]);
             float baseline=box.height+flow.margin[2];
-            if(block.firstLine<block.endLine&&!lines[block.firstLine].lineBoxes.empty())
+            if(box.style->control!=Control::TextArea&&block.firstLine<block.endLine&&
+               !lines[block.firstLine].lineBoxes.empty())
                 baseline=lines[block.firstLine].y-box.y+lines[block.firstLine].lineBoxes.front().baseline;
             run.baseline=flow.margin[0]+baseline;
             run.inlineBox=frame.box;
