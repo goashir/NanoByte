@@ -1,5 +1,6 @@
 #include "markup_urls.h"
 #include "css_imports.h"
+#include "script.h"
 #include <lexbor/dom/interface.h>
 #include <lexbor/html/encoding.h>
 #include <lexbor/encoding/encoding.h>
@@ -69,6 +70,9 @@ struct Parser::State {
     SheetInputs sheetInputs;
     std::unordered_map<const lxb_dom_node_t*,std::uint32_t> domIds;
     std::uint32_t nextDomId=1;
+#ifdef BROWSER_SMOKE_TEST
+    std::unique_ptr<ScriptLoop> loop;
+#endif
     struct SheetLink {
         size_t index;
         std::wstring href;
@@ -88,6 +92,9 @@ struct Parser::State {
         html=mime.substr(0,mime.find_first_of("; \t"))=="text/html";
     }
     ~State(){
+#ifdef BROWSER_SMOKE_TEST
+        loop.reset();
+#endif
         if(doc){lxb_style_destroy(doc);lxb_html_document_destroy(doc);}
     }
     void discover(){
@@ -256,8 +263,7 @@ struct Parser::State {
             if(doc){
 #ifdef BROWSER_SMOKE_TEST
                 if(url=="about:nanobyte-script-test"){
-                    extern void runFixtureScript(lxb_html_document_t*);
-                    runFixtureScript(doc);
+                    loop=runFixtureScript(doc,domIds);
                 }
 #endif
                 discover();
@@ -270,6 +276,17 @@ struct Parser::State {
 Parser::Parser(std::wstring_view url,std::wstring_view mime,float density,float viewportWidth,float viewportHeight):
     state(std::make_unique<State>(url,mime,density,viewportWidth,viewportHeight)){}
 Parser::~Parser()=default;
+#ifdef BROWSER_SMOKE_TEST
+unsigned Parser::taskDelay() const{
+    return state->loop&&state->complete?state->loop->delay():INFINITE;
+}
+bool Parser::runTask(){
+    if(!state->loop||!state->complete)return false;
+    bool changed=state->loop->runTask();
+    if(state->loop->delay()==INFINITE)state->loop.reset();
+    return changed;
+}
+#endif
 bool Parser::feed(std::string_view chunk,bool last){return state->feed(chunk,last);}
 void Parser::apply(const Sheets& sheets){if(!state->links.empty())state->cascade(sheets);}
 void Parser::setViewport(float density,float viewportWidth,float viewportHeight){

@@ -439,6 +439,10 @@ public:
     void apply(const Sheets&);
     void setViewport(float density,float viewportWidth,float viewportHeight);
     void snapshot(Packet& output);
+#ifdef BROWSER_SMOKE_TEST
+    unsigned taskDelay() const;
+    bool runTask();
+#endif
 };
 bool decodeIcon(const char*,unsigned,std::uint32_t*);
 bool decodeImage(const char*,unsigned,ImageData&);

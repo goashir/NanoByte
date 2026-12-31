@@ -48,6 +48,45 @@ if(options.starts_with(L"--markup=")){
     if(!scriptCase(L"https://example.invalid/",script,L"initial"))return 227;
     if(!scriptCase(fixture,"while(true){}",L"initial"))return 228;
     if(!scriptCase(fixture,"throw Error()",L"initial"))return 229;
+    {
+        auto worker=web::launch(778,fixture,true);
+        constexpr auto html=R"HTML(<p id=msg>before</p><script id=fixture>
+            const el=document.getElementById("msg");
+            clearTimeout(setTimeout(()=>el.textContent="canceled",0));
+            setTimeout(()=>{throw Error("independent task")},0);
+            setTimeout((suffix)=>{
+                el.textContent+=suffix;
+                Promise.resolve().then(()=>el.textContent+="2");
+                setTimeout(()=>el.textContent+="3",15);
+            },10,"1");
+        </script>)HTML";
+        if(!worker||!worker->submit(html,fixture,L"text/html",true))return 238;
+        auto& current=tabs[active];
+        auto savedWorker=std::move(current.worker);
+        auto savedPage=std::move(current.response);
+        current.worker=worker;
+        current.response=std::make_shared<net::Page>();
+        current.response->document=std::make_shared<web::Document>();
+        web::DomNodeId parent=0,lastText=0;
+        for(auto expected:{L"before",L"before12",L"before123"}){
+            auto previous=current.response->document;
+            for(int i=0;i<400&&worker->alive()&&current.response->document==previous;++i){
+                maintainEngines(w);
+                Sleep(5);
+            }
+            auto updated=current.response->document;
+            if(updated==previous||!updated->meta.complete||text(*updated)!=expected)return 239;
+            auto run=std::find_if(updated->items.begin(),updated->items.end(),[](auto& item){
+                return item.kind==web::Kind::Text&&item.text.length;
+            });
+            if(run==updated->items.end()||!run->parentDomNodeId||!run->domNodeId)return 240;
+            if(parent&&(run->parentDomNodeId!=parent||run->domNodeId==lastText||updated->domMutations.empty()))return 241;
+            parent=run->parentDomNodeId;
+            lastText=run->domNodeId;
+        }
+        current.response=std::move(savedPage);
+        current.worker=std::move(savedWorker);
+    }
     navigate(w,base+L"/start");
     auto partial=wait(false);
     if(!partial||partial->title!=L"آزمایش & NanoByte"||text(*partial).find(L"سلام")==std::wstring::npos)return 101;

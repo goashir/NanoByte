@@ -5,7 +5,7 @@
 NanoByte is a lightweight native Windows browser prototype written in C++20.
 This development build fetches HTTP and HTTPS documents and renders a subset of HTML and CSS. Opening or restoring a web address can request images and stylesheets from other sites as well as the page and its same-origin favicon. JavaScript and device access remain unavailable to websites.
 
-Test builds link QuickJS-NG 0.18.0 without its OS or file modules. Only the synthetic about:nanobyte-script-test document runs a designated inline fixture in the tab worker after HTML parsing and before style resolution. Each invocation gets a fresh runtime with an 8 MiB JS heap, a 256 KiB stack limit, a 200 ms interrupt deadline and up to 1024 pending jobs. These are experimental test limits. Normal navigation and release builds do not run page scripts.
+Test builds link QuickJS-NG 0.18.0 without its OS or file modules. Only the synthetic about:nanobyte-script-test document runs a designated inline fixture in the tab worker after HTML parsing and before style resolution. Each invocation gets a fresh runtime with an 8 MiB JS heap, a 256 KiB stack limit, a 200 ms interrupt deadline per task and up to 1024 microtasks per checkpoint. The worker wakes for timers without polling, with at most 128 outstanding timeouts and 512 registrations per fixture. These are experimental test limits. Normal navigation and release builds do not run page scripts.
 
 ## See NanoByte in action
 

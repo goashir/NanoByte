@@ -1,5 +1,6 @@
 #ifdef BROWSER_SMOKE_TEST
-#include "markup.h"
+#include "script.h"
+#include <algorithm>
 #include <quickjs.h>
 #include <chrono>
 #include <cstring>
@@ -7,10 +8,56 @@
 namespace web {
 namespace {
 using Clock=std::chrono::steady_clock;
-struct ScriptState {
+struct ScriptState final: ScriptLoop {
+    struct Timer { int id; Clock::time_point due; JSValue callback; };
     lxb_html_document_t* doc;
+    ScriptNodeIds& ids;
     Clock::time_point deadline;
+    std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> runtime{JS_NewRuntime(),JS_FreeRuntime};
+    std::unique_ptr<JSContext,decltype(&JS_FreeContext)> context{nullptr,JS_FreeContext};
+    std::vector<Timer> timers;
+    int serial=0;
+    bool changed=false;
+    ScriptState(lxb_html_document_t* d,ScriptNodeIds& nodes):doc(d),ids(nodes){}
+    ~ScriptState() override{
+        for(auto& timer:timers)JS_FreeValue(context.get(),timer.callback);
+    }
+    unsigned delay() const override{
+        if(timers.empty())return UINT32_MAX;
+        auto time=timers.front().due-Clock::now();
+        if(time<=Clock::duration::zero())return 0;
+        return unsigned(std::chrono::ceil<std::chrono::milliseconds>(time).count());
+    }
+    bool runTask() override;
+    void checkpoint();
 };
+JSValue schedule(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
+    auto& state=*static_cast<ScriptState*>(JS_GetContextOpaque(ctx));
+    int32_t ms=0;
+    if(argc!=2||!JS_IsFunction(ctx,args[0]))return JS_ThrowTypeError(ctx,"Timer callback required");
+    if(JS_ToInt32(ctx,&ms,args[1]))return JS_EXCEPTION;
+    if(state.timers.size()>=128||state.serial>=512)return JS_ThrowRangeError(ctx,"Timer budget");
+    const auto due=Clock::now()+std::chrono::milliseconds(std::max(0,ms));
+    auto it=std::upper_bound(state.timers.begin(),state.timers.end(),due,
+        [](auto time,const auto& timer){return time<timer.due;});
+    try{
+        auto slot=state.timers.insert(it,ScriptState::Timer{++state.serial,due,JS_UNDEFINED});
+        slot->callback=JS_DupValue(ctx,args[0]);
+    }catch(...){return JS_ThrowOutOfMemory(ctx);}
+    return JS_NewInt32(ctx,state.serial);
+}
+JSValue cancel(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
+    int32_t id=0;
+    if(!argc)return JS_UNDEFINED;
+    if(JS_ToInt32(ctx,&id,args[0]))return JS_EXCEPTION;
+    auto& timers=static_cast<ScriptState*>(JS_GetContextOpaque(ctx))->timers;
+    auto it=std::find_if(timers.begin(),timers.end(),[&](auto& entry){return entry.id==id;});
+    if(it!=timers.end()){
+        JS_FreeValue(ctx,it->callback);
+        timers.erase(it);
+    }
+    return JS_UNDEFINED;
+}
 struct String {
     JSContext* ctx;
     size_t size=0;
@@ -32,7 +79,8 @@ JSValue textContent(JSContext* ctx,lxb_dom_node_t* node){
 }
 JSValue access(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
     if(argc<2)return JS_ThrowTypeError(ctx,"Missing arguments");
-    auto doc=static_cast<ScriptState*>(JS_GetContextOpaque(ctx))->doc;
+    auto& state=*static_cast<ScriptState*>(JS_GetContextOpaque(ctx));
+    auto doc=state.doc;
     String key(ctx,args[0]);
     if(!key.data)return JS_EXCEPTION;
     String id(ctx,args[1]);
@@ -46,6 +94,7 @@ JSValue access(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
         }
         String value(ctx,args[2]);
         if(!value.data)return JS_EXCEPTION;
+        state.changed=true;
         if(lxb_html_document_title_set(doc,value.bytes(),value.size))return JS_ThrowInternalError(ctx,"title");
         return JS_UNDEFINED;
     }
@@ -58,7 +107,16 @@ JSValue access(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
     String value(ctx,args[2]);
     if(!value.data)return JS_EXCEPTION;
     if(value.size>65536)return JS_ThrowRangeError(ctx,"DOM write budget");
+    state.changed=true;
     if(op=="text"){
+        // Lexbor may reuse addresses after replacing the child list.
+        for(auto child=node->first_child;child;){
+            state.ids.erase(child);
+            if(child->first_child){child=child->first_child;continue;}
+            while(child!=node&&!child->next)child=child->parent;
+            if(child==node)break;
+            child=child->next;
+        }
         if(lxb_dom_node_text_content_set(node,value.bytes(),value.size))return JS_ThrowInternalError(ctx,"text");
     }else if(op=="class"){
         if(!lxb_dom_element_set_attribute(lxb_dom_interface_element(node),
@@ -68,7 +126,12 @@ JSValue access(JSContext* ctx,JSValueConst,int argc,JSValueConst* args){
     return JS_UNDEFINED;
 }
 constexpr char bootstrap[]=R"JS(
-((access)=>{
+((access,schedule)=>{
+    delete globalThis.nativeSchedule;
+    globalThis.setTimeout=(fn,ms=0,...args)=>{
+        if(typeof fn!=="function")throw TypeError();
+        return schedule(()=>fn.apply(globalThis,args),ms);
+    };
     delete globalThis.nativeAccess;
     globalThis.window=globalThis;
     const wrappers=new Map();
@@ -90,34 +153,58 @@ constexpr char bootstrap[]=R"JS(
         if(typeof fn!=="function")throw TypeError();
         Promise.resolve().then(()=>fn());
     };
-})(nativeAccess);
+})(nativeAccess,nativeSchedule);
 )JS";
+void ScriptState::checkpoint(){
+    for(unsigned i=0;i<1024&&!interrupt(context.get(),this);++i){
+        JSContext* job=nullptr;
+        int status=JS_ExecutePendingJob(runtime.get(),&job);
+        if(status<0&&job)JS_FreeValue(job,JS_GetException(job));
+        if(status<=0)break;
+    }
+}
+bool ScriptState::runTask(){
+    if(delay()!=0)return false;
+    auto callback=timers.front().callback;
+    timers.erase(timers.begin());
+    changed=false;
+    deadline=Clock::now()+std::chrono::milliseconds(200);
+    auto ctx=context.get();
+    auto result=JS_Call(ctx,callback,JS_UNDEFINED,0,nullptr);
+    JS_FreeValue(ctx,callback);
+    if(JS_IsException(result))JS_FreeValue(ctx,JS_GetException(ctx));
+    JS_FreeValue(ctx,result);
+    checkpoint();
+    return changed;
+}
 }
 
 // Only the test parser invokes this on its private, synthetic document.
-void runFixtureScript(lxb_html_document_t* doc){
+std::unique_ptr<ScriptLoop> runFixtureScript(lxb_html_document_t* doc,ScriptNodeIds& ids){
     auto node=lxb_dom_node_by_id(lxb_dom_interface_node(doc),reinterpret_cast<const lxb_char_t*>("fixture"),7);
-    if(!node||node->local_name!=LXB_TAG_SCRIPT)return;
+    if(!node||node->local_name!=LXB_TAG_SCRIPT)return {};
     size_t length=0;
     auto source=lxb_dom_node_text_content(node,&length);
-    if(!source)return;
+    if(!source)return {};
     std::string script;
     if(length<=65536)script.assign(reinterpret_cast<const char*>(source),length);
     lxb_dom_document_destroy_text(node->owner_document,source);
-    if(script.empty())return;
-    ScriptState state{doc,Clock::now()+std::chrono::milliseconds(200)};
-    std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> runtime(JS_NewRuntime(),JS_FreeRuntime);
-    auto rt=runtime.get();
-    if(!rt)return;
+    if(script.empty())return {};
+    auto state=std::make_unique<ScriptState>(doc,ids);
+    state->deadline=Clock::now()+std::chrono::milliseconds(200);
+    auto rt=state->runtime.get();
+    if(!rt)return {};
     JS_SetMemoryLimit(rt,8u<<20);
     JS_SetMaxStackSize(rt,256u<<10);
-    JS_SetInterruptHandler(rt,interrupt,&state);
-    std::unique_ptr<JSContext,decltype(&JS_FreeContext)> context(JS_NewContext(rt),JS_FreeContext);
-    auto ctx=context.get();
-    if(!ctx)return;
-    JS_SetContextOpaque(ctx,&state);
+    JS_SetInterruptHandler(rt,interrupt,state.get());
+    state->context.reset(JS_NewContext(rt));
+    auto ctx=state->context.get();
+    if(!ctx)return {};
+    JS_SetContextOpaque(ctx,state.get());
     auto global=JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx,global,"nativeAccess",JS_NewCFunction(ctx,access,"nativeAccess",2));
+    JS_SetPropertyStr(ctx,global,"nativeSchedule",JS_NewCFunction(ctx,schedule,"nativeSchedule",2));
+    JS_SetPropertyStr(ctx,global,"clearTimeout",JS_NewCFunction(ctx,cancel,"clearTimeout",1));
     JS_FreeValue(ctx,global);
     auto evaluate=[&](const char* data,size_t n){
         auto result=JS_Eval(ctx,data,n,"fixture.js",JS_EVAL_TYPE_GLOBAL);
@@ -126,13 +213,11 @@ void runFixtureScript(lxb_html_document_t* doc){
         if(!ok)JS_FreeValue(ctx,JS_GetException(ctx));
         return ok;
     };
-    if(!evaluate(bootstrap,sizeof(bootstrap)-1)||!evaluate(script.c_str(),script.size()))return;
-    for(unsigned i=0;i<1024&&!interrupt(ctx,&state);++i){
-        JSContext* job=nullptr;
-        int status=JS_ExecutePendingJob(rt,&job);
-        if(status<0&&job)JS_FreeValue(job,JS_GetException(job));
-        if(status<=0)break;
-    }
+    if(!evaluate(bootstrap,sizeof(bootstrap)-1))return {};
+    evaluate(script.c_str(),script.size());
+    state->checkpoint();
+    if(state->timers.empty())return {};
+    return state;
 }
 }
 #endif

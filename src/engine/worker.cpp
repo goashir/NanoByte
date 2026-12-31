@@ -461,7 +461,11 @@ int runWorker(const wchar_t* args){
         ULONGLONG published=0;
         for(;;){
             bool deferred=pending&&!InterlockedCompareExchange(&c->ready,0,0);
-            auto wait=WaitForSingleObject(c->changed,deferred?100:INFINITE);
+            DWORD timeout=deferred?100:INFINITE;
+#ifdef BROWSER_SMOKE_TEST
+            if(parser&&published&&!pending)timeout=std::min<DWORD>(timeout,parser->taskDelay());
+#endif
+            auto wait=WaitForSingleObject(c->changed,timeout);
             if(wait!=WAIT_OBJECT_0&&wait!=WAIT_TIMEOUT)return 5;
             auto size=InterlockedCompareExchange(&c->inputSize,0,0);
             if(size&&!complete){
@@ -488,6 +492,9 @@ int runWorker(const wchar_t* args){
                 parser->apply(sheets);
                 pending=true;
             }
+#ifdef BROWSER_SMOKE_TEST
+            if(parser&&published&&!pending&&parser->taskDelay()==0)pending=parser->runTask();
+#endif
             auto viewportSequence=InterlockedCompareExchange(&c->viewportSequence,0,0);
             if(parser&&viewportSequence!=viewportApplied){
                 parser->setViewport(c->density,c->viewportWidth,c->viewportHeight);
