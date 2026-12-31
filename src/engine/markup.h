@@ -29,6 +29,7 @@ struct Writer {
         lxb_css_selector_specificity_t specificity;
     };
     MediaViewport viewport{};
+    int rootFontPx=16;
     std::unordered_set<const lxb_css_rule_t*> blocked{};
     using RuleIndex=std::unordered_map<Element*,std::vector<FilteredRule>>;
     RuleIndex conditional{};

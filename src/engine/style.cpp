@@ -6,6 +6,54 @@
 
 namespace web::markup {
 namespace {
+// Resolve dimension tokens at the element boundary, after var() substitution.
+// The root's own font-size and media conditions still use the initial 16px.
+void resolveRootLengths(std::string& value,int root){
+    if(root==16||value.find_first_of("rR")==value.npos)return;
+    const auto text=lower(value);
+    if(text.find("rem")==text.npos)return;
+    const Name input=text;
+    std::string result;
+    size_t copied=0;
+    char quote=0;
+    for(size_t i=0;i<input.size();++i){
+        const char c=input[i];
+        if(c=='\\'&&i+1<input.size()){++i;continue;}
+        if(quote){if(c==quote)quote=0;continue;}
+        if(c=='"'||c=='\''){quote=c;continue;}
+        if(input.substr(i).starts_with("url(")){
+            i+=3;
+            while(++i<input.size()){
+                if(input[i]=='\\'&&i+1<input.size())++i;
+                else if(quote){if(input[i]==quote)quote=0;}
+                else if(input[i]=='"'||input[i]=='\'')quote=input[i];
+                else if(input[i]==')')break;
+            }
+            continue;
+        }
+        if((c<'0'||c>'9')&&c!='.'&&c!='-')continue;
+        if(i&&Name(" \t\n\r\f(,/*+").find(input[i-1])==Name::npos)continue;
+        double number=0;
+        auto [end,error]=std::from_chars(input.data()+i,input.data()+input.size(),number);
+        if(error!=std::errc{}||!std::isfinite(number)||std::abs(number)>1e9)continue;
+        const size_t unit=size_t(end-input.data());
+        if(input.substr(unit,3)!="rem")continue;
+        const size_t next=unit+3;
+        if(next<input.size()&&Name(" \t\n\r\f),/*+").find(input[next])==Name::npos)continue;
+        char buffer[48];
+        auto converted=std::to_chars(buffer,buffer+sizeof(buffer),number*root);
+        if(converted.ec!=std::errc{})continue;
+        result.append(value,copied,i-copied);
+        result.append(buffer,converted.ptr);
+        result+="px";
+        copied=next;
+        i=next-1;
+    }
+    if(copied){
+        result.append(value,copied);
+        value=std::move(result);
+    }
+}
 void flag(Item& item,unsigned bit,bool active){
     if(active)item.flags|=bit;else item.flags&=~bit;
 }
@@ -15,6 +63,18 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
         if(part=="none"||(!margin&&part=="auto"))return {};
         if(part=="inherit"||part=="initial"||part=="unset"||part=="revert")return BoxLength{0};
         return boxLength(part,item.size,margin);
+    };
+    auto component=[](Name& rest){
+        unsigned depth=0;
+        size_t n=0;
+        for(;n<rest.size();++n){
+            if(rest[n]=='(')++depth;
+            else if(rest[n]==')'&&depth)--depth;
+            else if(!depth&&Name(" \t\r\n\f").find(rest[n])!=Name::npos)break;
+        }
+        auto part=rest.substr(0,n);
+        rest=trim(rest.substr(n));
+        return part;
     };
     auto put=[&](int side,Name part){
         const bool inherit=part=="inherit";
@@ -35,10 +95,9 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
         else if(axis=="block-start")put(0,value);
         else if(axis=="block-end")put(2,value);
         else if(axis=="inline"||axis=="block"){
-            auto space=value.find_first_of(" \t");
-            auto first=value.substr(0,space);
-            auto second=space==value.npos?first:trim(value.substr(space));
-            if(second.find_first_of(" \t")!=second.npos||!parse(first)||!parse(second))return;
+            auto first=component(value);
+            auto second=value.empty()?first:component(value);
+            if(!value.empty()||!parse(first)||!parse(second))return;
             if((first=="inherit")!=(second=="inherit"))return;
             put(axis=="inline"?start:0,first);
             put(axis=="inline"?end:2,second);
@@ -50,12 +109,7 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
     }
     Name values[4]{};
     int n=0;
-    while(!value.empty()&&n<4){
-        auto space=value.find_first_of(" \t");
-        values[n++]=value.substr(0,space);
-        if(space==value.npos){value={};break;}
-        value=trim(value.substr(space));
-    }
+    while(!value.empty()&&n<4)values[n++]=component(value);
     if(!n||!value.empty())return;
     for(int i=0;i<n;++i)if(!parse(values[i])||(n>1&&values[i]=="inherit"))return;
     put(0,values[0]);put(1,values[n>1?1:0]);
@@ -790,8 +844,16 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         return float(length->value+(length->percent*em+length->vw*writer.viewport.width+
             length->vh*writer.viewport.height)*.01);
     };
+    const bool root=lxb_dom_interface_node(e)->parent&&
+        lxb_dom_interface_node(e)->parent->type==LXB_DOM_NODE_TYPE_DOCUMENT;
+    if(!root&&writer.rootFontPx!=16)
+        for(auto& rule:rules)resolveRootLengths(rule.value,writer.rootFontPx);
     for(auto& rule:rules)if(rule.name=="font-size")
         applyTypographyProperty(writer,item,parent,"font-size",lower(trim(rule.value)));
+    if(root){
+        writer.rootFontPx=item.size;
+        for(auto& rule:rules)if(rule.name!="font-size")resolveRootLengths(rule.value,item.size);
+    }
     // Resolve color before other declarations because currentColor refers to
     // the element's final color regardless of declaration order.
     for(auto& rule:rules)if(rule.name=="color"){

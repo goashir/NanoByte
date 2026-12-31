@@ -87,7 +87,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             status = 404 if self.path == '/missing' else 500
             body = f'<title>From site {status}</title><p>Site response {status}</p>'.encode()
         elif self.path == '/compat':
-            body = (b'<link rel=stylesheet href=/limit.css><link rel=stylesheet href=/after.css>'
+            body = (b'<style>html{font-size:62.5%} .probe{font-size:1.5rem;padding:calc(1rem + 2px);'
+                    b'margin-left:-.5rem}</style><link rel=stylesheet href=/limit.css><link rel=stylesheet href=/after.css>'
                     b'<body><noscript><p class=probe>fallback</p></noscript>'
                     b'<script>hiddenScript()</script></body>')
         elif self.path == '/limit.css':
