@@ -4,6 +4,7 @@
 #include "../engine/network.h"
 #include "../engine/worker.h"
 #include <limits>
+#include <chrono>
 
 namespace {
 bool compatible(const web::Layout& layout,float available,float viewportHeight,float scale){
@@ -12,6 +13,13 @@ bool compatible(const web::Layout& layout,float available,float viewportHeight,f
 }
 
 bool reflow(web::Document& doc,float available,float viewportHeight,float scale){
+    const auto started=std::chrono::steady_clock::now();
+    auto measured=[&]{
+        doc.layoutMicros=std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now()-started).count();
+        doc.renderDirty&=~(web::StyleDirty|web::LayoutDirty);
+        doc.renderDirty|=web::PaintDirty;
+    };
     auto previous=std::move(doc.previousLayout);
     auto local=std::move(doc.staleLayout);
     if(previous&&(!previous->layout||previous->layout->generation!=web::documentGraphics().generation))
@@ -19,12 +27,13 @@ bool reflow(web::Document& doc,float available,float viewportHeight,float scale)
     if(!local&&previous&&compatible(*previous->layout,available,viewportHeight,scale)&&
        previous->layout->sameInput(*previous,doc)){
         doc.layout=previous->layout->rebindItems(*previous,doc);
-        if(doc.layout)return true;
+        if(doc.layout){measured();return true;}
     }
     auto next=std::make_shared<web::Layout>();
     next->build(doc,available,viewportHeight,scale,previous.get(),local.get());
     doc.layout=std::move(next);
     doc.pendingFormReflow=false;
+    measured();
     return false;
 }
 }
@@ -112,6 +121,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(doc.meta.complete)view.offset=offset;
     layout->syncPosition(offset/scale);
     forms::syncEditor(window,tab,*layout);
+    const auto paintStart=std::chrono::steady_clock::now();
     layout->prepareImages(doc);
     auto target=gfx.target.Get();
     target->BeginDraw();
@@ -123,6 +133,9 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     if(FAILED(result)&&usedGpu){
         InvalidateRect(window,&dirty,FALSE);
     }
+    doc.paintMicros=std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now()-paintStart).count();
+    if(SUCCEEDED(result))doc.renderDirty&=~web::PaintDirty;
     return SUCCEEDED(result);
 }
 void invalidateDocumentUpdate(HWND window,web::Document& doc){

@@ -29,7 +29,8 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
        lxb_css_property_serialize(declaration->u.user,declaration->type,append,&rule.value))return LXB_STATUS_OK;
     if(rule.name.starts_with("--"))return LXB_STATUS_OK;
     if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&rule.value.find("var(")==std::string::npos&&
-       !isFlexProperty(rule.name)&&!isPositionProperty(rule.name)&&!isGridProperty(rule.name)&&
+       !isFlexProperty(rule.name)&&!isPositionProperty(rule.name)&&!isGridProperty(rule.name)&&!trim(rule.value).starts_with("fit-content")&&
+       trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
        lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
     return LXB_STATUS_OK;
@@ -266,7 +267,7 @@ bool supportsCondition(Name condition,unsigned depth=0){
         return value=="inherit"||(radius&&(radius->unit==SizeUnit::Pixels||radius->unit==SizeUnit::Percent));
     }
     if(std::find(std::begin(lengths),std::end(lengths),property)==std::end(lengths))return false;
-    return value=="inherit"||boxLength(value,16).has_value();
+    return value=="inherit"||boxSizingLength(value,16).has_value();
 }
 struct ConditionalMatch {
     Writer& writer;

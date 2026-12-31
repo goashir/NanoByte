@@ -229,7 +229,7 @@ struct Process final : Worker {
             item.minLength=std::min(item.minLength,4096u);
             item.maxLength=std::min(item.maxLength,4096u);
             auto validLength=[](BoxLength& length,float minimum){
-                if(!std::isfinite(length.value)||length.unit>SizeUnit::Calculated){length={};return;}
+                if(!std::isfinite(length.value)||length.unit>SizeUnit::Calculated||length.intrinsic>IntrinsicSize::Fit){length={};return;}
                 auto coefficient=[](float n){return std::isfinite(n)?std::clamp(n,-8192.f,8192.f):0.f;};
                 length.value=std::clamp(length.value,length.unit==SizeUnit::Calculated?-8192.f:minimum,8192.f);
                 length.percent=coefficient(length.percent);
@@ -346,7 +346,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=45;
+    p->data->version=46;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
@@ -398,7 +398,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=45||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=46||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
        !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{

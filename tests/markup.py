@@ -181,6 +181,15 @@ class Site(http.server.BaseHTTPRequestHandler):
                 '#font-a {font-family:TestOne,serif} #font-b {font-family:TestTwo,sans-serif}'
                 '</style><p id=font-a>A</p><p id=font-b>A</p>'
             ).encode()
+        elif self.path == '/layout-core':
+            body = (b'<style>#atomic {display:inline-block;width:90px;height:28px}'
+                    b'#minimum {width:min-content} #maximum {width:max-content}'
+                    b'#fit {width:fit-content(100px)}'
+                    b'#scroll {width:200px;height:40px;overflow:auto} #inner {height:180px}'
+                    b'</style><div>Before <span id=atomic>Inside</span> after</div>'
+                    b'<div id=minimum>Alpha beta gamma delta</div><div id=maximum>Alpha beta gamma delta</div>'
+                    b'<div id=fit>Alpha beta gamma delta</div>'
+                    b'<section id=scroll><div id=inner>Scrollable</div></section>')
         elif self.path == '/responsive.css':
             body = b'#calc {color:#c02020} #responsive {row-gap:10px}'
             mime = 'text/css'

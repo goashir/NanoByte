@@ -540,3 +540,26 @@ bool checkResponsiveLayout(const web::Document& doc,bool narrow){
     auto inlined=find(L"inline-grid");
     return inlined&&inlined->style->grid.inlineContainer&&approx(inlined->width,60);
 }
+
+bool checkLayoutCore(const web::Document& doc){
+    web::Layout layout;
+    layout.build(doc,800,600,1,nullptr);
+    auto find=[&](std::wstring_view id)->const web::Box*{
+        for(const auto& box:layout.boxes)if(doc.read(box.style->elementId)==id)return &box;
+        return nullptr;
+    };
+    auto atomic=find(L"atomic"),minimum=find(L"minimum"),maximum=find(L"maximum"),fit=find(L"fit");
+    auto scroll=find(L"scroll"),inner=find(L"inner");
+    if(!atomic||!minimum||!maximum||!fit||!scroll||!inner||atomic->width!=90||atomic->height!=28||
+       atomic->x<=8||minimum->width>=fit->width||fit->width!=100||maximum->width<=fit->width)return false;
+    const auto index=size_t(atomic-layout.boxes.data());
+    if(!layout.blocks[index].identity)return false;
+    web::Layout resized;
+    resized.build(doc,700,600,1,nullptr);
+    if(resized.blocks[index].identity!=layout.blocks[index].identity)return false;
+    const float top=inner->y,frameTop=scroll->y;
+    if(!layout.scrollContainerAt(doc,scroll->x+5,scroll->y+5,50)||
+       inner->y!=top-50||scroll->y!=frameTop)return false;
+    resized.inheritScroll(layout);
+    return resized.boxes[size_t(inner-layout.boxes.data())].y==top-50;
+}

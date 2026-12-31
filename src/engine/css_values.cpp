@@ -206,6 +206,21 @@ std::optional<BoxLength> boxLength(Name raw,int em,bool negative){
     else if(unit!="px"&&(!unit.empty()||value!=0))return {};
     return BoxLength{float(std::clamp(value,-8192.,8192.)),type};
 }
+std::optional<BoxLength> boxSizingLength(Name raw,int em){
+    if(raw=="min-content"||raw=="max-content"||raw=="fit-content"){
+        BoxLength value;
+        value.intrinsic=raw=="min-content"?IntrinsicSize::Minimum:
+            raw=="max-content"?IntrinsicSize::Maximum:IntrinsicSize::Fit;
+        return value;
+    }
+    if(raw.starts_with("fit-content(")&&raw.ends_with(')')){
+        auto value=boxLength(raw.substr(12,raw.size()-13),em);
+        if(!value||value->unit==SizeUnit::Auto)return {};
+        value->intrinsic=IntrinsicSize::Fit;
+        return value;
+    }
+    return boxLength(raw,em);
+}
 std::optional<float> spacingLength(Name raw,int em){
     raw=trim(raw);
     std::string value(raw);

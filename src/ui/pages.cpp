@@ -344,6 +344,12 @@ void drawPage(HWND w,HDC h){
                           std::to_wstring(t.worker->committed()/1024)+L" KiB private   ";
                     if(auto limit=t.worker->cpuLimit())state+=L"/   CPU cap "+std::to_wstring(limit)+L"%   ";
                 }
+                if(t.response&&t.response->document){
+                    const auto& document=*t.response->document;
+                    state+=L"/   Style "+std::to_wstring(document.meta.styleMicros)+L" µs   /   Layout "+
+                        std::to_wstring(document.layoutMicros)+L" µs   /   Paint "+
+                        std::to_wstring(document.paintMicros)+L" µs   ";
+                }
                 link(1000+i,title,L"",state+L"UI CPU "+std::to_wstring(t.cpuTicks/10000)+
                      L" ms   /   Estimated tab data "+std::to_wstring((bytes+1023)/1024)+L" KiB");
             }

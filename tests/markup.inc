@@ -310,6 +310,10 @@ if(options.starts_with(L"--markup=")){
             ++shapedFonts;
     }
     if(shapedFonts!=2)return 193;
+    navigate(w,base+L"/layout-core");
+    auto core=wait();
+    extern bool checkLayoutCore(const web::Document&);
+    if(!core||!checkLayoutCore(*core))return 194;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;

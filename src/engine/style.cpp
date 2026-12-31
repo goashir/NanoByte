@@ -232,6 +232,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         Name value=normalized;
         if(key=="color")continue;
         if(key=="display"){
+            item.inlineBlock=value=="inline-block"||(value=="inherit"&&parent.inlineBlock);
             item.grid.container=value=="grid"||value=="inline-grid"||
                 (value=="inherit"&&parent.grid.container);
             item.grid.inlineContainer=value=="inline-grid"||(value=="inherit"&&parent.grid.inlineContainer);
@@ -241,7 +242,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(item.flex.container||item.grid.container){result.block=true;result.listItem=false;}
             else if(value=="none")result.hidden=true;
             else if(value=="list-item"){result.block=true;result.listItem=true;}
-            else if(value=="inline"||value=="inline-block"){result.block=false;result.listItem=false;}
+            else if(value=="inline"||item.inlineBlock){result.block=item.inlineBlock;result.listItem=false;}
             else if(value=="block"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
         }else if(isGridProperty(key)){
@@ -568,7 +569,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(key=="min-height"||key=="min-block-size")member=&Item::minHeight;
             else if(key=="max-height"||key=="max-block-size")member=&Item::maxHeight;
             if(value=="inherit")item.*member=parent.*member;
-            else if(auto size=boxLength(value,item.size))item.*member=*size;
+            else if(auto size=boxSizingLength(value,item.size))item.*member=*size;
         }
         else if(key=="margin"||key.starts_with("margin-"))sides(item,parent,key,value,true);
         else if(key=="padding"||key.starts_with("padding-"))sides(item,parent,key,value,false);
@@ -589,12 +590,15 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="inherit"){
                 item.overflowClip=parent.overflowClip;
                 item.overflowScrollContainer=parent.overflowScrollContainer;
+                item.overflowWheel=parent.overflowWheel;
             }else if(value=="hidden"||value=="clip"||value=="auto"||value=="scroll"){
                 item.overflowClip=true;
                 item.overflowScrollContainer=value!="clip";
+                item.overflowWheel=value=="auto"||value=="scroll";
             }else if(value=="visible"||value=="initial"||value=="unset"||value=="revert"){
                 item.overflowClip=false;
                 item.overflowScrollContainer=false;
+                item.overflowWheel=false;
             }
         }
         else if(key=="border-color")item.borderColor=color(value,item.color,item.color);

@@ -1,3 +1,4 @@
+#include <chrono>
 #include "markup_urls.h"
 #include <lexbor/dom/interface.h>
 #include <lexbor/dom/interfaces/processing_instruction.h>
@@ -308,7 +309,10 @@ struct Tree {
         }
         if(name=="script"||name=="style"||name=="template"||name=="noscript"||name=="title"||
            name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
+        const auto started=std::chrono::steady_clock::now();
         auto style=compute(writer,e,name,parent);
+        writer.out.meta.styleMicros+=std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now()-started).count();
         if(style.hidden)return;
         auto& item=style.item;
         item.domNodeId=domId(node);
@@ -334,12 +338,13 @@ struct Tree {
         }
         item.summaryElement=summary;
         if(item.detailsElement||item.summaryElement||parent.flex.container||parent.grid.container)style.block=true;
-        if(parent.flex.container||parent.grid.container){item.flex.inlineContainer=false;item.grid.inlineContainer=false;}
+        if(parent.flex.container||parent.grid.container){item.flex.inlineContainer=false;item.grid.inlineContainer=false;item.inlineBlock=false;}
         const bool priorStart=atStart,priorSpace=space;
         if(item.position.outOfFlow()){
             style.block=true;
             item.flex.inlineContainer=false;
             item.grid.inlineContainer=false;
+            item.inlineBlock=false;
         }else if(!style.block&&item.position.mode!=PositionMode::Static&&name!="br"){
             item.position.inlineBox=true;
             style.block=true;
@@ -526,7 +531,7 @@ struct Tree {
         }
         if(name=="br"){item.kind=Kind::Break;writer.emit(item);atStart=true;space=false;return;}
         if(style.block){
-            if((item.flex.inlineContainer||item.grid.inlineContainer||item.position.inlineBox)&&space&&!atStart){
+            if((item.flex.inlineContainer||item.grid.inlineContainer||item.inlineBlock||item.position.inlineBox)&&space&&!atStart){
                 Item gap=parent;
                 gap.kind=Kind::Text;gap.domNodeId=0;gap.parentDomNodeId=domParentId(node);
                 gap.text=writer.put(L" ");
@@ -645,7 +650,7 @@ struct Tree {
         if(style.block){
             item.kind=Kind::Close;
             writer.emit(item);
-            atStart=item.position.outOfFlow()?priorStart:!(item.flex.inlineContainer||item.grid.inlineContainer||item.position.inlineBox);
+            atStart=item.position.outOfFlow()?priorStart:!(item.flex.inlineContainer||item.grid.inlineContainer||item.inlineBlock||item.position.inlineBox);
             space=item.position.outOfFlow()&&priorSpace;
         }
     }

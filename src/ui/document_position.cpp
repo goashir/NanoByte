@@ -22,7 +22,26 @@ std::optional<float> positionInset(BoxLength length,float basis,float viewportWi
 
 void Layout::finishPositioning(float flowBottom){
     using Block=LayoutBlock;
-    const bool hasPosition=std::any_of(boxes.begin(),boxes.end(),[](const Box& box){
+    std::unordered_map<DomNodeId,unsigned> occurrences;
+    std::vector<float> bottoms(boxes.size());
+    for(size_t i=0;i<boxes.size();++i){
+        auto id=boxes[i].style->domNodeId;
+        if(id)blocks[i].identity=(std::uint64_t(id)<<32)|++occurrences[id];
+        bottoms[i]=boxes[i].y+boxes[i].height;
+    }
+    for(const auto& line:lines)if(line.owner!=Block::root)
+        bottoms[line.owner]=std::max(bottoms[line.owner],line.y+line.height);
+    for(size_t i=boxes.size();i-->0;){
+        const auto& box=boxes[i];
+        const float edge=box.y+box.height-box.style->border;
+        if(box.style->overflowWheel&&bottoms[i]>edge+.5f)
+            scrollContainers.push_back({i,bottoms[i]-edge});
+        const auto parent=blocks[i].parent;
+        if(parent!=Block::root&&box.style->position.mode!=PositionMode::Fixed)
+            bottoms[parent]=std::max(bottoms[parent],box.style->overflowClip?box.y+box.height:bottoms[i]);
+    }
+    if(!scrollContainers.empty())containerOffsets.resize(boxes.size());
+    const bool hasPosition=!scrollContainers.empty()||std::any_of(boxes.begin(),boxes.end(),[](const Box& box){
         return box.style->position.mode!=PositionMode::Static;
     });
     if(hasPosition){
@@ -82,6 +101,7 @@ void Layout::syncPosition(float scrollY){
         const auto& style=box.style->position;
         const auto parent=blocks[i].parent;
         entry.shift=parent==Block::root?FragmentOrigin{}:positioned[parent].shift;
+        if(parent!=Block::root&&!containerOffsets.empty())entry.shift.y-=containerOffsets[parent];
         box.x=entry.origin.x+entry.shift.x;
         box.y=entry.origin.y+entry.shift.y;
         if(style.mode==PositionMode::Static)continue;
@@ -161,12 +181,41 @@ void Layout::syncPosition(float scrollY){
     float last=-std::numeric_limits<float>::infinity();
     for(size_t i=0;i<lines.size();++i){
         auto& line=lines[i];
-        const auto shift=line.owner==Block::root?FragmentOrigin{}:positioned[line.owner].shift;
+        auto shift=line.owner==Block::root?FragmentOrigin{}:positioned[line.owner].shift;
+        if(line.owner!=Block::root&&!containerOffsets.empty())shift.y-=containerOffsets[line.owner];
         line.x=lineOrigins[i].x+shift.x;
         line.y=lineOrigins[i].y+shift.y;
         if(last>line.y)orderedLines=false;
         last=line.y+line.height;
     }
     indexOverflowClips();
+}
+bool Layout::scrollContainerAt(const Document& doc,float x,float y,float delta){
+    for(auto& scroll:scrollContainers){
+        const auto& box=boxes[scroll.box];
+        if(x<box.x||x>=box.x+box.width||y<box.y||y>=box.y+box.height||
+           !pointVisible(doc,box.style->domNodeId,x,y,true))continue;
+        const float next=std::clamp(scroll.offset+delta,0.f,scroll.limit);
+        if(next==scroll.offset)continue;
+        scroll.offset=containerOffsets[scroll.box]=next;
+        const float pageScroll=std::max(0.f,positionScroll);
+        positionScroll=-1;
+        syncPosition(pageScroll);
+        return true;
+    }
+    return false;
+}
+
+void Layout::inheritScroll(const Layout& previous){
+    if(scrollContainers.empty()||previous.scrollContainers.empty())return;
+    std::unordered_map<std::uint64_t,float> saved;
+    for(const auto& scroll:previous.scrollContainers)
+        if(auto id=previous.blocks[scroll.box].identity;id&&scroll.offset>0)saved.emplace(id,scroll.offset);
+    if(saved.empty())return;
+    for(auto& scroll:scrollContainers)
+        if(auto found=saved.find(blocks[scroll.box].identity);found!=saved.end())
+            containerOffsets[scroll.box]=scroll.offset=std::min(found->second,scroll.limit);
+    positionScroll=-1;
+    syncPosition(0);
 }
 } // namespace web

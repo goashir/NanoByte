@@ -37,7 +37,7 @@ bool paintsBox(const Box& box,const Document& doc){
 } // namespace
 
 bool Layout::independentItem(const Item& item){
-    return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&!item.grid.container&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
+    return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&!item.grid.container&&!item.inlineBlock&&!item.overflowWheel&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
         !item.detailsElement&&!item.summaryElement&&item.kind!=Kind::Image&&
         !item.image.length&&!item.imageAlt.length&&!item.backgroundImage.length;
 }

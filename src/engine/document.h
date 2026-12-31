@@ -63,10 +63,12 @@ enum Flags : unsigned {
 // No pointers, handles or native font objects cross IPC. DOM IDs are opaque and per-document.
 enum class InlineAlign : unsigned { Baseline, Middle, Sub, Super, Offset };
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight, Calculated };
+enum class IntrinsicSize : unsigned char { None, Minimum, Maximum, Fit };
 struct BoxLength {
     float value=0;
     SizeUnit unit=SizeUnit::Auto;
     float percent=0,vw=0,vh=0;
+    IntrinsicSize intrinsic=IntrinsicSize::None;
     constexpr BoxLength()=default;
     constexpr BoxLength(int px):value(float(px)),unit(SizeUnit::Pixels){}
     constexpr BoxLength(float amount,SizeUnit type):value(amount),unit(type){}
@@ -139,7 +141,8 @@ struct Item {
     std::uint64_t fontFeatureOn=0,fontFeatureOff=0;
     float borderRadius=0;
     bool borderRadiusPercent=false;
-    bool overflowClip=false,overflowScrollContainer=false;
+    bool inlineBlock=false;
+    bool overflowClip=false,overflowScrollContainer=false,overflowWheel=false;
     bool strikeThrough=false,overline=false;
     float letterSpacing=0,wordSpacing=0;
     LineHeightKind lineHeightKind=LineHeightKind::Normal;
@@ -170,7 +173,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,overflowScrollContainer,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,overflowClip,overflowScrollContainer,overflowWheel,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
@@ -185,7 +188,7 @@ struct Item {
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
-                        other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.overflowScrollContainer,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
+                        other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.overflowClip,other.overflowScrollContainer,other.overflowWheel,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
@@ -220,7 +223,9 @@ struct FontFaceRule {
     std::array<FontRange,fontRangeLimit> ranges{};
     bool operator==(const FontFaceRule&) const=default;
 };
+enum RenderDirty : unsigned { StyleDirty=1, LayoutDirty=2, PaintDirty=4 };
 struct Meta {
+    std::uint64_t styleMicros=0;
     unsigned html=0,complete=0,limited=0,count=0,used=0,domCount=0;
     Span title{},icon{},encoding{};
     unsigned pendingStyles=0,fontCount=0;
@@ -263,8 +268,11 @@ struct Document {
     bool findActive=false;
     std::shared_ptr<Layout> layout, staleLayout;
     bool pendingFormReflow=false;
+    unsigned renderDirty=StyleDirty|LayoutDirty|PaintDirty;
+    std::uint64_t layoutMicros=0,paintMicros=0;
     // Keep old fragments for local changes that leave the item buffer in place.
     void invalidateLayout(){
+        renderDirty|=LayoutDirty|PaintDirty;
         if(layout)staleLayout=std::move(layout);
         fontsDirty=true;
     }

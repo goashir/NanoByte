@@ -76,6 +76,7 @@ struct LayoutBlock {
     float entryY=0, exitY=0, bottom=0;
     bool reusable=false;
     float incomingMargin=0,outgoingMargin=0;
+    std::uint64_t identity=0;
 };
 
 struct PaintPass {
@@ -123,6 +124,8 @@ public:
     bool pointVisible(const Document& doc,DomNodeId id,float x,float y,bool includeSelf=false) const;
     bool hasScrollPositioning() const {return scrollPositioned;}
     void syncPosition(float scrollY);
+    bool scrollContainerAt(const Document& doc,float x,float y,float delta);
+    void inheritScroll(const Layout& previous);
     const Item* topHit(const Document& doc,float x,float y) const;
     bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;
     std::vector<PaintPass> paintPasses;
@@ -140,6 +143,9 @@ private:
     std::vector<FragmentOrigin> lineOrigins;
     std::unordered_map<DomNodeId,size_t> fixedNodes;
     bool scrollPositioned=false;
+    struct ScrollContainer {size_t box;float limit,offset=0;};
+    std::vector<ScrollContainer> scrollContainers;
+    std::vector<float> containerOffsets;
     float positionScroll=-1.f;
     void finishPositioning(float flowBottom);
     void buildPaintPasses();

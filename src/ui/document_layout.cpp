@@ -348,7 +348,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     stack.push_back({0,width,0,nullptr});
     std::vector<size_t> blockEnds;
     size_t intrinsicBudget=itemLimit*8;
-    size_t flexDepth=0,gridDepth=0,positionDepth=0;
+    size_t flexDepth=0,gridDepth=0,positionDepth=0,scrollDepth=0;
     bool hasCoupledLayout=false;
     float y=0,extent=0;
     struct IntrinsicRun {float width=0,minWidth=0,height=0;bool visible=false;};
@@ -394,7 +394,11 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             }
         }
     };
-    auto shrinkWidth=[&](size_t open,float available){
+    struct IntrinsicMeasurement {float available,minimum,maximum;};
+    std::unordered_map<size_t,IntrinsicMeasurement> measurements;
+    auto measureIntrinsic=[&](size_t open,float available){
+        if(auto cached=measurements.find(open);cached!=measurements.end()&&cached->second.available==available)
+            return cached->second;
         indexBlocks();
         float maximum=0,minimum=0,segment=0;
         const size_t end=blockEnds[open];
@@ -419,7 +423,13 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 maximum=std::max(maximum,segment);segment=0;
             }
         }
-        return std::max(minimum,std::min(std::max(0.f,available),std::max(maximum,segment)));
+        IntrinsicMeasurement result{available,minimum,std::max({minimum,maximum,segment})};
+        measurements.insert_or_assign(open,result);
+        return result;
+    };
+    auto shrinkWidth=[&](size_t open,float available){
+        const auto size=measureIntrinsic(open,available);
+        return std::clamp(std::max(0.f,available),size.minimum,size.maximum);
     };
     auto makeFlex=[&](Frame& frame,size_t open,bool intrinsicCross=false){
         indexBlocks();
@@ -1033,6 +1043,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         auto frame=std::move(stack.back());stack.pop_back();
         auto& s=*frame.style;
         if(s.position.mode!=PositionMode::Static)--positionDepth;
+        if(s.overflowWheel)--scrollDepth;
         auto& box=boxes[frame.box];
         float content=frame.contentHeight;
         if(frame.flex){
@@ -1134,7 +1145,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     // Bound failed comparisons on deeply nested or substantially changed pages.
     size_t comparisons=doc.items.size()*8;
     auto reuse=[&](size_t index)->size_t{
-        if(oldBlocks.empty()||flexDepth||gridDepth||positionDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
+        if(oldBlocks.empty()||flexDepth||gridDepth||positionDepth||scrollDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
         auto& parent=stack.back();
         if(parent.columns||(parent.style&&(parent.style->flags&TableRow)))return 0;
         const auto [first,last]=oldBlocks.equal_range(doc.items[index].domNodeId);
@@ -1218,7 +1229,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             continue;
         }
         const bool detached=s.kind==Kind::Open&&s.position.outOfFlow();
-        const bool inlineBox=s.kind==Kind::Open&&(s.flex.inlineContainer||s.grid.inlineContainer||s.position.inlineBox)&&!stack.back().flex&&!stack.back().grid;
+        const bool inlineBox=s.kind==Kind::Open&&(s.flex.inlineContainer||s.grid.inlineContainer||s.inlineBlock||s.position.inlineBox)&&!stack.back().flex&&!stack.back().grid;
         if(!inlineBox&&(!detached||stack.back().flex||stack.back().grid))flush();
         if(s.kind==Kind::Close){close(index+1);continue;}
         if(s.kind!=Kind::Open||stack.size()>web::domDepthLimit+2)break;
@@ -1230,7 +1241,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(gridSlot)y=parent.grid->contentTop;
         blocks.push_back({parent.style?parent.box:LayoutBlock::root,index,0,0,lines.size(),0,0,
                           parent.x,parent.width,parent.contentHeight,y,0,0,
-                          independentItem(s)&&!flexDepth&&!gridDepth&&!positionDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
+                          independentItem(s)&&!flexDepth&&!gridDepth&&!positionDepth&&!scrollDepth&&disclosure.stack.empty()&&stack.size()>2&&!parent.columns&&
                           !(parent.style&&(parent.style->flags&TableRow))});
         if(!detached&&!inlineBox&&stack.size()<=2&&paperBox==LayoutBlock::root&&
            s.backgroundKind==BackgroundKind::Solid&&s.background){
@@ -1289,7 +1300,27 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 dimensions.height=std::clamp(containing.contentHeight-*top-*bottom-dimensions.margin[0]-
                     dimensions.margin[2]-dimensions.verticalEdges,dimensions.minHeight,dimensions.maxHeight);
         }
-        if(inlineBox&&!s.flex.container&&!s.grid.container&&!imageElement&&s.width.unit==SizeUnit::Auto)
+        if(!imageElement&&(s.width.intrinsic!=IntrinsicSize::None||s.minWidth.intrinsic!=IntrinsicSize::None||
+           s.maxWidth.intrinsic!=IntrinsicSize::None)){
+            const auto& basis=detached?containing:gridSlot?gridArea:parent;
+            const auto intrinsic=measureIntrinsic(index,basis.width);
+            auto contentWidth=[&](BoxLength length,float fallback){
+                if(length.intrinsic==IntrinsicSize::Minimum)return intrinsic.minimum;
+                if(length.intrinsic==IntrinsicSize::Maximum)return intrinsic.maximum;
+                if(length.intrinsic==IntrinsicSize::Fit){
+                    const float space=std::max(0.f,basis.width-dimensions.horizontalEdges-
+                        dimensions.margin[1]-dimensions.margin[3]);
+                    return std::clamp(resolve(length,basis.width,width,viewportHeight,space),
+                        intrinsic.minimum,intrinsic.maximum);
+                }
+                return fallback;
+            };
+            dimensions.minWidth=contentWidth(s.minWidth,dimensions.minWidth);
+            dimensions.maxWidth=std::max(dimensions.minWidth,contentWidth(s.maxWidth,dimensions.maxWidth));
+            dimensions.width=std::clamp(contentWidth(s.width,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
+        }
+        if(inlineBox&&!s.flex.container&&!s.grid.container&&!imageElement&&s.width.unit==SizeUnit::Auto&&
+           s.width.intrinsic==IntrinsicSize::None)
             dimensions.width=std::clamp(shrinkWidth(index,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
         if(flexSlot){
             if(parent.flex->column){
@@ -1357,6 +1388,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         stack.back().bottomMargin=margin[2];
         auto& frame=stack.back();
         if(s.position.mode!=PositionMode::Static)++positionDepth;
+        if(s.overflowWheel)++scrollDepth;
         frame.inlineFlow=std::move(inlineFlow);
         if(s.flex.container){
             ++flexDepth;
@@ -1410,6 +1442,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     }
     height=std::max(y,extent);
     finishPositioning(y);
+    if(local)inheritScroll(*local);
+    else if(previous&&previous!=&doc&&previous->layout)inheritScroll(*previous->layout);
     if(doc.meta.limited)height+=42.f;
     indexOverflowClips();
 }

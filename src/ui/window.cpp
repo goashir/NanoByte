@@ -288,6 +288,27 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         break;
     case WM_MOUSEWHEEL:
         if(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL){changeZoom(w,GET_WHEEL_DELTA_WPARAM(wp)>0?10:-10);return 0;}
+        if(!dropdown&&tabs[active].response){
+            auto doc=tabs[active].response->document;
+            if(doc&&doc->layout){
+                POINT cursor{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+                ScreenToClient(w,&cursor);
+                const int top=full?0:header?px(bookmarksBar?128:96):0;
+                auto& view=tabs[active].viewport;
+                auto& layout=*doc->layout;
+                layout.syncPosition(view.offset/layout.scale);
+                if(cursor.y>=top&&layout.scrollContainerAt(*doc,cursor.x/layout.scale,
+                    (cursor.y-top+view.offset)/layout.scale,
+                    -float(GET_WHEEL_DELTA_WPARAM(wp))*px(88)/(WHEEL_DELTA*layout.scale))){
+                    RECT region{};
+                    GetClientRect(w,&region);
+                    region.top=top;
+                    doc->renderDirty|=web::PaintDirty;
+                    InvalidateRect(w,&region,FALSE);
+                    return 0;
+                }
+            }
+        }
         if(!dropdown&&(internal()>=0||tabs[active].response)&&tabs[active].viewport.limit>0){
             auto& view=tabs[active].viewport;
             // Precision wheels and touchpads send fractions of a detent.

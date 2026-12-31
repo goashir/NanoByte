@@ -157,6 +157,7 @@ void adoptDocument(net::Page& page,web::Document update){
         // A retained prior layout needs its image refs for exact-input comparison.
         if(!old->layout)old->images.clear();
     }
+    update.renderDirty&=~web::StyleDirty;
     page.document=std::make_shared<web::Document>(std::move(update));
     page.eagerImagesPending=page.document->meta.html;
 }
