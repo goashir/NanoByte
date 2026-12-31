@@ -297,7 +297,6 @@ if(options.starts_with(L"--markup=")){
     {
         auto page=wait();
         if(!page)return 234;
-        extern bool submitForm(HWND,int);
         extern bool activateFormControl(int);
         std::vector<int> groups,summaries,buttons;
         int panel=-1;
@@ -316,7 +315,11 @@ if(options.starts_with(L"--markup=")){
            open(0)||!open(1)||!open(2))return 236;
         if(page->items[buttons[0]].formDialog||!page->items[buttons[0]].formPost||
            !page->items[buttons[1]].formDialog||!page->items[buttons[2]].formDialog)return 237;
-        if(!submitForm(w,buttons[2])||!page->items[panel].dialogClosed)return 238;
+        auto cancel=page->events().add(page->items[buttons[2]].domNodeId,web::DomEventType::Click,
+                                       [](auto& event){event.preventDefault();});
+        if(!activateFormControl(buttons[2])||page->items[panel].dialogClosed)return 246;
+        page->events().remove(cancel);
+        if(!activateFormControl(buttons[2])||!page->items[panel].dialogClosed)return 238;
         paintContent(w,dc,{0,px(96),width,px(680)});
         if(!page->layout||std::any_of(page->layout->boxes.begin(),page->layout->boxes.end(),
             [&](const auto& box){return box.style->dialogElement||box.style==&page->items[buttons[1]];}))return 239;

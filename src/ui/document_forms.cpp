@@ -570,7 +570,7 @@ bool forms::submitFormOnEnter(HWND window,web::Document& doc,int controlIndex){
         const auto& candidate=doc.items[i];
         if(candidate.kind==web::Kind::Open&&candidate.formId==control.formId&&
            candidate.control==web::Control::Button&&(candidate.flags&web::Submit)){
-            submitForm(window,int(i));
+            if(!(candidate.flags&web::Disabled))activateFormControl(int(i));
             return true;
         }
     }
@@ -771,8 +771,15 @@ bool activateFormControl(int index){
         if(target&&doc->dispatch(target,E::Click))chooseInputColor(GetParent(edit),doc,index);
         return true;
     }
-    if(control.fileInput){
-        if(target&&doc->dispatch(target,E::Click))pickFile(GetParent(edit),doc,target);
+    if(control.control==web::Control::Button){
+        if(!target||!doc->dispatch(target,E::Click))return true;
+        if(tabs.empty()||!tabs[active].response||tabs[active].response->document!=doc||
+           size_t(index)>=doc->items.size()||doc->items[index].domNodeId!=target)return true;
+        const auto& button=doc->items[index];
+        auto window=GetParent(edit);
+        if(button.fileInput)pickFile(window,doc,target);
+        else if(button.flags&web::Reset)resetForm(window,index);
+        else if(button.flags&web::Submit)submitForm(window,index);
         return true;
     }
     if(control.summaryElement){
