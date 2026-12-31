@@ -61,7 +61,7 @@ void Layout::buildPaintPasses(){
             continue;
         }
         const size_t id=layers.size();
-        layers.push_back({i,rank[i],explicitZ?style.z:0,{},{}});
+        layers.push_back({i,rank[i],explicitZ?style.z:0,{},{},{},{}});
         layers[context].children.push_back(id);
         owners[i]=id;
         contexts[i]=ownContext?id:context;
