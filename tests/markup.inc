@@ -468,6 +468,16 @@ if(options.starts_with(L"--markup=")){
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);
     if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
+    navigate(w,base+L"/select-width");
+    {
+        auto page=wait();
+        if(!page||!page->layout)return 269;
+        std::vector<float> widths;
+        for(const auto& box:page->layout->boxes)
+            if(box.style->control==web::Control::Select)widths.push_back(box.width);
+        if(widths.size()!=4||widths[0]>=72||widths[1]<=100||widths[2]!=90||
+           std::abs(widths[3]-widths[1])>.1f)return 270;
+    }
     navigate(w,base+L"/forms");
     auto forms=wait();
     extern bool checkFormControls(const web::Document&);

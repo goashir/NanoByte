@@ -792,9 +792,10 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent,bool embedde
         item.background=0xfffaf9fc;
         std::fill_n(item.padding,4,2);
         const bool multi=tag=="textarea";
-        const float fieldWidth=multi?countAttribute("cols",20)*7.5f+6:
-            tag=="select"?72.f:countAttribute("size",20)*8.f+6;
-        item.width={fieldWidth,SizeUnit::Pixels};
+        if(tag!="select"){
+            const float fieldWidth=multi?countAttribute("cols",20)*7.5f+6:countAttribute("size",20)*8.f+6;
+            item.width={fieldWidth,SizeUnit::Pixels};
+        }
         item.height={multi?countAttribute("rows",2)*17.f+6:23.f,SizeUnit::Pixels};
         if(tag=="input"){
             const auto type=lower(attr(e,"type"));

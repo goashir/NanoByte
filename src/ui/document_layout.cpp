@@ -140,7 +140,7 @@ struct BoxDimensions {
 };
 
 BoxDimensions measureBox(const Document& doc,const Item& item,const Frame& parent,
-                         float viewportWidth,float viewportHeight,bool replaced){
+                         float viewportWidth,float viewportHeight,bool replaced,float optionWidth=-1){
     BoxDimensions box;
     auto resolveLength=[&](BoxLength value,float basis,float fallback,float minimum=0.f){
         return resolve(value,basis,viewportWidth,viewportHeight,fallback,minimum);
@@ -165,7 +165,7 @@ BoxDimensions measureBox(const Document& doc,const Item& item,const Frame& paren
     box.maxWidth=maxWidth;
     box.minHeight=content(item.minHeight,parent.contentHeight,0.f,heightEdges);
     box.maxHeight=std::max(box.minHeight,content(item.maxHeight,parent.contentHeight,1e9f,heightEdges));
-    box.width=content(item.width,parent.width,-1.f,widthEdges);
+    box.width=content(item.width,parent.width,optionWidth,widthEdges);
     box.height=content(item.height,parent.contentHeight,-1.f,heightEdges);
     box.ratio=item.aspectRatio;
     box.ratioWidthEdges=widthEdges;
@@ -470,9 +470,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         // DirectWrite requires a positive tab stop even for CSS tab-size: 0.
         layout.SetIncrementalTabStop(std::clamp(stop,.01f,8192.f));
     };
-    auto measureText=[&](size_t index){
-        auto& cached=intrinsicRuns[index];
-        if(cached)return *cached;
+    auto measureRun=[&](size_t index){
         const auto& part=doc.items[index];
         auto text=displayText(doc,part);
         IntrinsicRun result;
@@ -490,6 +488,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 measure->GetMetrics(&metrics);
                 result.width=metrics.widthIncludingTrailingWhitespace;
                 result.height=metrics.height;
+                if(part.flags&SelectOption)return result;
                 measure->DetermineMinWidth(&result.minWidth);
                 if(part.whiteSpace==WhiteSpaceMode::NoWrap||part.whiteSpace==WhiteSpaceMode::Pre)
                     result.minWidth=result.width;
@@ -507,8 +506,32 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 }
             }
         }
-        cached=result;
         return result;
+    };
+    auto measureText=[&](size_t index){
+        auto& cached=intrinsicRuns[index];
+        if(!cached)cached=measureRun(index);
+        return *cached;
+    };
+    // Size the control independently of its live selection. Option records
+    // are not painted, but their labels use the same font as the field.
+    std::unordered_map<size_t,float> selectWidths;
+    auto optionWidth=[&](size_t index){
+        const auto& field=doc.items[index];
+        if(field.kind!=Kind::Open||field.control!=Control::Select||
+           field.width.unit!=SizeUnit::Auto||field.width.intrinsic!=IntrinsicSize::None)return -1.f;
+        auto [it,inserted]=selectWidths.try_emplace(index,0.f);
+        if(inserted){
+            float widest=0;
+            for(size_t i=index+1;i<doc.items.size();++i){
+                const auto& part=doc.items[i];
+                if(part.kind==Kind::Close)break;
+                if((part.flags&SelectOption)&&part.controlId==field.controlId)
+                    widest=std::max(widest,measureRun(i).width);
+            }
+            it->second=std::min(8192.f,std::ceil(widest)+20.f);
+        }
+        return it->second;
     };
     auto indexBlocks=[&]{
         if(blockEnds.empty()){
@@ -547,7 +570,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 segment+=image.width+image.horizontalEdges+image.margin[1]+image.margin[3];
                 minimum=std::max(minimum,segment);
             }else if(part.kind==Kind::Open){
-                float specified=resolve(part.width,available,width,viewportHeight,-1);
+                float specified=resolve(part.width,available,width,viewportHeight,optionWidth(i));
                 maximum=std::max({maximum,segment,specified});segment=0;
             }else if(part.kind==Kind::Break||part.kind==Kind::Close){
                 maximum=std::max(maximum,segment);segment=0;
@@ -694,7 +717,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             blockHeight+=inlineHeight;
             if(anonymous&&!hasContent&&intrinsicBudget){begin=next;continue;}
             const bool image=!anonymous&&(item.image.length||item.imageAlt.length);
-            const auto dimensions=anonymous?BoxDimensions{}:measureBox(doc,item,frame,width,viewportHeight,image);
+            const auto dimensions=anonymous?BoxDimensions{}:measureBox(doc,item,frame,width,viewportHeight,image,optionWidth(begin));
             const auto& margin=dimensions.margin;
             auto axisMargin=[&](int before,int after,bool reverse){
                 if(reverse)std::swap(before,after);
@@ -719,6 +742,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const float specified=anonymous||item.flex.basisContent?-1:resolve(mainProperty,plan->mainSize,width,viewportHeight,-1);
             const float basis=anonymous?-1:resolve(item.flex.basis,plan->mainSize,width,viewportHeight,-1);
             const float contentEdges=!anonymous&&(item.flags&BorderBox)?0:mainEdges;
+            if(!anonymous&&optionWidth(begin)>=0)preferred=minimum=dimensions.width;
             const float natural=plan->column?(image?dimensions.height:blockHeight):image?dimensions.width:preferred;
             slot.intrinsicMain=plan->column&&specified<0&&basis<0&&!image;
             slot.autoMinMain=plan->column&&!item.scrollContainerY()&&(anonymous||item.minHeight.unit==SizeUnit::Auto);
@@ -820,12 +844,12 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             }else{
                 next=std::min(end,blockEnds[first]+1);
                 const bool replaced=child.image.length||child.imageAlt.length;
-                const auto dimensions=measureBox(doc,child,frame,width,viewportHeight,replaced);
+                const auto dimensions=measureBox(doc,child,frame,width,viewportHeight,replaced,optionWidth(first));
                 slot.order=child.flex.order;
                 slot.margin=dimensions.margin;
                 slot.autoMargin={child.margin[0].unit==SizeUnit::Auto,bool(child.flags&AutoRight),
                     child.margin[2].unit==SizeUnit::Auto,bool(child.flags&AutoLeft)};
-                slot.autoWidth=resolve(child.width,frame.width,width,viewportHeight,-1)<0&&!replaced;
+                slot.autoWidth=resolve(child.width,frame.width,width,viewportHeight,optionWidth(first))<0&&!replaced;
                 slot.autoHeight=resolve(child.height,frame.contentHeight,width,viewportHeight,-1)<0;
                 slot.minWidth=dimensions.minWidth+dimensions.horizontalEdges;
                 slot.maxWidth=dimensions.maxWidth+dimensions.horizontalEdges;
@@ -1548,7 +1572,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             }
             if(definite||grid.rows.available>=0)gridArea.contentHeight=grid.rows.span(size_t(gridSlot->row),gridSlot->rows);
         }
-        auto dimensions=measureBox(doc,s,detached?containing:gridSlot?gridArea:parent,width,viewportHeight,imageElement);
+        const float selectWidth=optionWidth(index);
+        auto dimensions=measureBox(doc,s,detached?containing:gridSlot?gridArea:parent,width,viewportHeight,imageElement,selectWidth);
         if(gridSlot){
             gridSlot->margin=dimensions.margin;
             const float horizontal=dimensions.horizontalEdges,vertical=dimensions.verticalEdges;
@@ -1569,7 +1594,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const auto left=positionInset(in[3],containing.width,width,viewportHeight);
             const float available=containing.width-left.value_or(0)-right.value_or(0)-
                 dimensions.margin[1]-dimensions.margin[3]-dimensions.horizontalEdges;
-            if(!imageElement&&!dimensions.widthFromRatio&&resolve(s.width,containing.width,width,viewportHeight,-1)<0)
+            if(!imageElement&&!dimensions.widthFromRatio&&resolve(s.width,containing.width,width,viewportHeight,selectWidth)<0)
                 dimensions.width=std::clamp(left&&right?std::max(0.f,available):
                     shrinkWidth(index,available),dimensions.minWidth,dimensions.maxWidth);
             if(!imageElement&&top&&bottom&&dimensions.height<0)
@@ -1595,7 +1620,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             dimensions.maxWidth=std::max(dimensions.minWidth,contentWidth(s.maxWidth,dimensions.maxWidth));
             dimensions.width=std::clamp(contentWidth(s.width,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
         }
-        if(inlineBox&&!s.flex.container&&!s.grid.container&&!imageElement&&!dimensions.widthFromRatio&&s.width.unit==SizeUnit::Auto&&
+        if(selectWidth<0&&inlineBox&&!s.flex.container&&!s.grid.container&&!imageElement&&!dimensions.widthFromRatio&&s.width.unit==SizeUnit::Auto&&
            s.width.intrinsic==IntrinsicSize::None)
             dimensions.width=std::clamp(shrinkWidth(index,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
         if(flexSlot){

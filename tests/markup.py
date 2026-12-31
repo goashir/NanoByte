@@ -173,6 +173,11 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<input name=t type=time min=22:00 max=02:00 step=900 value=23:30>'
                     b'<input name=l type=datetime-local step=0.001 value="2024-03-01 09:00:00.120">'
                     b'</form>')
+        elif self.path == '/select-width':
+            body = (b'<select><option>A</select>'
+                    b'<select><option>A<optgroup label="Group"><option disabled label="Very long option label">B</select>'
+                    b'<select style="width:90px"><option>Very long option label</select>'
+                    b'<select style="position:absolute"><option>Very long option label</select>')
         elif self.path == '/forms':
             body = ('<html><form action="/submit" method=post>'
                     '<input name=q value="nanobyte">'
