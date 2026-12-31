@@ -42,7 +42,7 @@ struct TableTracks {
     struct Cell {unsigned column=0;size_t lastRow=0;};
     std::vector<unsigned> columns;
     std::vector<Cell> cells;
-    std::unordered_map<size_t,std::vector<size_t>> firstRows,columnHints;
+    std::unordered_map<size_t,std::vector<size_t>> firstRows,columnHints,tableCells;
 };
 
 TableTracks planTableTracks(const Document& doc){
@@ -104,15 +104,16 @@ TableTracks planTableTracks(const Document& doc){
                     if(next>occupied.size())occupied.resize(next);
                     std::fill(occupied.begin()+column,occupied.begin()+next,row+span);
                     result.cells[index]={column,rows[row+span-1].item};
+                    result.tableCells[table.item].push_back(index);
                     column=next;
                     columns=std::max(columns,column);
                 }
             }
             first=end;
         }
-        if(!rows.empty()&&doc.items[table.item].fixedTableLayout)
+        if(!rows.empty())
             result.firstRows.emplace(table.item,std::move(table.rows.front().cells));
-        if(!table.columns.empty()&&doc.items[table.item].fixedTableLayout)
+        if(!table.columns.empty())
             result.columnHints.emplace(table.item,std::move(table.columns));
     }
     return result;
@@ -566,6 +567,67 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     auto shrinkWidth=[&](size_t open,float available){
         const auto size=measureIntrinsic(open,available);
         return std::clamp(std::max(0.f,available),size.minimum,size.maximum);
+    };
+    auto sizeAutoTable=[&](Frame& frame,size_t index,const BoxDimensions& dimensions,bool shrink){
+        const unsigned tracks=frame.columns;
+        const auto gutter=frame.columnSpacing*(tracks+1);
+        const float availableTracks=std::max(0.f,frame.width-gutter);
+        std::vector<float> minimum(tracks),preferred(tracks);
+        if(auto hints=tableTracks.columnHints.find(index);hints!=tableTracks.columnHints.end()){
+            unsigned column=0;
+            for(auto columnIndex:hints->second){
+                const auto& hint=doc.items[columnIndex];
+                const float desired=resolve(hint.width,availableTracks,width,viewportHeight,0.f);
+                std::fill_n(preferred.begin()+column,hint.columnSpan,desired);
+                if(hint.width.unit!=SizeUnit::Percent&&hint.width.percent==0)
+                    std::fill_n(minimum.begin()+column,hint.columnSpan,desired);
+                column+=hint.columnSpan;
+            }
+        }
+        if(auto entries=tableTracks.tableCells.find(index);entries!=tableTracks.tableCells.end()){
+            auto& cells=entries->second;
+            std::stable_sort(cells.begin(),cells.end(),[&](size_t a,size_t b){
+                return doc.items[a].columnSpan<doc.items[b].columnSpan;
+            });
+            for(auto cellIndex:cells){
+                const auto& cell=doc.items[cellIndex];
+                const auto span=cell.columnSpan;
+                const auto first=tableTracks.cells[cellIndex].column;
+                const auto metrics=measureIntrinsic(cellIndex,availableTracks);
+                const auto dimensions=measureBox(doc,cell,frame,width,viewportHeight,false);
+                const float cellEdges=dimensions.horizontalEdges-frame.columnSpacing*(span-1);
+                const float widthHint=resolve(cell.width,availableTracks,width,viewportHeight,-1.f);
+                const float hint=widthHint<0?0.f:widthHint+(cell.flags&BorderBox?0.f:dimensions.horizontalEdges);
+                const bool absolute=cell.width.unit!=SizeUnit::Percent&&cell.width.percent==0;
+                const float minimumWidth=std::max(std::max(metrics.minimum,dimensions.minWidth)+cellEdges,
+                    absolute?hint-frame.columnSpacing*(span-1):0.f);
+                const float preferredWidth=std::max(std::min(metrics.maximum,dimensions.maxWidth)+cellEdges,
+                    hint-frame.columnSpacing*(span-1));
+                const float minTotal=std::accumulate(minimum.begin()+first,minimum.begin()+first+span,0.f);
+                const float minExtra=std::max(0.f,minimumWidth-minTotal)/span;
+                for(unsigned column=first;column<first+span;++column){
+                    minimum[column]+=minExtra;
+                    preferred[column]=std::max(preferred[column],minimum[column]);
+                }
+                const float preferredTotal=std::accumulate(preferred.begin()+first,preferred.begin()+first+span,0.f);
+                const float extra=std::max(0.f,preferredWidth-preferredTotal)/span;
+                for(unsigned column=first;column<first+span;++column)preferred[column]+=extra;
+            }
+        }
+        const float minTotal=std::accumulate(minimum.begin(),minimum.end(),0.f);
+        const float preferredTotal=std::accumulate(preferred.begin(),preferred.end(),0.f);
+        const float wanted=shrink?std::clamp(std::min(availableTracks,preferredTotal),
+            std::max(0.f,dimensions.minWidth-gutter),std::max(0.f,dimensions.maxWidth-gutter)):availableTracks;
+        const float usable=std::max(minTotal,wanted);
+        const float progress=preferredTotal>minTotal?
+            std::clamp((usable-minTotal)/(preferredTotal-minTotal),0.f,1.f):0.f;
+        const float extra=std::max(0.f,usable-preferredTotal)/tracks;
+        auto& edges=tableColumnEdges[index];
+        edges.resize(tracks+1);
+        for(unsigned column=0;column<tracks;++column)
+            edges[column+1]=edges[column]+std::lerp(minimum[column],preferred[column],progress)+extra;
+        frame.columnEdges=&edges;
+        return usable+gutter;
     };
     auto makeFlex=[&](Frame& frame,size_t open,bool intrinsicCross=false){
         indexBlocks();
@@ -1649,6 +1711,20 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 }
                 frame.columnEdges=&edges;
             }
+        }else if((s.flags&Table)&&tracks){
+            const bool shrink=s.width.unit==SizeUnit::Auto&&s.width.intrinsic==IntrinsicSize::None&&!flexSlot&&!gridSlot;
+            const float resized=sizeAutoTable(frame,index,dimensions,shrink);
+            const float shift=frame.width-resized;
+            auto& tableBox=boxes[frame.box];
+            if(!flexSlot&&!gridSlot&&!inlineBox&&!detached){
+                const bool rtlParent=(enclosing.style?enclosing.style->flags:s.flags)&Rtl;
+                const float anchor=s.flags&AutoLeft?((s.flags&AutoRight)?.5f:1.f):(s.flags&AutoRight)?0.f:rtlParent?1.f:0.f;
+                const float move=shift>0||rtlParent?shift*anchor:0.f;
+                tableBox.x+=move;
+                frame.x+=move;
+            }
+            tableBox.width-=shift;
+            frame.width=resized;
         }
         if(s.position.mode!=PositionMode::Static)++positionDepth;
         if(s.wheelScrollY())++scrollDepth;
