@@ -750,6 +750,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.borderRadiusPercent=radius->unit==SizeUnit::Percent;
             }
         }
+        else if(key=="text-overflow"){
+            if(value=="inherit")item.textOverflowEllipsis=parent.textOverflowEllipsis;
+            else if(value=="ellipsis")item.textOverflowEllipsis=true;
+            else if(value=="clip"||value=="initial"||value=="unset"||value=="revert")item.textOverflowEllipsis=false;
+        }
         else if(key=="overflow"){
             if(value=="inherit"){
                 item.overflowClip=parent.overflowClip;

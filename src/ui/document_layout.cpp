@@ -683,10 +683,12 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 color=owner.items[item.controlId].color;
         return color;
     };
-    auto lineKey=[&](const Document& owner,std::wstring_view lineText,float lineWidth,unsigned flags,const std::vector<Run>& runs){
+    ComPtr<IDWriteInlineObject> ellipsisSign;
+    auto lineKey=[&](const Document& owner,std::wstring_view lineText,float lineWidth,unsigned flags,
+                     bool ellipsis,const std::vector<Run>& runs){
         std::uint64_t hash=0xcbf29ce484222325ull;
         auto mix=[&](std::uint64_t value){hash^=value+0x9e3779b97f4a7c15ull+(hash<<6)+(hash>>2);};
-        mix(std::hash<std::wstring_view>{}(lineText));mix(std::hash<float>{}(lineWidth));mix(flags);mix(runs.size());
+        mix(std::hash<std::wstring_view>{}(lineText));mix(std::hash<float>{}(lineWidth));mix(flags);mix(ellipsis);mix(runs.size());
         for(const auto& run:runs){
             const auto& item=*run.item;
             mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
@@ -716,7 +718,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         for(size_t i=0;i<oldLines.size();++i){
             const auto& line=oldLines[i];
             if(std::any_of(line.runs.begin(),line.runs.end(),[](const Run& run){return run.object();}))continue;
-            previousLines.emplace(lineKey(*previous,line.text,line.width,line.alignmentFlags,line.runs),i);
+            previousLines.emplace(lineKey(*previous,line.text,line.width,line.alignmentFlags,line.ellipsis,line.runs),i);
         }
     }
     auto flush=[&]{
@@ -757,14 +759,19 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         line.owner=frame.style?frame.box:LayoutBlock::root;
         // Reuse any unchanged shaped line, even after earlier DOM nodes move it.
         bool hasImage=std::any_of(spans.begin(),spans.end(),[](const Run& run){return run.object();});
+        line.ellipsis=!hasImage&&frame.style&&frame.style->textOverflowEllipsis&&frame.style->overflowClip&&
+            std::all_of(spans.begin(),spans.end(),[](const Run& run){
+                return run.item->whiteSpace==WhiteSpaceMode::NoWrap||run.item->whiteSpace==WhiteSpaceMode::Pre;
+            });
         if(!previousLines.empty()&&!hasImage){
-            auto key=lineKey(doc,text,lineWidth,flags,spans);
+            auto key=lineKey(doc,text,lineWidth,flags,line.ellipsis,spans);
             auto [first,last]=previousLines.equal_range(key);
             for(auto candidate=first;candidate!=last;++candidate){
                 auto oldIndex=candidate->second;
                 if(previousLineUsed[oldIndex])continue;
                 const auto& old=previous->layout->lines[oldIndex];
-                bool same=old.text==text&&old.width==lineWidth&&old.alignmentFlags==flags&&old.runs.size()==spans.size();
+                bool same=old.text==text&&old.width==lineWidth&&old.alignmentFlags==flags&&
+                    old.ellipsis==line.ellipsis&&old.runs.size()==spans.size();
                 for(size_t i=0;same&&i<spans.size();++i){
                     const auto& oldRun=old.runs[i];
                     const auto& currentRun=spans[i];
@@ -821,6 +828,13 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     wrapping=DWRITE_WORD_WRAPPING_WHOLE_WORD;
             }
             layout->SetWordWrapping(wrapping);
+            if(line.ellipsis){
+                if(!ellipsisSign)graphics.write->CreateEllipsisTrimmingSign(format,ellipsisSign.GetAddressOf());
+                if(ellipsisSign){
+                    const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+                    layout->SetTrimming(&trimming,ellipsisSign.Get());
+                }
+            }
             bool rtl=flags&Rtl;
             if(flags&AutoDirection)rtl=firstStrongRtl(text,rtl);
             layout->SetReadingDirection(rtl?DWRITE_READING_DIRECTION_RIGHT_TO_LEFT:DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);

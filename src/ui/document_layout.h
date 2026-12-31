@@ -31,6 +31,7 @@ struct Line {
     std::wstring text;
     std::vector<LineBox> lineBoxes;
     size_t owner=size_t(-1);
+    bool ellipsis=false;
     std::optional<D2D1_RECT_F> objectBounds(const Run& run) const;
 };
 struct Box {
