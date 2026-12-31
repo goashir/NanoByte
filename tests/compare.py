@@ -24,7 +24,8 @@ OUT = ROOT / 'build' / 'comparison'
 CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media')
 
 
-SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
+WIKI = ('wikipedia', 'wiki-en', 'wiki-fa')
+SITES = WIKI + ('zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
 
 
 class Handler(Site):
@@ -119,7 +120,8 @@ def compare(server, case, browsers, preset, backend, binary):
         raise RuntimeError(reason)
     width, top, bottom, dpi, limited, pending, images = map(int, Path('build/comparison.txt').read_text().split())
     if limited:
-        raise RuntimeError(f'{case} truncated')
+        metrics = Path('build/comparison-layout.txt').read_text().splitlines()[0]
+        raise RuntimeError(f'{case} truncated ({metrics})')
     (OUT / f'{case}-layout.txt').write_bytes(Path('build/comparison-layout.txt').read_bytes())
     native = Image.open('build/comparison.png').convert('RGB').crop((0, top, width, bottom))
     native.save(OUT / f'{case}-native.png')
@@ -187,7 +189,7 @@ def compare(server, case, browsers, preset, backend, binary):
 if __name__ == '__main__':
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('--case', choices=CASES, action='append')
-    args.add_argument('--live', choices=SITES + ('all',), action='append',
+    args.add_argument('--live', choices=SITES + ('wiki', 'all'), action='append',
                       help='Opt in to public HTTPS test pages and their live subresources')
     args.add_argument('--viewport', choices=('standard', 'narrow', 'wide'), default='standard')
     args.add_argument('--backend', choices=('curl', 'winhttp'), default='curl')
@@ -198,6 +200,8 @@ if __name__ == '__main__':
     if options.viewport != 'standard':
         OUT = OUT / options.viewport
     online = options.live or []
+    if 'wiki' in online:
+        online = list(dict.fromkeys([site for site in online if site != 'wiki'] + list(WIKI)))
     selected = (options.case or []) + list(SITES if 'all' in online else online) or CASES
     os.chdir(ROOT)
     OUT.mkdir(parents=True, exist_ok=True)

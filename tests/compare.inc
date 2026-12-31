@@ -2,6 +2,8 @@ if(options.starts_with(L"--compare=")){
     // Online comparisons use an explicit list of public test documents.
     static constexpr std::pair<std::wstring_view,std::wstring_view> sites[]={
         {L"wikipedia",L"https://www.wikipedia.org/"},
+        {L"wiki-en",L"https://en.wikipedia.org/wiki/HTML"},
+        {L"wiki-fa",L"https://fa.wikipedia.org/wiki/%D8%A7%DB%8C%D8%B1%D8%A7%D9%86"},
         {L"zoomit",L"https://www.zoomit.ir/"},
         {L"digiato",L"https://digiato.com/"},
         {L"github",L"https://github.com/"},
@@ -74,7 +76,7 @@ if(options.starts_with(L"--compare=")){
                 std::ofstream metrics("build/comparison-layout.txt");
                 metrics<<"style_us "<<doc.meta.styleMicros<<" layout_us "<<doc.layoutMicros
                        <<" paint_us "<<doc.paintMicros<<" items "<<doc.items.size()
-                       <<" dom_nodes "<<doc.meta.domCount<<" fonts "<<doc.webFonts.size()
+                       <<" text_units "<<doc.meta.used<<" packet_bytes "<<sizeof(web::Packet)<<" dom_nodes "<<doc.meta.domCount<<" fonts "<<doc.webFonts.size()
                        <<" css_bytes "<<web::stylesheetBudget-doc.meta.styleBytesLeft
                        <<" document_height "<<(doc.layout?int(std::lround(doc.layout->height)):0)<<"\n";
                 std::ofstream words("build/comparison-text.txt",std::ios::binary);
