@@ -130,6 +130,10 @@ public:
     void syncPosition(float scrollY);
     enum class WheelResult { Unhandled, Scrolled, Contained };
     WheelResult scrollContainerAt(const Document& doc,float x,float y,float delta,bool horizontal);
+    struct ScrollbarGeometry {D2D1_RECT_F track,thumb;float travel;};
+    struct ViewportScrollbar {ScrollbarGeometry geometry;unsigned trackColor,thumbColor;};
+    std::optional<ViewportScrollbar> viewportScrollbar(const Document& doc,float offset) const;
+    void paintViewportScrollbar(const Document& doc,float offset);
     struct ScrollbarDrag {size_t container;bool horizontal;float anchor;};
     std::optional<ScrollbarDrag> scrollbarAt(const Document& doc,float x,float y) const;
     bool dragScrollbar(const ScrollbarDrag& drag,float x,float y);
@@ -152,7 +156,7 @@ private:
     std::unordered_map<DomNodeId,size_t> fixedNodes;
     bool scrollPositioned=false;
     struct ScrollContainer {size_t box;float minX,maxX,maxY;FragmentOrigin offset;};
-    struct ScrollbarGeometry {D2D1_RECT_F track,thumb;float travel;};
+    static std::optional<ScrollbarGeometry> makeScrollbar(D2D1_RECT_F track,bool horizontal,float range,float offset);
     std::optional<ScrollbarGeometry> scrollbarGeometry(const ScrollContainer& scroll,bool horizontal) const;
     bool setContainerOffset(ScrollContainer& scroll,bool horizontal,float offset);
     std::vector<ScrollContainer> scrollContainers;

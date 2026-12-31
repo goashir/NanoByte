@@ -256,16 +256,40 @@ std::optional<Layout::ScrollbarGeometry> Layout::scrollbarGeometry(const ScrollC
         const float left=rtl?area.left:area.right-thickness;
         track=D2D1::RectF(left,area.top,left+thickness,area.bottom-(showX?thickness:0.f));
     }
+    return makeScrollbar(track,horizontal,horizontal?horizontalRange:scroll.maxY,
+                         horizontal?scroll.offset.x-scroll.minX:scroll.offset.y);
+}
+
+std::optional<Layout::ScrollbarGeometry> Layout::makeScrollbar(D2D1_RECT_F track,bool horizontal,float range,float offset){
     const float length=horizontal?track.right-track.left:track.bottom-track.top;
     if(length<=0)return {};
-    const float range=horizontal?horizontalRange:scroll.maxY;
-    const float offset=horizontal?scroll.offset.x-scroll.minX:scroll.offset.y;
     const float thumbLength=std::clamp(length*length/(length+range),std::min(16.f,length),length);
     const float travel=length-thumbLength;
     const float start=range>0?travel*std::clamp(offset/range,0.f,1.f):0.f;
     const auto thumb=horizontal?D2D1::RectF(track.left+start,track.top+1,track.left+start+thumbLength,track.bottom-1):
         D2D1::RectF(track.left+1,track.top+start,track.right-1,track.top+start+thumbLength);
     return ScrollbarGeometry{track,thumb,travel};
+}
+
+std::optional<Layout::ViewportScrollbar> Layout::viewportScrollbar(const Document& doc,float offset) const{
+    const float range=std::max(0.f,height-viewportHeight);
+    if(range<=.5f)return {};
+    const Item* root=nullptr;
+    for(const auto& item:doc.items){
+        if(item.kind!=Kind::Open)continue;
+        const auto node=doc.domNode(item.domNodeId);
+        const auto parent=node?doc.domNode(node->parent):nullptr;
+        if(parent&&parent->kind==DomNodeKind::Document)root=&item;
+        break;
+    }
+    if(root&&root->scrollbarWidth==ScrollbarWidth::None)return {};
+    const float thickness=root&&root->scrollbarWidth==ScrollbarWidth::Thin?5.f:9.f;
+    if(width<thickness)return {};
+    const float left=root&&(root->flags&Rtl)?0.f:width-thickness;
+    const auto bar=makeScrollbar(D2D1::RectF(left,offset,left+thickness,offset+viewportHeight),false,range,offset);
+    if(!bar)return {};
+    const bool custom=root&&root->customScrollbarColors;
+    return ViewportScrollbar{*bar,custom?root->scrollbarTrack:0x305b5964u,custom?root->scrollbarThumb:0xb0807b8bu};
 }
 
 std::optional<Layout::ScrollbarDrag> Layout::scrollbarAt(const Document& doc,float x,float y) const{

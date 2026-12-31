@@ -872,6 +872,18 @@ void Layout::paint(const Document& doc,float first,float last){
     }
 }
 
+void Layout::paintViewportScrollbar(const Document& doc,float offset){
+    const auto bar=viewportScrollbar(doc,offset);
+    if(!bar)return;
+    auto target=documentGraphics().target.Get();
+    if(auto ink=brush(bar->trackColor))target->FillRectangle(bar->geometry.track,ink);
+    if(auto ink=brush(bar->thumbColor)){
+        const auto& rect=bar->geometry.thumb;
+        const float radius=(rect.right-rect.left)*.5f;
+        target->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),ink);
+    }
+}
+
 void Layout::prepareImages(const Document& doc){
     auto& graphics=documentGraphics();
     for(const auto& [url,image]:doc.images){

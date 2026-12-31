@@ -77,7 +77,8 @@ namespace {
 struct ActiveScrollbarDrag {
     std::weak_ptr<web::Layout> layout;
     Identity tab;
-    web::Layout::ScrollbarDrag gesture;
+    std::optional<web::Layout::ScrollbarDrag> gesture;
+    float viewportAnchor=0;
 };
 std::optional<ActiveScrollbarDrag> scrollbarDrag;
 
@@ -107,8 +108,24 @@ bool moveScrollbarDrag(HWND window,int x,int y){
     }
     const int top=documentContentTop();
     layout->syncPosition(tab.viewport.offset/layout->scale);
-    if(layout->dragScrollbar(scrollbarDrag->gesture,x/layout->scale,(y-top+tab.viewport.offset)/layout->scale))
-        repaintScrolledDocument(window,*doc);
+    if(scrollbarDrag->gesture){
+        if(layout->dragScrollbar(*scrollbarDrag->gesture,x/layout->scale,(y-top+tab.viewport.offset)/layout->scale))
+            repaintScrolledDocument(window,*doc);
+    }else{
+        const auto bar=layout->viewportScrollbar(*doc,tab.viewport.offset/layout->scale);
+        if(!bar||bar->geometry.travel<=0){
+            cancelScrollbarDrag(window);
+            return true;
+        }
+        const float fraction=std::clamp(((y-top)/layout->scale-scrollbarDrag->viewportAnchor)/bar->geometry.travel,0.f,1.f);
+        const int offset=int(std::lround(fraction*tab.viewport.limit));
+        tab.viewport.scrollStarted=0;
+        tab.viewport.wheelRemainder=0;
+        if(tab.viewport.offset!=offset){
+            tab.viewport.offset=offset;
+            repaintScrolledDocument(window,*doc);
+        }
+    }
     return true;
 }
 bool beginScrollbarDrag(HWND window,int x,int y){
@@ -119,9 +136,18 @@ bool beginScrollbarDrag(HWND window,int x,int y){
     if(!doc||!doc->layout)return false;
     auto layout=doc->layout;
     layout->syncPosition(tab.viewport.offset/layout->scale);
-    auto gesture=layout->scrollbarAt(*doc,x/layout->scale,(y-top+tab.viewport.offset)/layout->scale);
-    if(!gesture)return false;
-    scrollbarDrag=ActiveScrollbarDrag{layout,tab.uid,*gesture};
+    const float docX=x/layout->scale,docY=(y-top+tab.viewport.offset)/layout->scale;
+    const auto viewport=layout->viewportScrollbar(*doc,tab.viewport.offset/layout->scale);
+    if(viewport&&viewport->geometry.travel>0&&docX>=viewport->geometry.track.left&&
+       docX<viewport->geometry.track.right&&docY>=viewport->geometry.track.top&&docY<viewport->geometry.track.bottom){
+        const auto& thumb=viewport->geometry.thumb;
+        const float anchor=docY>=thumb.top&&docY<thumb.bottom?docY-thumb.top:(thumb.bottom-thumb.top)*.5f;
+        scrollbarDrag=ActiveScrollbarDrag{layout,tab.uid,{},anchor};
+    }else{
+        auto gesture=layout->scrollbarAt(*doc,docX,docY);
+        if(!gesture)return false;
+        scrollbarDrag=ActiveScrollbarDrag{layout,tab.uid,gesture};
+    }
     SetCapture(window);
     if(GetCapture()!=window){
         scrollbarDrag.reset();

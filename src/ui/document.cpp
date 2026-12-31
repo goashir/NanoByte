@@ -127,6 +127,7 @@ bool paintDocument(HWND window,HDC dc,RECT dirty,web::Document& doc){
     target->BeginDraw();
     target->SetTransform(D2D1::Matrix3x2F(scale,0,0,scale,-float(dirty.left),float(start-offset-dirty.top)));
     layout->paint(doc,(dirty.top-start+offset)/scale,(dirty.bottom-start+offset)/scale);
+    layout->paintViewportScrollbar(doc,offset/scale);
     const bool usedGpu=bool(gfx.surface);
     auto result=gfx.present(dc,area,target->EndDraw());
     SetViewportOrgEx(dc,origin.x,origin.y,nullptr);
@@ -169,6 +170,15 @@ void invalidateDocumentUpdate(HWND window,web::Document& doc){
         InvalidateRect(window,nullptr,FALSE);
         return;
     }
+    auto invalidateScrollbar=[&](const web::Layout& view,const web::Document& owner){
+        if(auto bar=view.viewportScrollbar(owner,tab.viewport.offset/factor)){
+            RECT track{LONG(std::floor(bar->geometry.track.left*factor)),contentTop,
+                       LONG(std::ceil(bar->geometry.track.right*factor)),client.bottom};
+            InvalidateRect(window,&track,FALSE);
+        }
+    };
+    invalidateScrollbar(layout,*previous);
+    invalidateScrollbar(*doc.layout,doc);
     const float first=doc.layout->damageStart(*previous,doc);
     if(!std::isfinite(first)&&doc.layout->height==layout.height)return;
     const float screenTop=contentTop+(first-4.f)*factor-tab.viewport.offset;
