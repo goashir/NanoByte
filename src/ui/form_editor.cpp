@@ -1,4 +1,5 @@
 #include "document_forms.h"
+#include "../engine/html_input.h"
 #include "document_layout.h"
 #include "../engine/network.h"
 
@@ -209,6 +210,9 @@ bool handleFormEditorCommand(HWND window,WPARAM wParam,LPARAM lParam){
                 SendMessage(web::formEditor,EM_SETSEL,length,length);
                 web::syncingFormEditor=false;
             }
+            // Leave the active native edit buffer alone so the caret stays put.
+            if(field.control==web::Control::Text)
+                web::sanitizeSingleLine(value,field.textType,field.flags&web::Multiple);
             auto existing=doc->formValues.find(nodeId);
             if(existing==doc->formValues.end()||existing->second!=value){
                 doc->formValues[nodeId]=std::move(value);

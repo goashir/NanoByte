@@ -1,5 +1,6 @@
 #include "document_forms.h"
 #include "../engine/html_time.h"
+#include "../engine/html_input.h"
 #include "../engine/html_color.h"
 #include "../navigation.h"
 #include "../engine/network.h"
@@ -235,7 +236,7 @@ bool normalizeUrlValue(std::wstring_view value,std::wstring& normalized){
 bool normalizeNumberValue(std::wstring_view value,std::wstring& normalized,double& number){
     normalized.assign(trimInputSpace(value));
     if(normalized.empty()){number=0;return true;}
-    return parseFiniteNumber(normalized,number);
+    return web::htmlNumber(web::markup::utf8(normalized),number);
 }
 struct NumberConstraints {
     double minimum=0,maximum=0,base=0,step=1;

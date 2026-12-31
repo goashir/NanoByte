@@ -3,6 +3,7 @@
 #include "markup_urls.h"
 #include "frame_data.h"
 #include "html_time.h"
+#include "html_input.h"
 #include "html_color.h"
 #include "inline_svg.h"
 #include "css_rules.h"
@@ -616,7 +617,18 @@ struct Tree {
                 std::wstring normalized;
                 if(temporalValue(item.textType,wide(inputValue),number,&normalized))sanitized=utf8(normalized);
                 inputValue=sanitized;
-            }else inputPlaceholder=attr(e,"placeholder");
+            }else if(item.control==Control::Text){
+                inputPlaceholder=attr(e,"placeholder");
+                if(item.textType==TextType::Number){
+                    double number;
+                    if(!htmlNumber(inputValue,number))inputValue={};
+                }else if(item.textType==TextType::Email||item.textType==TextType::Url||
+                         inputValue.find_first_of("\r\n")!=Name::npos){
+                    sanitized.assign(inputValue);
+                    sanitizeSingleLine(sanitized,item.textType,item.flags&Multiple);
+                    inputValue=sanitized;
+                }
+            }
             item.name=writer.put(wide(attr(e,"name")));
             if(item.control==Control::Color){
                 item.flags|=HasValue;

@@ -173,6 +173,11 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<input name=t type=time min=22:00 max=02:00 step=900 value=23:30>'
                     b'<input name=l type=datetime-local step=0.001 value="2024-03-01 09:00:00.120">'
                     b'</form>')
+        elif self.path == '/input-values':
+            body = (b'<input value=" a&#10;b "><input type=email multiple value=" x@y , a@b , ">'
+                    b'<input type=url value=" https://a.b/&#13;x "><input type=number value="+1">'
+                    b'<input type=number value="1."><input type=number value="-.5e+2">'
+                    b'<input type=hidden value=" a&#10;b "><textarea>first&#10;second</textarea>')
         elif self.path == '/field-hints':
             body = (b'<style>input,textarea{color:#123456}'
                     b'input::placeholder{color:red!important;content:"WRONG"}'

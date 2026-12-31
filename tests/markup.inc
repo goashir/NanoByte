@@ -468,6 +468,17 @@ if(options.starts_with(L"--markup=")){
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);
     if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
+    navigate(w,base+L"/input-values");
+    {
+        auto page=wait();
+        if(!page)return 274;
+        std::vector<std::wstring_view> values;
+        for(const auto& item:page->items)
+            if((item.kind==web::Kind::Open&&item.control==web::Control::Text)||item.control==web::Control::Hidden)
+                values.push_back(page->read(item.value));
+        if(values!=std::vector<std::wstring_view>{L" ab ",L"x@y,a@b,",L"https://a.b/x",L"",L"",L"-.5e+2",L" a\nb "})
+            return 275;
+    }
     navigate(w,base+L"/field-hints");
     {
         auto page=wait();
