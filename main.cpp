@@ -9,6 +9,7 @@
 #include "src/ui/document_layout.h"
 #include "src/ui/permissions.h"
 #include "src/engine/websocket.h"
+#include "src/engine/markup_text.h"
 #include "src/storage/lru.h"
 #include "tests/graphics.inc"
 void paintTestMenu(HDC);

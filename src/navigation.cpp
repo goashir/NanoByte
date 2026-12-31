@@ -385,7 +385,12 @@ void tickLoads(HWND w,web::Time now){
                 if(p.document&&p.document->meta.complete){
                     auto& doc=*p.document;
                     if(doc.meta.html){
+#ifdef BROWSER_SMOKE_TEST
+                        auto live=_wgetenv(L"NANOBYTE_COMPARE_SOURCE");
+                        const size_t sourceLimit=live&&!wcscmp(live,L"1")?web::htmlLimit:256*1024;
+#else
                         constexpr size_t sourceLimit=256*1024;
+#endif
                         p.sourceLimited=p.truncated||p.bytes.size()>sourceLimit;
                         p.source.assign(p.bytes,0,sourceLimit);
                         doc.meta.limited|=p.truncated;

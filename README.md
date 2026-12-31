@@ -106,6 +106,12 @@ For an optional live HTTPS check, run the test executable with `--live-https` an
 
 These figures come from one snapshot of the running offline preview using PowerShell Get-Process and the size of the release executable. The two memory counters overlap. Usage varies with window size, tabs and system conditions. These historical measurements predate the current networking and rendering code.
 
+## Script-free comparisons
+
+Build the test target with `./build.ps1 -TestBuild`. Run `python -B tests/compare.py` with Pillow, Playwright and its Firefox and Chromium browsers installed. Optional `NANOBYTE_CHROMIUM` and `NANOBYTE_FIREFOX` paths select installed test engines. The default suite uses loopback only. The flat-color control requires an exact match. Other fixtures report pixel differences for inspection.
+
+Use `--live wikipedia` or `--live all` to opt in to public HTTPS pages and their subresources. The reference browsers replay the HTML returned to NanoByte with scripting disabled. Subresources are fetched independently and response headers other than the content type are not replayed. Check the pending resource flag before interpreting visual differences. The ignored build directory holds the last HTML response, screenshots, differences and JSON reports. Browser profiles are isolated for each test.
+
 ## Build on Windows
 
 Install Git for Windows (including Perl and sh), w64devkit, CMake and Ninja and add their bin directories to PATH. The first build uses Windows curl.exe and tar.exe to fetch and verify pinned source archives for libcurl 8.24.0, OpenSSL 3.5.10, ngtcp2 1.27.1, nghttp3 1.20.0, zlib 1.4, nghttp2 1.68.0, Brotli 1.2.0, Zstandard 1.5.7 and the pinned Lexbor snapshot. The build caches the static libraries in `build/deps`. No separate libcurl, OpenSSL, ngtcp2, nghttp3 or zlib DLL is required at runtime. [Third-party notices](THIRD_PARTY.txt) are embedded in the executable.

@@ -1,10 +1,23 @@
 if(options.starts_with(L"--compare=")){
-    // Only the loopback test server may select the document.
+    // Online comparisons use an explicit list of public test documents.
+    static constexpr std::pair<std::wstring_view,std::wstring_view> sites[]={
+        {L"wikipedia",L"https://www.wikipedia.org/"},
+        {L"zoomit",L"https://www.zoomit.ir/"},
+        {L"digiato",L"https://digiato.com/"},
+        {L"github",L"https://github.com/"},
+        {L"mdn",L"https://developer.mozilla.org/en-US/docs/Web/HTML"},
+        {L"stackoverflow",L"https://stackoverflow.com/"},
+        {L"nobatinjast",L"https://nobatinjast.ir/"},
+        {L"wordpress",L"https://fa.wordpress.org/"}
+    };
     auto port=options.substr(10);
-    if(port.empty()||port.size()>5||port.find_first_not_of(L"0123456789")!=port.npos)return 211;
+    std::wstring url;
+    for(auto [name,address]:sites)if(port==name)url=address;
+    const bool live=!url.empty();
+    if(!live&&(port.empty()||port.size()>5||port.find_first_not_of(L"0123456789")!=port.npos))return 211;
     net::configure(false,L"direct");
     SetWindowPos(w,nullptr,0,0,px(960),px(680),SWP_NOACTIVATE);
-    navigate(w,L"http://127.0.0.1:"+port+L"/fixture");
+    navigate(w,live?url:L"http://127.0.0.1:"+port+L"/fixture");
     Surface image;
     auto screen=GetDC(w);
     const int top=px(96),bottom=px(680);
@@ -12,17 +25,46 @@ if(options.starts_with(L"--compare=")){
     ReleaseDC(w,screen);
     if(!dc)return 212;
     unsigned stable=0;
-    for(unsigned attempt=0;attempt<1500;++attempt){
+    ULONGLONG waitStart=0;
+    for(unsigned attempt=0;attempt<(live?7000u:1500u);++attempt){
         tickLoads(w,GetTickCount64());
         auto& tab=tabs[active];
         auto page=tab.response;
-        if(!page||tab.crashed||(page->done&&page->failed))return 213;
+        if(!page||tab.crashed)return 213;
+        if(page->done&&page->failed){
+            std::ofstream("build/comparison-error.txt")<<web::markup::utf8(page->title);
+            return 217;
+        }
+        if(live&&page->done&&page->httpStatus!=200){
+            std::ofstream("build/comparison-error.txt")<<"HTTP "<<page->httpStatus;
+            return 218;
+        }
         if(page->document&&page->document->meta.complete&&!tab.load){
+            if(!waitStart)waitStart=GetTickCount64();
+            maintainEngines(w);
+            if(tab.crashed||!tab.response)return 213;
             paintContent(w,dc,{0,top,width,bottom});
+            auto pending=[](auto& resources){
+                return std::any_of(resources.begin(),resources.end(),[](auto& r){return !r.consumed;});
+            };
+            bool loading;
+            {
+                std::scoped_lock lock(page->imageGuard,page->fontGuard);
+                loading=pending(page->images)||pending(page->fonts);
+            }
+            if(loading&&GetTickCount64()-waitStart<10000){stable=0;Sleep(50);continue;}
             if(!page->eagerImagesPending&&++stable>=5){
+                if(live){
+                    if(page->sourceLimited||page->source.empty())return 219;
+                    std::ofstream html("build/comparison.html.bin",std::ios::binary);
+                    html.write(page->source.data(),page->source.size());
+                    std::ofstream info("build/comparison-source.txt");
+                    info<<web::markup::utf8(page->url)<<"\n"<<web::markup::utf8(page->mime);
+                    if(!html||!info)return 215;
+                }
                 if(!preview(dc,L"build/comparison.png",bottom))return 214;
                 std::ofstream meta("build/comparison.txt");
-                meta<<width<<" "<<top<<" "<<bottom<<" "<<dpi<<" "<<page->document->meta.limited;
+                meta<<width<<" "<<top<<" "<<bottom<<" "<<dpi<<" "<<page->document->meta.limited<<" "<<loading<<" "<<page->document->images.size();
                 return meta?0:215;
             }
         }else stable=0;

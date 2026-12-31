@@ -647,7 +647,9 @@ bool external(std::wstring url){
     if(name.ends_with(L"."))name.pop_back();
     if(name.ends_with(L".test")||name.ends_with(L".example")||name.ends_with(L".invalid"))return {};
 #ifdef BROWSER_SMOKE_TEST
-    if(name!=L"127.0.0.1"&&name!=L"localhost")return {};
+    const auto live=_wgetenv(L"NANOBYTE_COMPARE_SOURCE");
+    if(name!=L"127.0.0.1"&&name!=L"localhost"&&
+       (!live||wcscmp(live,L"1")||!url.starts_with(L"https://")))return {};
 #endif
     return true;
 }

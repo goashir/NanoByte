@@ -4,6 +4,7 @@ Run after build.ps1 -TestBuild. Requires Pillow and Playwright with both engines
 Reports are diagnostic. Only the flat-color control must match exactly.
 """
 import argparse
+import hashlib
 import http.server
 import json
 import os
@@ -13,12 +14,15 @@ import threading
 import uuid
 
 from PIL import Image, ImageChops
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as BrowserError, sync_playwright
 from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
 CASES = ('control', 'compat', 'table', 'lists', 'flex', 'position', 'responsive', 'forms')
+
+
+SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
 
 
 class Handler(Site):
@@ -44,21 +48,37 @@ def compare(server, case, browsers):
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = subprocess.SW_HIDE
-    subprocess.run(['build/test.exe', f'--compare={port}'], timeout=25, check=True,
-                   env=dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4())), startupinfo=startup,
+    live = case in SITES
+    target = case if live else port
+    status = Path('build/comparison-error.txt')
+    status.unlink(missing_ok=True)
+    proc = subprocess.run(['build/test.exe', f'--compare={target}'], timeout=85 if live else 25,
+                   env=dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()), NANOBYTE_COMPARE_SOURCE='1' if live else '0'), startupinfo=startup,
                    creationflags=subprocess.CREATE_NO_WINDOW)
-    width, top, bottom, dpi, limited = map(int, Path('build/comparison.txt').read_text().split())
+    if proc.returncode:
+        reason = status.read_text(encoding='utf8') if status.exists() else f'native exit {proc.returncode}'
+        raise RuntimeError(reason)
+    width, top, bottom, dpi, limited, pending, images = map(int, Path('build/comparison.txt').read_text().split())
     if limited:
         raise RuntimeError(f'{case} truncated')
     native = Image.open('build/comparison.png').convert('RGB').crop((0, top, width, bottom))
     native.save(OUT / f'{case}-native.png')
-    result = dict(case=case, pixels=native.size, dpi=dpi)
+    result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)
+    url = f'http://127.0.0.1:{port}/fixture'
+    if live:
+        url, mime = Path('build/comparison-source.txt').read_text(encoding='utf8').splitlines()
+        source = Path('build/comparison.html.bin').read_bytes()
+        result.update(url=url, html_sha256=hashlib.sha256(source).hexdigest())
     for name, browser in browsers.items():
         viewport = dict(width=round(width*96/dpi), height=round((bottom-top)*96/dpi))
         page = browser.new_page(java_script_enabled=False, viewport=viewport, device_scale_factor=dpi/96)
         try:
             path = OUT / f'{case}-{name}.png'
-            response = page.goto(f'http://127.0.0.1:{port}/fixture')
+            if live:
+                # Replay NanoByte's exact response at its original URL. CSS and images
+                # are fetched separately, so a pixel difference is diagnostic only.
+                page.route(url, lambda route: route.fulfill(body=source, content_type=mime), times=1)
+            response = page.goto(url, timeout=25000)
             if response.status != 200:
                 raise RuntimeError(f'{case} returned {response.status}')
             page.screenshot(path=str(path))
@@ -71,6 +91,10 @@ def compare(server, case, browsers):
             histogram = ImageChops.lighter(red, ImageChops.lighter(green, blue)).histogram()
             result[name] = dict(version=browser.version, changed=sum(histogram[1:]),
                                 above16=sum(histogram[17:]))
+        except BrowserError as exc:
+            if not live:
+                raise
+            result[name] = dict(error=str(exc).splitlines()[0])
         finally:
             page.close()
     return result
@@ -79,7 +103,11 @@ def compare(server, case, browsers):
 if __name__ == '__main__':
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('--case', choices=CASES, action='append')
-    selected = args.parse_args().case or CASES
+    args.add_argument('--live', choices=SITES + ('all',), action='append',
+                      help='Opt in to public HTTPS test pages and their live subresources')
+    options = args.parse_args()
+    online = options.live or []
+    selected = (options.case or []) + list(SITES if 'all' in online else online) or CASES
     os.chdir(ROOT)
     OUT.mkdir(parents=True, exist_ok=True)
     with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, sync_playwright() as pw:
@@ -88,9 +116,16 @@ if __name__ == '__main__':
             browsers = {name: getattr(pw, name).launch(executable_path=os.getenv('NANOBYTE_' + name.upper())) for name in ('firefox', 'chromium')}
             rows = []
             for case in selected:
-                rows.append(compare(server, case, browsers))
+                try:
+                    rows.append(compare(server, case, browsers))
+                except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                    if case not in SITES:
+                        raise
+                    rows.append(dict(case=case, error=str(exc)))
                 print(rows[-1], flush=True)
-                (OUT / 'report.json').write_text(json.dumps(rows, indent=2))
+                (OUT / ('live.json' if online else 'report.json')).write_text(json.dumps(rows, indent=2))
+            if any('error' in row or any('error' in row[name] for name in browsers) for row in rows):
+                raise SystemExit('Some pages could not be compared. See live.json.')
             if any(row[name]['changed'] for row in rows if row['case']=='control' for name in browsers):
                 raise SystemExit('Flat-color reference mismatch')
         finally:
