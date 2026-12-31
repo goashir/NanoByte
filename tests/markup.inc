@@ -302,6 +302,11 @@ if(options.starts_with(L"--markup=")){
             seen=item.visible&&!item.pointerTarget()&&!item.textSelectable;
         if(!seen)return 256;
     }
+    navigate(w,base+L"/object-http");
+    {
+        auto object=wait();
+        if(!object||text(*object)!=L"ObjectChildDeniedUnsupported")return 267;
+    }
     navigate(w,base+L"/frame-http");
     {
         auto framed=wait();

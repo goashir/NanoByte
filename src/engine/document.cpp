@@ -147,7 +147,7 @@ struct Parser::State {
         auto head=lxb_dom_interface_node(doc->head);
         bool allowFrames=true;
         for(auto node=head->first_child;node;node=node->next){
-            if(node->local_name==LXB_TAG_META&&lower(attr(lxb_dom_interface_element(node),"http-equiv"))=="content-security-policy")
+            if(node->local_name==LXB_TAG_META&&lower(trim(attr(lxb_dom_interface_element(node),"http-equiv")))=="content-security-policy")
                 allowFrames=false;
         }
         for(auto node=head->first_child;node;node=node->next){
@@ -184,12 +184,20 @@ struct Parser::State {
                 });
                 ++index;
             }
-            if(node->local_name==LXB_TAG_IFRAME&&allowFrames&&pendingFrames.size()<4){
+            const bool object=node->local_name==LXB_TAG_OBJECT;
+            if((object||node->local_name==LXB_TAG_IFRAME)&&allowFrames&&pendingFrames.size()<4){
                 auto frame=lxb_dom_interface_element(node);
-                if(lxb_dom_element_has_attribute(frame,bytes("srcdoc"),6)||
+                if(object&&!acceptsHtmlObject(frame))continue;
+                if((!object&&lxb_dom_element_has_attribute(frame,bytes("srcdoc"),6))||
                    lxb_dom_element_has_attribute(frame,bytes("csp"),3))continue;
-                auto src=attr(frame,"src");
+                auto src=trim(attr(frame,object?"data":"src"));
                 if(src.empty()||src.size()>4096)continue;
+                // Never prefetch resources from an inactive object fallback.
+                auto ancestor=node->parent;
+                unsigned depth=0;
+                while(ancestor&&ancestor!=root&&ancestor->local_name!=LXB_TAG_OBJECT&&depth++<domDepthLimit)
+                    ancestor=ancestor->parent;
+                if(ancestor!=root||src.front()=='#'||lower(src.substr(0,5))=="data:")continue;
                 auto href=urls.target(src);
                 if(!href.empty()){
                     SheetLink request{0,std::move(href),{}};

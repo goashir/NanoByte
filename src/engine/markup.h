@@ -20,6 +20,10 @@ inline Name attr(Element* e,Name key){
     auto value=lxb_dom_element_get_attribute(e,bytes(key),key.size(),&n);
     return str(value,n);
 }
+inline bool acceptsHtmlObject(Element* element){
+    auto type=trim(attr(element,"type"));
+    return type.empty()||lower(trim(type.substr(0,type.find(';'))))=="text/html";
+}
 struct Writer {
     Packet& out;
     std::unordered_map<const lxb_css_rule_t*,size_t> order{};

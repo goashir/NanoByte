@@ -432,13 +432,18 @@ struct Tree {
         }
         if(name=="script"||name=="style"||name=="template"||name=="title"||
            name=="link"||name=="base"||name=="meta"||(embedded&&name=="iframe"))return;
-        // Only inert inline HTML is supported. Keep fallback children for
-        // unsupported formats, external URLs and documents with a CSP.
-        std::string objectSource;
-        if(name=="object"&&node->ns==LXB_NS_HTML&&!embedded&&!hasContentPolicy&&frameCount<16&&frameBytes){
-            auto type=trim(attr(e,"type"));
-            if(type.empty()||lower(trim(type.substr(0,type.find(';'))))=="text/html")
-                objectSource=frameData(attr(e,"data"),frameBytes);
+        // Network payloads have already passed the static frame loader's
+        // origin and response checks. Borrow them for this synchronous walk.
+        std::string inlineHtml;
+        Name objectSource;
+        if(name=="object"&&node->ns==LXB_NS_HTML&&!embedded&&!hasContentPolicy&&
+           frameCount<16&&frameBytes&&acceptsHtmlObject(e)){
+            if(frames&&frames->contains(node))objectSource=frames->at(node);
+            else{
+                inlineHtml=frameData(attr(e,"data"),frameBytes);
+                objectSource=inlineHtml;
+            }
+            if(objectSource.size()>frameBytes)objectSource={};
         }
         const bool embeddedObject=!objectSource.empty();
         auto style=precomputed?*precomputed:computeStyle(e,name,parent,embeddedObject);
