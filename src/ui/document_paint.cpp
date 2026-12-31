@@ -214,7 +214,7 @@ ID2D1BitmapBrush* Layout::backgroundBrush(const std::wstring& url,BackgroundRepe
     return value.Get();
 }
 
-void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip){
+void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_RECT_F origin,D2D1_RECT_F clip,float first,float last){
     auto& graphics=documentGraphics();
     if(!style.backgroundImage.length)return;
     auto url=std::wstring(doc.read(style.backgroundImage));
@@ -248,7 +248,7 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
     }
     if(scaleX<=0||scaleY<=0)return;
     const auto flags=unsigned(style.backgroundRepeat);
-    const auto repeat=BackgroundRepeat(flags&unsigned(BackgroundRepeat::None));
+    unsigned repeatFlags=flags&unsigned(BackgroundRepeat::None);
     const bool roundX=flags&unsigned(BackgroundRepeat::RoundX),roundY=flags&unsigned(BackgroundRepeat::RoundY);
     auto fitTiles=[](float area,float tile){
         return area/std::max(1.f,std::round(area/tile));
@@ -268,6 +268,57 @@ void Layout::paintBackgroundImage(const Document& doc,const Item& style,D2D1_REC
         origin.left+(origin.right-origin.left-width)*style.backgroundPositionX+style.backgroundOffsetX;
     float y=style.backgroundFromBottom?origin.bottom-height-style.backgroundOffsetY:
         origin.top+(origin.bottom-origin.top-height)*style.backgroundPositionY+style.backgroundOffsetY;
+    const bool spaceX=flags&unsigned(BackgroundRepeat::SpaceX),spaceY=flags&unsigned(BackgroundRepeat::SpaceY);
+    if(spaceX||spaceY){
+        const float countX=spaceX?std::floor((origin.right-origin.left)/width):0.f;
+        const float countY=spaceY?std::floor((origin.bottom-origin.top)/height):0.f;
+        if(spaceX&&countX<2)repeatFlags|=unsigned(BackgroundRepeat::Vertical);
+        if(spaceY&&countY<2)repeatFlags|=unsigned(BackgroundRepeat::Horizontal);
+        auto starts=[](float start,float end,float tile,float count,float clipStart,float clipEnd)->std::optional<std::vector<float>>{
+            std::vector<float> result;
+            if(count<2)return result;
+            const float step=(end-start-tile)/(count-1);
+            if(step<.25f)return {};
+            const float begin=std::max(0.f,std::ceil((clipStart-start-tile)/step));
+            const float finish=std::min(count-1,std::floor((clipEnd-start)/step));
+            if(finish-begin>4095)return {};
+            for(unsigned index=0;float(index)<=finish-begin;++index)result.push_back(start+(begin+index)*step);
+            return result;
+        };
+        const auto visible=D2D1::RectF(std::max(clip.left,0.f),std::max(clip.top,first),
+                                     std::min(clip.right,this->width),std::min(clip.bottom,last));
+        if(visible.left>=visible.right||visible.top>=visible.bottom)return;
+        const auto horizontal=starts(origin.left,origin.right,width,countX,visible.left,visible.right);
+        const auto vertical=starts(origin.top,origin.bottom,height,countY,visible.top,visible.bottom);
+        if(horizontal&&vertical&&((countX>=2&&horizontal->empty())||(countY>=2&&vertical->empty())))return;
+        if(horizontal&&vertical&&(!horizontal->empty()||!vertical->empty())&&
+           std::max<size_t>(1,horizontal->size())*std::max<size_t>(1,vertical->size())<=16384){
+            const auto& columns=*horizontal;
+            const auto& rows=*vertical;
+            auto tiled=backgroundBrush(url,BackgroundRepeat(repeatFlags));
+            if(!tiled)return;
+            auto target=graphics.target.Get();
+            auto fill=[&](float tileX,float tileY){
+                auto area=visible;
+                if(!columns.empty()||(repeatFlags&unsigned(BackgroundRepeat::Vertical))){
+                    area.left=std::max(area.left,tileX);
+                    area.right=std::min(area.right,tileX+width);
+                }
+                if(!rows.empty()||(repeatFlags&unsigned(BackgroundRepeat::Horizontal))){
+                    area.top=std::max(area.top,tileY);
+                    area.bottom=std::min(area.bottom,tileY+height);
+                }
+                if(area.left>=area.right||area.top>=area.bottom)return;
+                tiled->SetTransform(D2D1::Matrix3x2F(scaleX,0,0,scaleY,tileX,tileY));
+                target->FillRectangle(area,tiled);
+            };
+            if(columns.empty())for(float row:rows)fill(x,row);
+            else if(rows.empty())for(float column:columns)fill(column,y);
+            else for(float column:columns)for(float row:rows)fill(column,row);
+            return;
+        }
+    }
+    const auto repeat=BackgroundRepeat(repeatFlags);
     if(repeat!=BackgroundRepeat::None){
         if(auto tiled=backgroundBrush(url,repeat)){
             tiled->SetTransform(D2D1::Matrix3x2F(scaleX,0,0,scaleY,x,y));
@@ -583,7 +634,7 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
             rounded=pushRoundedClip(D2D1::RoundedRect(clip,radiusX,radiusY),geometry,layer);
         }
         fillBackground(style,origin,clip,paintColor);
-        paintBackgroundImage(doc,style,origin,clip);
+        paintBackgroundImage(doc,style,origin,clip,first,last);
         if(rounded)target->PopLayer();
     };
     auto drawDecoration=[&](float left,float right,float y,float thickness,DecorationStyle style,ID2D1Brush* ink){

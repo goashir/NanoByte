@@ -155,12 +155,12 @@ std::optional<BackgroundRepeat> backgroundRepeatValue(Name raw){
     if(raw=="repeat-y")return BackgroundRepeat::Vertical;
     const auto split=raw.find_first_of(" \t\r\n\f");
     const auto x=raw.substr(0,split),y=split==Name::npos?x:trim(raw.substr(split));
-    auto axis=[](Name value){return value=="repeat"||value=="no-repeat"||value=="round";};
+    auto axis=[](Name value){return value=="repeat"||value=="no-repeat"||value=="round"||value=="space";};
     if(!axis(x)||!axis(y))return {};
     const unsigned horizontal=x=="round"?unsigned(BackgroundRepeat::RoundX):
-        x=="no-repeat"?unsigned(BackgroundRepeat::Vertical):0;
+        x=="space"?unsigned(BackgroundRepeat::SpaceX):x=="no-repeat"?unsigned(BackgroundRepeat::Vertical):0;
     const unsigned vertical=y=="round"?unsigned(BackgroundRepeat::RoundY):
-        y=="no-repeat"?unsigned(BackgroundRepeat::Horizontal):0;
+        y=="space"?unsigned(BackgroundRepeat::SpaceY):y=="no-repeat"?unsigned(BackgroundRepeat::Horizontal):0;
     return BackgroundRepeat(horizontal|vertical);
 }
 

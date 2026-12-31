@@ -1,3 +1,4 @@
+#include <bit>
 #include "worker.h"
 #include "engine.h"
 #include <windows.h>
@@ -244,7 +245,7 @@ struct Process final : Worker {
             if(item.backgroundClip>BackgroundBox::Content)item.backgroundClip=BackgroundBox::Border;
             if(item.backgroundAttachment>BackgroundAttachment::Local)item.backgroundAttachment=BackgroundAttachment::Scroll;
             const auto repeat=unsigned(item.backgroundRepeat);
-            if(repeat>15||(repeat&4&&repeat&2)||(repeat&8&&repeat&1))item.backgroundRepeat=BackgroundRepeat::Both;
+            if(repeat>63||std::popcount(repeat&22u)>1||std::popcount(repeat&41u)>1)item.backgroundRepeat=BackgroundRepeat::Both;
             if(item.backgroundKind>BackgroundKind::RadialGradient)item.backgroundKind=BackgroundKind::Solid;
             if(item.gradientDirection>GradientDirection::TopLeft)item.gradientDirection=GradientDirection::Angle;
             item.gradientStopCount=std::clamp(item.gradientStopCount,2u,gradientStopLimit);
@@ -390,7 +391,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=77;
+    p->data->version=78;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
@@ -442,7 +443,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=77||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=78||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
        !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{

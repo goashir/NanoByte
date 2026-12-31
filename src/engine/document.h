@@ -41,7 +41,7 @@ enum class BackgroundBox : unsigned char { Border, Padding, Content };
 enum class BackgroundSize : unsigned { Auto,Contain,Cover,Explicit };
 enum class BackgroundKind : unsigned { Solid,LinearGradient,RadialGradient };
 enum class BackgroundRepeat : unsigned {
-    Both=0, Horizontal=1, Vertical=2, None=3, RoundX=4, RoundY=8
+    Both=0, Horizontal=1, Vertical=2, None=3, RoundX=4, RoundY=8, SpaceX=16, SpaceY=32
 };
 enum class GradientDirection : unsigned { Angle,TopRight,BottomRight,BottomLeft,TopLeft };
 enum class LineHeightKind : unsigned { Normal,Length,Number };
