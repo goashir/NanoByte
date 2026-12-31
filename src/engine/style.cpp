@@ -723,6 +723,13 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="hidden"||value=="collapse")item.visible=false;
             else if(value=="inherit"||value=="unset")item.visible=parent.visible;
         }else if(key=="cursor")applyCursor(item,parent,value);
+        else if(key=="user-select"||key=="-webkit-user-select"){
+            if(value=="inherit")item.userSelect=parent.userSelect;
+            else if(value=="auto"||value=="initial"||value=="unset"||value=="revert")item.userSelect=UserSelect::Auto;
+            else if(value=="none")item.userSelect=UserSelect::None;
+            else if(value=="text")item.userSelect=UserSelect::Text;
+            else if(value=="all")item.userSelect=UserSelect::All;
+        }
         else if(key=="pointer-events"){
             if(value=="none")item.pointerEvents=false;
             else if(value=="auto"||value=="initial"||value=="revert")item.pointerEvents=true;

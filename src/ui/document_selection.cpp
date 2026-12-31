@@ -6,11 +6,31 @@
 namespace {
 Identity selectionTab=0;
 bool selectingText=false;
+struct SelectionRange {web::TextPoint first,last;};
+SelectionRange selectionOrigin{};
+web::DomNodeId originGroup=0;
 
 bool before(web::TextPoint a,web::TextPoint b){
     return a.item<b.item||(a.item==b.item&&a.offset<b.offset);
 }
 bool same(web::TextPoint a,web::TextPoint b){return a.item==b.item&&a.offset==b.offset;}
+bool selectableRun(const web::Run& run,bool find=false){
+    return !run.imageMarker&&run.item->visible&&(find||run.item->textSelectable)&&
+        run.item->control==web::Control::None&&run.range.length;
+}
+SelectionRange selectionGroupRange(const web::Document& doc,web::TextPoint point){
+    SelectionRange range{point,point};
+    const auto group=doc.items[point.item].selectionGroup;
+    if(!group)return range;
+    for(const auto& line:doc.layout->lines)for(const auto& run:line.runs){
+        if(!selectableRun(run)||run.item->selectionGroup!=group)continue;
+        const auto index=unsigned(run.item-doc.items.data());
+        const web::TextPoint first{index,0},last{index,run.range.length};
+        if(before(first,range.first))range.first=first;
+        if(before(range.last,last))range.last=last;
+    }
+    return range;
+}
 bool textPointAt(int x,int y,web::Document& doc,web::TextPoint& point){
     auto& tab=tabs[active];
     if(!doc.layout||!tab.response||tab.response->document.get()!=&doc||dropdown)return false;
@@ -28,7 +48,7 @@ bool textPointAt(int x,int y,web::Document& doc,web::TextPoint& point){
         DWRITE_HIT_TEST_METRICS hit{};
         if(FAILED(line.layout->HitTestPoint(x/view.scale-line.x,position-line.y,&trailing,&inside,&hit))||!inside)continue;
         for(const auto& run:line.runs){
-            if(!run.item->pointerTarget()||run.item->control!=web::Control::None||hit.textPosition<run.range.startPosition||
+            if(!run.item->pointerTarget()||!selectableRun(run)||hit.textPosition<run.range.startPosition||
                hit.textPosition-run.range.startPosition>=run.range.length||
                !view.pointVisible(doc,run.item->domNodeId,x/view.scale,position,true)||
                !view.acceptsHit(doc,hitItem,*run.item))continue;
@@ -48,11 +68,12 @@ void updateSelection(web::Document& doc,web::TextPoint point){
 }
 }
 bool documentSelectionActive(){return selectingText;}
-bool documentHasSelection(){
-    return tabs[active].response&&tabs[active].response->document&&
-           tabs[active].response->document->hasSelection;
+bool documentSelectionExtended(){
+    if(!selectingText||!tabs[active].response||!tabs[active].response->document)return false;
+    const auto& doc=*tabs[active].response->document;
+    return doc.hasSelection&&(!same(doc.selectionAnchor,selectionOrigin.first)||!same(doc.selectionFocus,selectionOrigin.last));
 }
-bool beginDocumentSelection(int x,int y){
+bool beginDocumentSelection(HWND window,int x,int y){
     auto& tab=tabs[active];
     if(!tab.response||!tab.response->document)return false;
     web::TextPoint point;
@@ -60,9 +81,13 @@ bool beginDocumentSelection(int x,int y){
     if(!textPointAt(x,y,doc,point))return false;
     selectionTab=tab.uid;
     selectingText=true;
-    doc.selectionAnchor=doc.selectionFocus=point;
-    doc.hasSelection=false;
+    const bool hadSelection=doc.hasSelection;
+    selectionOrigin=selectionGroupRange(doc,point);
+    originGroup=doc.items[point.item].selectionGroup;
+    doc.selectionAnchor=selectionOrigin.first;
+    updateSelection(doc,selectionOrigin.last);
     doc.findActive=false;
+    if(hadSelection||doc.hasSelection)InvalidateRect(window,nullptr,FALSE);
     return true;
 }
 bool updateDocumentSelection(HWND window,int x,int y){
@@ -74,8 +99,14 @@ bool updateDocumentSelection(HWND window,int x,int y){
     auto& doc=*tabs[active].response->document;
     web::TextPoint point;
     if(!textPointAt(x,y,doc,point))return false;
-    bool changed=!same(doc.selectionFocus,point);
-    updateSelection(doc,point);
+    const auto current=originGroup&&doc.items[point.item].selectionGroup==originGroup?
+        selectionOrigin:selectionGroupRange(doc,point);
+    const bool backwards=before(current.first,selectionOrigin.first);
+    const auto anchor=backwards?selectionOrigin.last:selectionOrigin.first;
+    const auto end=backwards?current.first:current.last;
+    const bool changed=!same(doc.selectionAnchor,anchor)||!same(doc.selectionFocus,end);
+    doc.selectionAnchor=anchor;
+    updateSelection(doc,end);
     if(changed)InvalidateRect(window,nullptr,FALSE);
     return true;
 }
@@ -109,7 +140,7 @@ bool selectAllDocumentText(HWND window){
     bool found=false;
     web::TextPoint first{},last{};
     for(const auto& line:doc.layout->lines)for(const auto& run:line.runs){
-        if(run.imageMarker||!run.item->visible||run.item->control!=web::Control::None||!run.range.length)continue;
+        if(!selectableRun(run))continue;
         auto index=size_t(run.item-doc.items.data());
         if(index>=doc.items.size())continue;
         web::TextPoint begin{unsigned(index),0},end{unsigned(index),run.range.length};
@@ -135,7 +166,7 @@ bool copyDocumentSelection(HWND window){
     for(const auto& line:doc.layout->lines){
         std::wstring part;
         for(const auto& run:line.runs){
-            if(run.imageMarker||!run.item->visible||run.item->control!=web::Control::None)continue;
+            if(!selectableRun(run,doc.findActive))continue;
             auto index=unsigned(run.item-doc.items.data());
             if(index<begin.item||index>end.item)continue;
             auto from=index==begin.item?begin.offset:0u;

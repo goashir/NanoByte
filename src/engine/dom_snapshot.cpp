@@ -339,6 +339,10 @@ struct Tree {
         auto& item=style.item;
         item.domNodeId=domId(node);
         item.parentDomNodeId=domParentId(node);
+        item.textSelectable=item.userSelect==UserSelect::Auto?parent.textSelectable:item.userSelect!=UserSelect::None;
+        if(item.userSelect==UserSelect::Auto)item.selectionGroup=parent.selectionGroup;
+        else if(item.userSelect==UserSelect::All)
+            item.selectionGroup=parent.selectionGroup?parent.selectionGroup:item.domNodeId;
         item.tabIndex=0;
         item.hasTabIndex=false;
         Name tabIndex=trim(attr(e,"tabindex"));

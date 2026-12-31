@@ -671,7 +671,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
                 return 0;
             }
             pendingDocumentLink.clear();pendingLinkContext=false;
-            if(beginDocumentSelection(x,y)){
+            if(beginDocumentSelection(w,x,y)){
                 pendingDocumentLink=std::move(url);pendingLinkContext=newContext;
                 SetFocus(w);SetCapture(w);return 0;
             }
@@ -694,7 +694,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_LBUTTONDOWN&&(!header||y>=px(96))){
             clearDocumentSelection(w);
             pendingDocumentLink.clear();pendingLinkContext=false;
-            if(beginDocumentSelection(x,y)){
+            if(beginDocumentSelection(w,x,y)){
                 SetFocus(w);SetCapture(w);return 0;
             }
         }
@@ -762,7 +762,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_LBUTTONUP&&endRangeInput(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp)))return 0;
         if(msg==WM_LBUTTONUP&&documentSelectionActive()){
             updateDocumentSelection(w,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
-            bool selected=documentHasSelection();
+            bool selected=documentSelectionExtended();
             auto pending=std::move(pendingDocumentLink);
             pendingDocumentLink.clear();
             bool pendingContext=pendingLinkContext;

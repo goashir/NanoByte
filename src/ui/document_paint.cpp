@@ -704,7 +704,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 if(line.y+line.height<first||line.y>last)continue;
                 PaintClip ancestorClip(target,lineClip(line));
                 for(const auto& run:line.runs){
-                    if(!run.item->visible)continue;
+                    if(run.imageMarker||!run.item->visible||(!doc.findActive&&!run.item->textSelectable))continue;
                     auto index=unsigned(run.item-doc.items.data());
                     if(index<begin.item||index>end.item)continue;
                     auto from=index==begin.item?begin.offset:0u;
