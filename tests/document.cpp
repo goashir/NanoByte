@@ -16,12 +16,12 @@ bool checkTableLayout(const web::Document& doc){
         if(box.style->flags&web::TableCell)cells.push_back(&box);
     if(cells.size()!=7)return false;
     return cells[0]->x>cells[1]->x&&cells[0]->y==cells[1]->y&&cells[0]->width>0&&cells[1]->width>0&&
-           std::abs(cells[0]->width+cells[1]->width-480)<.01f&&
-           std::abs(cells[0]->x-cells[1]->x-cells[1]->width)<.01f&&
+           std::abs(cells[0]->width+cells[1]->width-474)<.01f&&
+           std::abs(cells[0]->x-cells[1]->x-cells[1]->width-2)<.01f&&
            cells[0]->width==cells[2]->width&&cells[1]->width==cells[3]->width&&
            cells[2]->x>cells[3]->x&&cells[2]->y==cells[3]->y&&cells[2]->height==cells[3]->height&&
-           cells[2]->height>cells[0]->height&&cells[4]->width==480&&
-           cells[4]->y>=cells[2]->y+cells[2]->height&&cells[5]->x<cells[6]->x&&cells[5]->width==240&&cells[6]->width==240;
+           cells[2]->height>cells[0]->height&&cells[4]->width==476&&
+           std::abs(cells[4]->y-cells[2]->y-cells[2]->height-2)<.01f&&cells[5]->x<cells[6]->x&&cells[5]->width==237&&cells[6]->width==237;
 }
 bool checkFormControls(const web::Document& doc){
     if(!web::documentGraphics().init())return false;

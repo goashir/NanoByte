@@ -743,11 +743,14 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.margin[0]=item.margin[2]=8;
         result.block=true;
     }
-    if(tag=="table")item.flags|=Table;
+    if(tag=="table"){
+        item.flags|=Table;
+        item.tableSpacingX=item.tableSpacingY=BoxLength{2};
+    }
     if(tag=="tr")item.flags|=TableRow;
     if(tag=="td"||tag=="th"){
         item.flags|=TableCell;
-        std::fill_n(item.padding,4,3);
+        std::fill_n(item.padding,4,1);
         if(tag=="th"){
             item.flags&=~(Left|Right|AlignEnd);
             item.flags|=Bold|Center;
@@ -756,7 +759,6 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     if(tag=="caption"){
         item.flags&=~(Left|Right|AlignEnd);
         item.flags|=Center;
-        item.margin[2]=4;
     }
     const bool formBox=tag=="input"||tag=="textarea"||tag=="select"||tag=="button";
     if(formBox){
