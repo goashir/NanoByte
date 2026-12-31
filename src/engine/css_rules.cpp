@@ -35,7 +35,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
        rule.name!="list-style-image"&&rule.name!="list-style-position"&&rule.name!="list-style"&&rule.name!="scroll-behavior"&&rule.name!="scrollbar-width"&&rule.name!="scrollbar-color"&&
        !rule.name.starts_with("overscroll-behavior")&&rule.name!="overflow-x"&&rule.name!="overflow-y"&&rule.name!="aspect-ratio"&&rule.name!="text-overflow"&&rule.name!="word-break"&&rule.name!="overflow-wrap"&&rule.name!="word-wrap"&&
        rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="text-decoration-style"&&rule.name!="text-decoration-color"&&rule.name!="text-decoration-thickness"&&rule.name!="text-underline-offset"&&
-       rule.name!="background-origin"&&rule.name!="background-clip"&&rule.name!="tab-size"&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
+       rule.name!="table-layout"&&rule.name!="background-origin"&&rule.name!="background-clip"&&rule.name!="tab-size"&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
        trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
        lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
@@ -255,9 +255,12 @@ bool supportsCondition(Name condition,unsigned depth=0){
         value=="revert"||decorationStyleValue(value).has_value();
     if(property=="overflow")return value=="visible"||value=="hidden"||value=="clip"||value=="auto"||value=="scroll"||value=="inherit"||
         value=="initial"||value=="unset"||value=="revert";
+    if(property=="table-layout")return value=="auto"||value=="fixed"||value=="inherit"||
+        value=="initial"||value=="unset"||value=="revert";
     if(property=="display")
         return value=="block"||value=="inline"||value=="inline-block"||value=="list-item"||
-               value=="none"||value=="contents"||value=="flex"||value=="inline-flex"||value=="grid"||value=="inline-grid";
+               value=="none"||value=="contents"||value=="flex"||value=="inline-flex"||value=="grid"||value=="inline-grid"||
+               value=="table"||value=="inline-table"||value=="table-row"||value=="table-cell"||value=="table-row-group";
     if(isGridProperty(property)){return supportsGridProperty(property,value);}
     if(isPositionProperty(property)){Item item;return applyPositionProperty(item,Item{},property,value);}
     if(isFlexProperty(property)){Item item;return applyFlexProperty(item,Item{},property,value);}

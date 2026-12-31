@@ -505,8 +505,11 @@ struct Tree {
         }
         if(item.control!=Control::None)item.controlId=writer.out.meta.count;
         if(item.control==Control::Hidden){item.kind=Kind::Text;writer.emit(item);return;}
-        if(item.flags&TableCell)
+        if((item.flags&TableCell)&&(name=="td"||name=="th")){
             item.columnSpan=unsigned(std::clamp(listInteger(attr(e,"colspan"),1),1LL,64LL));
+            const auto span=listInteger(attr(e,"rowspan"),1);
+            item.rowSpan=span<0?1u:unsigned(std::min(span,65534LL));
+        }
         ListCounter local{};
         if(name=="ol"||name=="ul"||name=="menu"){
             local={name=="ol",1,1};

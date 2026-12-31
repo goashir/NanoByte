@@ -783,7 +783,18 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         Name value=normalized;
         if(key=="color")continue;
         if(key=="display"){
-            item.inlineBlock=value=="inline-block"||(value=="inherit"&&parent.inlineBlock);
+            constexpr unsigned tableRoles=Table|TableRow|TableCell;
+            if(value=="table"||value=="inline-table"||value=="table-row"||value=="table-cell"||value=="table-row-group"||
+               value=="block"||value=="inline"||value=="inline-block"||value=="contents"||value=="list-item"||
+               value=="flex"||value=="inline-flex"||value=="grid"||value=="inline-grid"||
+               value=="initial"||value=="unset"||value=="inherit"){
+                item.flags&=~tableRoles;
+                if(value=="table"||value=="inline-table")item.flags|=Table;
+                else if(value=="table-row")item.flags|=TableRow;
+                else if(value=="table-cell")item.flags|=TableCell;
+                else if(value=="inherit")item.flags|=parent.flags&tableRoles;
+            }
+            item.inlineBlock=value=="inline-block"||value=="inline-table"||(value=="inherit"&&parent.inlineBlock);
             item.grid.container=value=="grid"||value=="inline-grid"||
                 (value=="inherit"&&parent.grid.container);
             item.grid.inlineContainer=value=="inline-grid"||(value=="inherit"&&parent.grid.inlineContainer);
@@ -794,7 +805,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="none")result.hidden=true;
             else if(value=="list-item"){result.block=true;result.listItem=true;}
             else if(value=="inline"||item.inlineBlock){result.block=item.inlineBlock;result.listItem=false;}
-            else if(value=="block"){result.block=true;result.listItem=false;}
+            else if(value=="block"||(item.flags&tableRoles)||value=="table-row-group"){result.block=true;result.listItem=false;}
             else if(value!="contents")result.block=true;
         }else if(key=="visibility"){
             if(value=="visible"||value=="initial"||value=="revert")item.visible=true;
@@ -1224,6 +1235,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.inlineAlign=InlineAlign::Offset;
                 item.inlineOffset=*offset;
             }
+        }
+        else if(key=="table-layout"){
+            if(value=="inherit")item.fixedTableLayout=parent.fixedTableLayout;
+            else if(value=="fixed")item.fixedTableLayout=true;
+            else if(value=="auto"||value=="initial"||value=="unset"||value=="revert")item.fixedTableLayout=false;
         }
         else if(key=="box-sizing")flag(item,BorderBox,value=="border-box");
         else if(key=="aspect-ratio")applyAspectRatio(item,parent,value);

@@ -230,7 +230,8 @@ struct Item {
     Span listStyleImage{};
     unsigned markerInk=0xff202124;
     Span markerImage() const {return kind==Kind::Open&&listItem&&!customMarkerContent?listStyleImage:Span{};}
-    unsigned columnSpan=1,linkId=0,implicitLabel=0;
+    unsigned columnSpan=1,rowSpan=1,linkId=0,implicitLabel=0;
+    bool fixedTableLayout=false;
     Control control=Control::None;
     TextType textType=TextType::Plain;
     unsigned controlId=0,formId=0,minLength=0,maxLength=4096;
@@ -250,7 +251,7 @@ struct Item {
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
                         backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,wordBreak,overflowWrap,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,cursor,accentMode,accentColor,userSelect,textSelectable,selectionGroup,opacity,textOverflowEllipsis,overflowX,overflowY,overscrollX,overscrollY,strikeThrough,overline,customDecorationColor,decorationColor,decorationThickness,underlineOffset,decorationStyle,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,scrollMarginTop,scrollPaddingTop,tabStopLength,tabSpaceCount,smoothScroll,aspectRatio,preferIntrinsicRatio,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
-                        elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,listMarkerInside,listItem,customMarkerContent,listStyleImage,markerInk,columnSpan,linkId,
+                        elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,listMarkerInside,listItem,customMarkerContent,listStyleImage,markerInk,columnSpan,rowSpan,fixedTableLayout,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
                         formPost,formValid,lazyImage,namedAnchor,detailsElement,detailsOpen,summaryElement)==
                std::tie(other.kind,other.domNodeId,other.parentDomNodeId,other.flags,other.color,other.background,
@@ -267,7 +268,7 @@ struct Item {
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.scrollMarginTop,other.scrollPaddingTop,other.tabStopLength,other.tabSpaceCount,other.smoothScroll,other.aspectRatio,other.preferIntrinsicRatio,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
-                        other.image,other.imageAlt,other.listStyle,other.listMarkerInside,other.listItem,other.customMarkerContent,other.listStyleImage,other.markerInk,other.columnSpan,other.linkId,other.implicitLabel,
+                        other.image,other.imageAlt,other.listStyle,other.listMarkerInside,other.listItem,other.customMarkerContent,other.listStyleImage,other.markerInk,other.columnSpan,other.rowSpan,other.fixedTableLayout,other.linkId,other.implicitLabel,
                         other.control,other.textType,other.controlId,other.formId,other.minLength,other.maxLength,
                         other.tabIndex,other.hasTabIndex,other.formPost,other.formValid,other.lazyImage,other.namedAnchor,
                         other.detailsElement,other.detailsOpen,other.summaryElement)&&

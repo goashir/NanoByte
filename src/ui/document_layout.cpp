@@ -25,10 +25,11 @@ struct Frame {
     size_t box;
     const Item* style;
     float contentHeight=-1,minHeight=0,maxHeight=1e9f,verticalEdges=0;
-    unsigned columns=0,nextColumn=0;
+    unsigned columns=0;
     bool tableRtl=false;
     float rowTop=0,rowBottom=0;
     std::vector<size_t> cells{};
+    const std::vector<float>* columnEdges=nullptr;
     float bottom=-std::numeric_limits<float>::infinity();
     size_t firstCharacter=0;
     float previousMargin=0,bottomMargin=0;
@@ -36,26 +37,82 @@ struct Frame {
     std::unique_ptr<GridLayout> grid{};
     std::unique_ptr<SuspendedFlow> inlineFlow{};
 };
-std::vector<unsigned> tableColumns(const Document& doc){
-    struct Scope {size_t table;unsigned slots;bool row;};
-    const auto noTable=doc.items.size();
-    std::vector<unsigned> columns(doc.items.size());
-    std::vector<Scope> stack{{noTable,0,false}};
+struct TableTracks {
+    struct Cell {unsigned column=0;size_t lastRow=0;};
+    std::vector<unsigned> columns;
+    std::vector<Cell> cells;
+    std::unordered_map<size_t,std::vector<size_t>> firstRows;
+};
+
+TableTracks planTableTracks(const Document& doc){
+    struct Row {size_t item;DomNodeId group;std::vector<size_t> cells;};
+    struct TablePlan {size_t item;std::vector<Row> rows;};
+    constexpr size_t noScope=std::numeric_limits<size_t>::max();
+    struct Scope {size_t table=noScope,row=noScope;};
+    std::vector<Scope> stack(1);
+    std::vector<TablePlan> tables;
+    DisclosureVisibility disclosure;
     for(size_t i=0;i<doc.items.size();++i){
         const auto& item=doc.items[i];
+        if(!disclosure.visit(item))continue;
         if(item.kind==Kind::Close){
             if(stack.size()>1)stack.pop_back();
         }else if(item.kind==Kind::Open){
-            auto& parent=stack.back();
-            if((item.flags&TableCell)&&parent.row&&parent.table!=noTable){
-                parent.slots+=item.columnSpan;
-                columns[parent.table]=std::max(columns[parent.table],parent.slots);
+            auto scope=stack.back();
+            if(item.flags&Table){
+                scope={tables.size(),noScope};
+                tables.push_back({i,{}});
+            }else if(scope.table!=noScope){
+                auto& rows=tables[scope.table].rows;
+                if(item.flags&TableRow){
+                    scope.row=rows.size();
+                    rows.push_back({i,item.parentDomNodeId,{}});
+                }else if((item.flags&TableCell)&&scope.row!=noScope){
+                    rows[scope.row].cells.push_back(i);
+                    scope.row=noScope;
+                }
             }
-            stack.push_back({item.flags&Table?i:parent.table,0,bool(item.flags&TableRow)});
+            stack.push_back(scope);
         }
     }
-    return columns;
+    TableTracks result;
+    result.columns.resize(doc.items.size());
+    result.cells.resize(doc.items.size());
+    for(auto& table:tables){
+        const auto& rows=table.rows;
+        auto& columns=result.columns[table.item];
+        for(size_t first=0;first<rows.size();){
+            size_t end=first+1;
+            while(end<rows.size()&&rows[end].group==rows[first].group)++end;
+            std::vector<size_t> occupied;
+            for(size_t row=first;row<end;++row){
+                unsigned column=0;
+                for(auto index:rows[row].cells){
+                    const auto& cell=doc.items[index];
+                    for(;;){
+                        auto blocked=column;
+                        while(blocked<column+cell.columnSpan&&
+                              (blocked>=occupied.size()||occupied[blocked]<=row))++blocked;
+                        if(blocked==column+cell.columnSpan)break;
+                        column=blocked+1;
+                    }
+                    const auto span=cell.rowSpan?std::min<size_t>(cell.rowSpan,end-row):end-row;
+                    const auto next=column+cell.columnSpan;
+                    if(next>occupied.size())occupied.resize(next);
+                    std::fill(occupied.begin()+column,occupied.begin()+next,row+span);
+                    result.cells[index]={column,rows[row+span-1].item};
+                    column=next;
+                    columns=std::max(columns,column);
+                }
+            }
+            first=end;
+        }
+        if(!rows.empty()&&doc.items[table.item].fixedTableLayout)
+            result.firstRows.emplace(table.item,std::move(table.rows.front().cells));
+    }
+    return result;
 }
+
 float resolve(BoxLength length,float basis,float viewportWidth,float viewportHeight,float fallback,float minimum=0.f){
     float value=length.value;
     switch(length.unit){
@@ -376,7 +433,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     }
     auto format=graphics.documentFormat.Get();
     if(doc.meta.limited)truncated=graphics.documentFormat;
-    std::vector<unsigned> columnsByItem;
+    TableTracks tableTracks;
+    std::unordered_map<size_t,std::vector<size_t>> spanningCellsEndingAt;
+    std::unordered_map<size_t,std::vector<float>> tableColumnEdges;
     std::vector<Frame> stack;
     stack.push_back({0,width,0,nullptr});
     std::vector<size_t> blockEnds;
@@ -1167,11 +1226,17 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             --gridDepth;
         }
         if(s.flags&TableRow){
-            y=std::max(y,frame.rowBottom);
-            content=std::max(content,y-frame.rowTop);
-            for(auto cellIndex:frame.cells){
-                auto& cell=boxes[cellIndex];
-                cell.height=std::max(cell.height,frame.rowTop+content-cell.y);
+            y=frame.rowBottom;
+            auto ending=spanningCellsEndingAt.find(blocks[frame.box].firstItem);
+            if(ending!=spanningCellsEndingAt.end()){
+                for(auto index:ending->second)y=std::max(y,boxes[index].y+boxes[index].height);
+            }
+            content=std::max({content,y-frame.rowTop,frame.minHeight});
+            const float bottom=frame.rowTop+content;
+            for(auto index:frame.cells)boxes[index].height=std::max(boxes[index].height,bottom-boxes[index].y);
+            if(ending!=spanningCellsEndingAt.end()){
+                for(auto index:ending->second)boxes[index].height=std::max(boxes[index].height,bottom-boxes[index].y);
+                spanningCellsEndingAt.erase(ending);
             }
         }
         if(content<0)content=std::clamp(y-box.y-box.padding[0]-s.border,frame.minHeight,frame.maxHeight);
@@ -1215,7 +1280,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(!s.position.outOfFlow()){
             parent.previousMargin=canCollapseSibling(s)?frame.bottomMargin:0.f;
             parent.bottom=std::max(parent.bottom,block.bottom);
-            if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow))
+            if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow)&&
+               (tableTracks.cells.empty()||!parent.columns||
+                tableTracks.cells[block.firstItem].lastRow==blocks[parent.box].firstItem))
                 parent.rowBottom=std::max(parent.rowBottom,y);
         }
         block.outgoingMargin=parent.previousMargin;
@@ -1470,13 +1537,17 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             topMargin=collapseMargins(parent.previousMargin,topMargin)-parent.previousMargin;
         if(!detached&&(s.flags&TableCell)&&parent.columns&&parent.style&&(parent.style->flags&TableRow)){
             const float track=parent.width/parent.columns;
-            const auto first=parent.nextColumn;
-            parent.nextColumn+=s.columnSpan;
-            boxWidth=track*s.columnSpan;
-            x=parent.x+track*first;
-            if(parent.tableRtl)x=parent.x+parent.width-track*parent.nextColumn;
+            const auto& placement=tableTracks.cells[index];
+            const auto start=placement.column,end=start+s.columnSpan;
+            const auto* edges=parent.columnEdges;
+            const float first=edges?(*edges)[start]:start*track;
+            const float last=edges?(*edges)[end]:end*track;
+            boxWidth=last-first;
+            x=parent.tableRtl?parent.x+parent.width-last:parent.x+first;
             y=parent.rowTop;
-            parent.cells.push_back(boxes.size());
+            const auto row=blocks[parent.box].firstItem;
+            if(placement.lastRow>row)spanningCellsEndingAt[placement.lastRow].push_back(boxes.size());
+            else parent.cells.push_back(boxes.size());
         }
         std::unique_ptr<SuspendedFlow> inlineFlow;
         if(flexSlot||gridSlot||inlineBox){x=parent.x;topMargin=0;}
@@ -1491,8 +1562,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         }
         y+=topMargin;
         boxes.push_back({x,y,boxWidth,0,&s,s.summaryElement&&parent.style&&parent.style->detailsOpen,padding,margin});
-        if((s.flags&Table)&&columnsByItem.empty())columnsByItem=tableColumns(doc);
-        const unsigned tracks=s.flags&Table?columnsByItem[index]:parent.columns;
+        if((s.flags&Table)&&tableTracks.columns.empty())tableTracks=planTableTracks(doc);
+        const unsigned tracks=s.flags&Table?tableTracks.columns[index]:parent.columns;
         const bool rtl=s.flags&Table?bool(s.flags&Rtl):parent.tableRtl;
         y+=s.border+padding[0];
         const float markerSpace=s.summaryElement?s.size+4.f:0.f;
@@ -1500,10 +1571,43 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             std::min(dimensions.maxHeight,std::max(dimensions.minHeight,s.size*1.25f)):dimensions.minHeight;
         stack.push_back({x+s.border+padding[3]+((s.flags&Rtl)?0.f:markerSpace),
                          std::max(0.f,boxWidth-dimensions.horizontalEdges-markerSpace),boxes.size()-1,&s,
-                         dimensions.height,minHeight,dimensions.maxHeight,dimensions.verticalEdges,tracks,0,rtl,y,y});
+                         dimensions.height,minHeight,dimensions.maxHeight,dimensions.verticalEdges,tracks,rtl,y,y});
         stack.back().firstCharacter=used;
         stack.back().bottomMargin=margin[2];
         auto& frame=stack.back();
+        // Table rows share their table's fixed track widths, including across row groups.
+        frame.columnEdges=(s.flags&Table)?nullptr:stack[stack.size()-2].columnEdges;
+        if((s.flags&Table)&&tracks&&s.fixedTableLayout&&s.width.unit!=SizeUnit::Auto){
+            const auto first=tableTracks.firstRows.find(index);
+            if(first!=tableTracks.firstRows.end()){
+                std::vector<float> widths(tracks,-1.f);
+                float specified=0;
+                unsigned assigned=0;
+                for(auto cellIndex:first->second){
+                    const auto& cell=doc.items[cellIndex];
+                    const float hint=resolve(cell.width,frame.width,width,viewportHeight,-1.f);
+                    if(hint<0)continue;
+                    float outer=hint;
+                    if(!(cell.flags&BorderBox))outer+=2*cell.border+
+                        resolve(cell.padding[1],frame.width,width,viewportHeight,0.f)+
+                        resolve(cell.padding[3],frame.width,width,viewportHeight,0.f);
+                    const auto start=tableTracks.cells[cellIndex].column;
+                    std::fill_n(widths.begin()+start,cell.columnSpan,outer/cell.columnSpan);
+                    specified+=outer;
+                    assigned+=cell.columnSpan;
+                }
+                const float extra=std::max(0.f,frame.width-specified)/std::max(1u,tracks-assigned);
+                const float ratio=specified>frame.width&&specified>0?frame.width/specified:1.f;
+                auto& edges=tableColumnEdges[index];
+                edges.resize(tracks+1);
+                for(unsigned column=0;column<tracks;++column){
+                    float size=widths[column]<0?extra:widths[column]*ratio;
+                    if(assigned==tracks)size+=std::max(0.f,frame.width-specified)/tracks;
+                    edges[column+1]=edges[column]+size;
+                }
+                frame.columnEdges=&edges;
+            }
+        }
         if(s.position.mode!=PositionMode::Static)++positionDepth;
         if(s.wheelScrollY())++scrollDepth;
         frame.inlineFlow=std::move(inlineFlow);
