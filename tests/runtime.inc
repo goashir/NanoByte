@@ -93,7 +93,11 @@ if(options.starts_with(L"--network=")){
         area.top=px(96);
         paintContent(w,dc,area);
         SendMessage(w,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
-        int offset=tabs[active].viewport.offset,index=active;
+        auto& scroll=tabs[active].viewport;
+        if(!scroll.scrollStarted||scroll.scrollTarget<=0)return 223;
+        scroll.scrollStarted=GetTickCount64()-200;
+        SendMessage(w,WM_TIMER,94,0);
+        int offset=scroll.offset,index=active;
         if(!offset)return 223;
         newTab(w);
         if(tabs[active].viewport.offset||tabs[active].viewport.limit)return 224;
@@ -156,7 +160,9 @@ if(options.starts_with(L"--network=")){
     for(int i=0;i<17;++i)if(get(L"/budget/"+std::to_wstring(i)).size()!=65536)return 176;
     auto cache=net::stats(false);
     if(cache.bytes<=1048576||cache.entries!=50||!cache.hits||!cache.misses)return 177;
-    net::adapt(970ull<<20);
+    net::adapt((budget::pressure-1)*budget::MiB);
+    if(net::stats(false).entries!=cache.entries)return 197;
+    net::adapt(budget::pressure*budget::MiB);
     if(net::stats(false).entries)return 197;
     net::adapt(0);
     net::configure(true,L"direct");
@@ -180,14 +186,6 @@ if(options.starts_with(L"--network=")){
     if(!downloads::checkTransfer(base+L"/switch",downloads::TransferCheck::Switch))return 192;
     if(get(L"/cookie")!=L"none")return 189;
     if(get(L"/encoding")!=L"2"||get(L"/encoding")!=L"2")return 233;
-    if(get(L"/persist")!=L"ok"||get(L"/private-only",true)!=L"ok")return 201;
-    if(get(L"/modified")!=L"ok"||get(L"/modified")!=L"ok")return 202;
-    if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 203;
-    net::trimCaches();
-    net::configure(true,L"direct");
-    if(!get(L"/promote").empty())return 204;
-    net::configure(false,L"direct");
-    if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 205;
     // Give the same server two origins, then verify the other origin survives the purge.
     const auto sibling=L"http://localhost:"+options.substr(10)+L"/hard-reload-sibling";
     if(get(L"/hard-reload-page")!=L"1"||get(L"/hard-reload-resource")!=L"1")return 209;
@@ -205,6 +203,15 @@ if(options.starts_with(L"--network=")){
     auto fresh=net::fetch(base+L"/hard-reload-page",false,{},{},L"GET",{},true);
     for(int i=0;i<500&&!fresh->done;++i)Sleep(10);
     if(!fresh->done||fresh->bytes!="2")return 213;
+    // Seed restart data only after the site-wide purge.
+    if(get(L"/persist")!=L"ok"||get(L"/private-only",true)!=L"ok")return 201;
+    if(get(L"/modified")!=L"ok"||get(L"/modified")!=L"ok")return 202;
+    if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 203;
+    net::trimCaches();
+    net::configure(true,L"direct");
+    if(!get(L"/promote").empty())return 204;
+    net::configure(false,L"direct");
+    if(get(L"/promote")!=L"ok"||get(L"/promote")!=L"ok")return 205;
     DestroyWindow(w);return 0;
 }
 if(options==L"--runtime"){
