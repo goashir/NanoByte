@@ -64,6 +64,7 @@ struct Job {
     Metadata meta;
     std::array<char,65536> buffer;
     size_t head=0,used=0;
+    bool omitCookies=false;
     bool attached=false,canceled=false,paused=false,headersReady=false,done=false;
     CURLcode result=CURLE_OK;
     std::condition_variable_any changed;
@@ -113,7 +114,8 @@ struct Job {
         meta.finalUrl=wide(url);
         if(!valid(meta.finalUrl))return false;
         constexpr const char* names[]={"Content-Type","Cache-Control","Age","Set-Cookie","Vary","ETag",
-                                        "Content-Length","Content-Encoding","Content-Range","Location","Last-Modified","Expires","Date"};
+                                        "Content-Length","Content-Encoding","Content-Range","Location","Last-Modified","Expires","Date",
+                                        "Access-Control-Allow-Origin"};
         static_assert(std::size(names)==size_t(Header::Count));
         for(size_t i=0;i<std::size(names);++i){
             curl_header* field=nullptr;
@@ -248,9 +250,12 @@ struct CurlSession final : Session {
         return jars.front().second.get();
     }
     bool attach(Job& j){
-        auto share=cookies(j.host);
-        if(!share||curl_easy_setopt(j.easy,CURLOPT_SHARE,share)||curl_easy_setopt(j.easy,CURLOPT_COOKIEFILE,"")||
-            curl_multi_add_handle(multi.get(),j.easy)!=CURLM_OK)return false;
+        if(!j.omitCookies){
+            auto share=cookies(j.host);
+            if(!share||curl_easy_setopt(j.easy,CURLOPT_SHARE,share)||
+               curl_easy_setopt(j.easy,CURLOPT_COOKIEFILE,""))return false;
+        }
+        if(curl_multi_add_handle(multi.get(),j.easy)!=CURLM_OK)return false;
         j.attached=true;return true;
     }
     void finish(Job& j,CURLcode code){
@@ -350,6 +355,7 @@ std::unique_ptr<Stream> CurlSession::open(Response& r,const std::wstring& input,
         auto stream=std::make_unique<CurlStream>(*this);
         auto& j=*stream->job;
         j.epoch=r.epoch;
+        j.omitCookies=r.omitCookies;
         j.host.assign(u.lpszHostName,u.dwHostNameLength);
         for(auto& c:j.host)c=towlower(c);
         std::string addresses;

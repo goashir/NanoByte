@@ -106,7 +106,8 @@ private:
 public:
     float width=0,height=0,viewportHeight=0,scale=1;
     bool orderedLines=true;
-    unsigned generation=0;
+    unsigned generation=0,fontRevision=0;
+    std::vector<std::shared_ptr<const WebFont>> fontLeases;
     std::vector<Box> boxes;
     std::vector<LayoutBlock> blocks;
     size_t reusedBlocks=0;

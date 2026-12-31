@@ -7,7 +7,7 @@ namespace {
 bool equivalentItem(const Document& oldDoc,const Item& oldItem,
                     const Document& doc,const Item& item){
     constexpr Span Item::* fields[]={
-        &Item::font,&Item::link,&Item::text,&Item::marker,&Item::name,&Item::placeholder,
+        &Item::font,&Item::fontList,&Item::link,&Item::text,&Item::marker,&Item::name,&Item::placeholder,
         &Item::optionValue,&Item::value,&Item::formAction,&Item::elementId,&Item::labelFor,
         &Item::minValue,&Item::maxValue,&Item::stepValue,&Item::image,&Item::imageAlt,
         &Item::backgroundImage
@@ -129,6 +129,7 @@ float Layout::damageStart(const Document& previous,const Document& current) cons
 }
 
 bool Layout::sameInput(const Document& a,const Document& b) const{
+    if(a.fontRevision!=b.fontRevision)return false;
     if(a.pendingFormReflow||b.pendingFormReflow||(!overflowClips.empty()&&a.domNodes!=b.domNodes)||
        a.text!=b.text||a.items!=b.items||a.formValues!=b.formValues||a.formSelections!=b.formSelections||
        a.meta.limited!=b.meta.limited||a.focusedControl!=b.focusedControl||a.focusedLink!=b.focusedLink||

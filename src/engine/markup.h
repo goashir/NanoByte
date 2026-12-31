@@ -41,6 +41,7 @@ struct Style {
     Item item{};
     bool block=false,hidden=false,listItem=false;
 };
+void indexFontFace(Writer& writer,Name source,size_t preludeEnd,const std::wstring* base);
 Style compute(Writer&,Element*,Name,const Item&);
 bool matchesMedia(Name raw,MediaViewport viewport);
 // The returned view borrows the HTML attributes of the image or its picture.

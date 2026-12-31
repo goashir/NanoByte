@@ -130,7 +130,7 @@ struct Process final : Worker {
         if(!InterlockedCompareExchange(&data->ready,0,0))return false;
         auto& packet=data->output;
         Meta meta=packet.meta;
-        if(meta.count>itemLimit||meta.used>charLimit||meta.pendingStyles>sheetLimit||meta.domCount>domNodeLimit){
+        if(meta.count>itemLimit||meta.used>charLimit||meta.pendingStyles>sheetLimit||meta.domCount>domNodeLimit||meta.fontCount>fontFaceLimit){
             TerminateProcess(process,6);
             return false;
         }
@@ -161,8 +161,23 @@ struct Process final : Worker {
         doc.meta=meta;
         doc.text.assign(packet.text,meta.used);
         doc.items.assign(packet.items,packet.items+meta.count);
+        doc.fontFaces.assign(packet.fonts,packet.fonts+meta.fontCount);
         InterlockedExchange(&data->ready,0);
         SetEvent(changed);
+        auto validFontFace=[&](const FontFaceRule& face){
+            if(face.sourceCount>fontSourceLimit||!face.sourceCount||face.rangeCount>fontRangeLimit||
+               face.style>FontStyle::Oblique||face.display>FontDisplay::Optional||
+               face.minWeight<1||face.maxWeight>999||face.minWeight>face.maxWeight||
+               face.minStretch<1||face.maxStretch>9||face.minStretch>face.maxStretch||
+               doc.read(face.family).empty()||face.family.length>128)return false;
+            for(unsigned i=0;i<face.sourceCount;++i)
+                if(face.sources[i].format>FontContainer::OpenType||face.sources[i].url.length>4096||
+                   doc.read(face.sources[i].url).empty())return false;
+            for(unsigned i=0;i<face.rangeCount;++i)
+                if(face.ranges[i].first>face.ranges[i].last||face.ranges[i].last>0x10ffff)return false;
+            return true;
+        };
+        std::erase_if(doc.fontFaces,[&](const FontFaceRule& face){return !validFontFace(face);});
         doc.title=doc.read(meta.title).substr(0,512);
         if(meta.icon.length<=4096)doc.icon=doc.read(meta.icon);
         for(auto& c:doc.title)if(c<32||(c>=0x202a&&c<=0x202e))c=L' ';
@@ -331,7 +346,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=44;
+    p->data->version=45;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
@@ -383,7 +398,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=44||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=45||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
        !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{

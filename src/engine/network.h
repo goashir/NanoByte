@@ -10,12 +10,12 @@
 #include <string>
 #include <vector>
 #include <cstdint>
-namespace web {class Worker;struct Document;struct ImageData;}
+namespace web {class Worker;struct Document;struct ImageData;struct WebFont;}
 namespace net {
 enum class Backend { Curl, WinHttp };
 Backend backend();
 void setBackend(Backend);
-enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Modified,Expires,Date,Count };
+enum class Header { Type,CacheControl,Age,SetCookie,Vary,ETag,Length,Encoding,Range,Location,Modified,Expires,Date,AllowOrigin,Count };
 struct Metadata {
     DWORD status=0;
     bool http2=false,http3=false;
@@ -39,7 +39,7 @@ enum class Stage { Queued, Cache, Dns, Connect, Waiting, Receiving };
 struct Response : Metadata {
     std::atomic<Stage>* progress=nullptr;
     void stage(Stage value){if(progress)progress->store(value,std::memory_order_relaxed);}
-    bool noRedirect=false;
+    bool noRedirect=false,omitCookies=false;
     std::shared_ptr<Session> session;
     std::unique_ptr<Stream> stream;
     std::wstring error;
@@ -59,6 +59,12 @@ struct ImageResource {
     std::shared_ptr<web::ImageData> decoded;
     bool ready=false,consumed=false;
     size_t decodedBytes=0;
+};
+struct FontResource {
+    std::wstring key;
+    std::shared_ptr<const web::WebFont> asset;
+    unsigned elapsed=0;
+    bool ready=false,consumed=false;
 };
 struct Page {
     std::atomic<bool> done=false;
@@ -80,6 +86,9 @@ struct Page {
     std::mutex imageGuard;
     std::vector<ImageResource> images;
     size_t imageBytes=0;
+    std::mutex fontGuard;
+    std::vector<FontResource> fonts;
+    size_t fontBytes=0;
     std::stop_source stylesCancel;
     std::shared_ptr<StylesheetBatch> styles;
     unsigned long long stylesDeadline=0,generation=0;
@@ -101,6 +110,7 @@ std::shared_ptr<Page> fetch(std::wstring,bool,std::weak_ptr<web::Worker> worker=
                             std::wstring method=L"GET",std::string body={});
 bool requestIcon(const std::shared_ptr<Page>&,std::wstring,bool);
 void requestImages(const std::shared_ptr<Page>&,bool,const std::vector<unsigned>&,bool includeLazy=false);
+void updateFonts(const std::shared_ptr<Page>&,bool);
 void requestStyles(const std::shared_ptr<Page>&,bool);
 void finishStyles(Page&);
 }

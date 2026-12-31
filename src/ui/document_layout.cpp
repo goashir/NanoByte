@@ -1,5 +1,6 @@
 #include "document_layout.h"
 #include "document_graphics.h"
+#include "../engine/web_font.h"
 #include "flex_layout.h"
 #include "grid_layout.h"
 #include <algorithm>
@@ -331,6 +332,8 @@ bool Layout::pointVisible(const Document& doc,DomNodeId id,float x,float y,bool 
 void Layout::build(const Document& doc,float available,float visibleHeight,float factor,const Document* previous,
                    const Layout* local){
     if(local)previous=&doc;
+    fontRevision=doc.fontRevision;
+    for(const auto& [key,font]:doc.webFonts)if(font)fontLeases.push_back(font);
     auto& graphics=documentGraphics();
     width=available;viewportHeight=visibleHeight;scale=factor;generation=graphics.generation;
     if(!graphics.documentFormat){
@@ -363,8 +366,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 100000.f,100000.f,&measure))){
                 DWRITE_TEXT_RANGE range{0,UINT32(text.size())};
                 measure->SetFontSize(float(part.size),range);
-                if(auto font=doc.read(part.font);!font.empty()&&font.size()<=80)
-                    measure->SetFontFamilyName(std::wstring(font).c_str(),range);
+                applyDocumentFont(*measure.Get(),doc,part,text,range);
                 measure->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(std::clamp(part.fontWeight,1u,999u)),range);
                 DWRITE_TEXT_METRICS metrics{};
                 measure->GetMetrics(&metrics);
@@ -684,7 +686,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     std::unordered_multimap<std::uint64_t,size_t> previousLines;
     std::vector<unsigned char> previousLineUsed;
     if(previous&&previous!=&doc&&!previous->pendingFormReflow&&previous->layout&&
-       previous->layout->generation==generation){
+       previous->layout->generation==generation&&previous->layout->fontRevision==fontRevision){
         const auto& oldLines=previous->layout->lines;
         previousLines.reserve(oldLines.size());
         previousLineUsed.resize(oldLines.size());
@@ -799,8 +801,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     object->Release();
                     continue;
                 }
-                if(auto font=doc.read(style.font);!font.empty()&&font.size()<=80)
-                    layout->SetFontFamilyName(std::wstring(font).c_str(),range);
+                applyDocumentFont(*layout,doc,style,std::wstring_view(text).substr(range.startPosition,range.length),range);
                 layout->SetFontSize(float(style.size),range);
                 if(spacing&&style.letterSpacing!=0){
                     const float half=style.letterSpacing*.5f;
@@ -1124,7 +1125,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     std::unordered_multimap<DomNodeId,size_t> oldBlocks;
     const Layout* oldLayout=local?local:previous?previous->layout.get():nullptr;
     if(oldLayout&&oldLayout->width==width&&oldLayout->viewportHeight==viewportHeight&&
-       oldLayout->scale==scale&&oldLayout->generation==generation){
+       oldLayout->scale==scale&&oldLayout->generation==generation&&oldLayout->fontRevision==fontRevision){
         for(size_t i=0;i<oldLayout->blocks.size();++i){
             const auto& block=oldLayout->blocks[i];
             if(block.reusable)oldBlocks.emplace(oldLayout->boxes[i].style->domNodeId,i);

@@ -73,7 +73,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.wordSpacing=parent.wordSpacing;
     item.lineHeightKind=parent.lineHeightKind;
     item.lineHeight=parent.lineHeight;
-    item.size=parent.size;item.color=parent.color;item.font=parent.font;item.link=parent.link;item.linkId=parent.linkId;
+    item.size=parent.size;item.color=parent.color;item.font=parent.font;item.fontList=parent.fontList;item.link=parent.link;item.linkId=parent.linkId;
     item.fontWeight=parent.fontWeight;
     item.fontStretch=parent.fontStretch;
     item.fontStyle=parent.fontStyle;
@@ -450,6 +450,15 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="lowercase")item.textTransform=TextTransform::Lowercase;
         }
         else if(key=="font-family"){
+            if(value=="inherit"||value=="unset"){
+                item.font=parent.font;item.fontList=parent.fontList;
+                continue;
+            }
+            if(value=="initial"||value=="revert"){
+                item.font={};item.fontList={};
+                continue;
+            }
+            item.fontList=writer.put(wide(Name(rule.value).substr(0,256)));
             auto name=trim(Name(rule.value).substr(0,rule.value.find(',')));
             if(name.size()>=2&&(name.front()=='"'||name.front()=='\'')){name.remove_prefix(1);name.remove_suffix(1);}
             if(name=="sans-serif")name="Segoe UI";

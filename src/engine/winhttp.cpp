@@ -40,23 +40,23 @@ struct WinStream final : Stream {
         else if(elapsed<50&&bytes==chunk)chunk=std::min(65536ul,chunk*2);
         return true;
     }
-    std::wstring query(DWORD code) const;
+    std::wstring query(DWORD code,const wchar_t* name=nullptr) const;
 };
-std::wstring WinStream::query(DWORD code) const {
+std::wstring WinStream::query(DWORD code,const wchar_t* name) const {
     DWORD index=0;
     std::wstring result;
     for(;;){
         DWORD n=0,probe=index;
-        WinHttpQueryHeaders(request.h,code,nullptr,nullptr,&n,&probe);
+        WinHttpQueryHeaders(request.h,code,name,nullptr,&n,&probe);
         if(!n)return result;
         if(n>65536||result.size()+n/2>32768)
             return code==WINHTTP_QUERY_VARY||code==WINHTTP_QUERY_SET_COOKIE?L"*":L"";
         std::wstring out(n/2,0);
         auto before=index;
-        if(!WinHttpQueryHeaders(request.h,code,nullptr,out.data(),&n,&index))return {};
+        if(!WinHttpQueryHeaders(request.h,code,name,out.data(),&n,&index))return {};
         if(!result.empty())result+=L",";
         result.append(out.data(),n/2);
-        if((code!=WINHTTP_QUERY_CACHE_CONTROL&&code!=WINHTTP_QUERY_VARY)||index<=before)return result;
+        if((code!=WINHTTP_QUERY_CACHE_CONTROL&&code!=WINHTTP_QUERY_VARY&&code!=WINHTTP_QUERY_CUSTOM)||index<=before)return result;
     }
 }
 
@@ -100,7 +100,8 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
         u.nScheme==INTERNET_SCHEME_HTTPS?WINHTTP_FLAG_SECURE:0);
     if(!request.h)return fail();
     DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,redirects=8;
-    DWORD disabled=WINHTTP_DISABLE_AUTHENTICATION|(r.noRedirect?WINHTTP_DISABLE_REDIRECTS:0);
+    DWORD disabled=WINHTTP_DISABLE_AUTHENTICATION|(r.noRedirect?WINHTTP_DISABLE_REDIRECTS:0)|
+        (r.omitCookies?WINHTTP_DISABLE_COOKIES:0);
     if(!WinHttpSetOption(request.h,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy))||
        !WinHttpSetOption(request.h,WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,&redirects,sizeof(redirects))||
        !WinHttpSetOption(request.h,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)))return fail();
@@ -128,8 +129,9 @@ std::unique_ptr<Stream> WinSession::open(Response& r,const std::wstring& url,con
     constexpr DWORD codes[]={WINHTTP_QUERY_CONTENT_TYPE,WINHTTP_QUERY_CACHE_CONTROL,WINHTTP_QUERY_AGE,
         WINHTTP_QUERY_SET_COOKIE,WINHTTP_QUERY_VARY,WINHTTP_QUERY_ETAG,WINHTTP_QUERY_CONTENT_LENGTH,
         WINHTTP_QUERY_CONTENT_ENCODING,WINHTTP_QUERY_CONTENT_RANGE,WINHTTP_QUERY_LOCATION,WINHTTP_QUERY_LAST_MODIFIED,WINHTTP_QUERY_EXPIRES,WINHTTP_QUERY_DATE};
-    static_assert(std::size(codes)==size_t(Header::Count));
+    static_assert(std::size(codes)==size_t(Header::AllowOrigin));
     for(size_t i=0;i<std::size(codes);++i)r.fields[i]=stream->query(codes[i]);
+    r.fields[size_t(Header::AllowOrigin)]=stream->query(WINHTTP_QUERY_CUSTOM,L"Access-Control-Allow-Origin");
     stream->incremental=!download&&!_wcsnicmp(r.header(Header::Type).c_str(),L"text/html",9);
     return stream;
 }

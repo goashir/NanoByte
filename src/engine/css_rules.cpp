@@ -311,7 +311,9 @@ struct SheetIndex {
                 }
             }else if(rule->type==LXB_CSS_RULE_AT_RULE){
                 auto at=lxb_css_rule_at(rule);
-                if(at->type==LXB_CSS_AT_RULE_MEDIA&&at->u.media){
+                if(at->type==LXB_CSS_AT_RULE_FONT_FACE&&enabled){
+                    indexFontFace(writer,source,at->prelude_end,base);
+                }else if(at->type==LXB_CSS_AT_RULE_MEDIA&&at->u.media){
                     Name prelude;
                     if(at->prelude_end>at->prelude_begin&&at->prelude_end<=source.size())
                         prelude=source.substr(at->prelude_begin,at->prelude_end-at->prelude_begin);
@@ -320,7 +322,8 @@ struct SheetIndex {
                     const auto& name=at->u.custom->name;
                     const auto& prelude=at->u.custom->prelude;
                     auto kind=lower(str(name.data,name.length));
-                    if(kind=="supports")
+                    if(kind=="font-face"&&enabled)indexFontFace(writer,source,at->prelude_end,base);
+                    else if(kind=="supports")
                         scan(at->u.custom->block,enabled&&supportsCondition(str(prelude.data,prelude.length)),true,depth+1);
                     else if(kind=="media")
                         scan(at->u.custom->block,enabled&&matchesMedia(str(prelude.data,prelude.length),writer.viewport),true,depth+1);

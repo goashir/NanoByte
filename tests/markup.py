@@ -170,6 +170,17 @@ class Site(http.server.BaseHTTPRequestHandler):
                 '<div id=fixed>Fixed</div><div id=hidden><div id=fixed-in-clip>Visible</div></div>'
                 '<div>Before <span id=inline-relative>inline</span> after</div><div id=tall></div>'
             ).encode()
+        elif self.path in ('/fixture.woff', '/fixture.woff2'):
+            body = (Path('tests/fonts') / self.path[1:]).read_bytes()
+            mime = 'font/' + self.path.rsplit('.', 1)[1]
+        elif self.path == '/web-fonts':
+            body = (
+                '<style>'
+                '@font-face {font-family:TestOne;src:url(/fixture.woff) format("woff");unicode-range:U+41}'
+                '@font-face {font-family:TestTwo;src:url(/fixture.woff2) format("woff2");unicode-range:U+41}'
+                '#font-a {font-family:TestOne,serif} #font-b {font-family:TestTwo,sans-serif}'
+                '</style><p id=font-a>A</p><p id=font-b>A</p>'
+            ).encode()
         elif self.path == '/responsive.css':
             body = b'#calc {color:#c02020} #responsive {row-gap:10px}'
             mime = 'text/css'

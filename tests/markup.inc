@@ -289,6 +289,25 @@ if(options.starts_with(L"--markup=")){
     paintContent(w,dc,{0,px(96),width,px(620)});
     if(!responsiveSnapshot(narrowPage,false)||tabs[active].worker.get()!=responsiveWorker||
        tabs[active].response!=responsivePage)return 188;
+    navigate(w,base+L"/web-fonts");
+    auto fonts=wait();
+    if(!fonts||fonts->fontFaces.size()!=2)return 189;
+    for(int i=0;i<400&&fonts->webFonts.size()<2;++i){
+        maintainEngines(w);
+        fonts=tabs[active].response->document;
+        Sleep(10);
+    }
+    if(fonts->webFonts.size()!=2||fonts->fontRevision<1)return 190;
+    for(const auto& [key,font]:fonts->webFonts)if(!font)return 191;
+    paintContent(w,dc,{0,px(96),width,px(680)});
+    if(!fonts->layout)return 192;
+    unsigned shapedFonts=0;
+    for(const auto& line:fonts->layout->lines)if(line.text==L"A"){
+        wchar_t family[64]{};
+        if(SUCCEEDED(line.layout->GetFontFamilyName(0,family,64,nullptr))&&std::wstring_view(family)==L"NanoByte Fixture")
+            ++shapedFonts;
+    }
+    if(shapedFonts!=2)return 193;
     navigate(w,base+L"/expanded");
     auto expanded=wait();
     if(!expanded||expanded->meta.limited||text(*expanded)!=L"After the old HTML limit")return 130;

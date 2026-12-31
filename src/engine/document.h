@@ -151,7 +151,7 @@ struct Item {
     InlineAlign inlineAlign=InlineAlign::Baseline;
     BoxLength inlineOffset;
     BoxLength margin[4]{0,0,0,0},padding[4]{0,0,0,0};
-    Span font{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{},image{},imageAlt{};
+    Span font{},fontList{},link{},text{},marker{},name{},placeholder{},optionValue{},value{},formAction{},elementId{},labelFor{},minValue{},maxValue{},stepValue{},image{},imageAlt{};
     ListStyle listStyle=ListStyle::Disc;
     unsigned columnSpan=1,linkId=0,implicitLabel=0;
     Control control=Control::None;
@@ -171,7 +171,7 @@ struct Item {
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
                         backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,overflowClip,overflowScrollContainer,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
-                        minHeight,maxHeight,inlineAlign,inlineOffset,font,link,text,marker,name,placeholder,optionValue,value,formAction,
+                        minHeight,maxHeight,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
                         formPost,formValid,lazyImage,namedAnchor,detailsElement,detailsOpen,summaryElement)==
@@ -186,7 +186,7 @@ struct Item {
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.overflowClip,other.overflowScrollContainer,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
-                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,
+                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
                         other.image,other.imageAlt,other.listStyle,other.columnSpan,other.linkId,other.implicitLabel,
@@ -197,19 +197,44 @@ struct Item {
                padding[0]==other.padding[0]&&padding[1]==other.padding[1]&&padding[2]==other.padding[2]&&padding[3]==other.padding[3];
     }
 };
+constexpr unsigned fontFaceLimit=48,fontSourceLimit=6,fontRangeLimit=32;
+constexpr size_t fontTransferLimit=2u<<20,fontDecodedLimit=8u<<20,fontDocumentBudget=24u<<20;
+enum class FontContainer : unsigned char { Any, Woff, Woff2, OpenType };
+enum class FontDisplay : unsigned char { Auto, Block, Swap, Fallback, Optional };
+struct FontRange {
+    std::uint32_t first=0,last=0x10ffff;
+    bool operator==(const FontRange&) const=default;
+};
+struct FontSource {
+    Span url;
+    FontContainer format=FontContainer::Any;
+    bool operator==(const FontSource&) const=default;
+};
+struct FontFaceRule {
+    Span family;
+    unsigned minWeight=400,maxWeight=400,minStretch=5,maxStretch=5;
+    FontStyle style=FontStyle::Normal;
+    FontDisplay display=FontDisplay::Auto;
+    unsigned sourceCount=0,rangeCount=0;
+    std::array<FontSource,fontSourceLimit> sources{};
+    std::array<FontRange,fontRangeLimit> ranges{};
+    bool operator==(const FontFaceRule&) const=default;
+};
 struct Meta {
     unsigned html=0,complete=0,limited=0,count=0,used=0,domCount=0;
     Span title{},icon{},encoding{};
-    unsigned pendingStyles=0;
+    unsigned pendingStyles=0,fontCount=0;
     Span sheets[sheetLimit]{};
 };
 struct Packet {
     Meta meta;
     DomNodeRecord domNodes[domNodeLimit];
     Item items[itemLimit];
+    FontFaceRule fonts[fontFaceLimit];
     wchar_t text[charLimit];
 };
 struct Layout;
+struct WebFont;
 struct ImageData {unsigned width=0,height=0;std::vector<std::uint32_t> pixels;};
 struct TextPoint { unsigned item=0,offset=0; };
 struct Document {
@@ -219,6 +244,11 @@ struct Document {
     std::vector<DomNodeRecord> domNodes;
     std::vector<DomMutation> domMutations;
     std::vector<Item> items;
+    std::vector<FontFaceRule> fontFaces;
+    std::unordered_map<std::wstring,std::shared_ptr<const WebFont>> webFonts;
+    std::unordered_map<std::wstring,unsigned> fontLoadTimes;
+    unsigned fontRevision=0;
+    bool fontsDirty=true;
     std::unordered_map<DomNodeId,unsigned> linkItemsByNode;
     std::unordered_map<DomNodeId,std::wstring> formValues;
     // Both the select key and selected option value use stable DOM node IDs.
@@ -236,6 +266,7 @@ struct Document {
     // Keep old fragments for local changes that leave the item buffer in place.
     void invalidateLayout(){
         if(layout)staleLayout=std::move(layout);
+        fontsDirty=true;
     }
     std::shared_ptr<const Document> previousLayout;
     const DomNodeRecord* domNode(DomNodeId id) const {

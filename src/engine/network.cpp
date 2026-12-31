@@ -1,5 +1,7 @@
 #include "transport.h"
 #include "worker.h"
+#include "web_font.h"
+#include "markup_urls.h"
 #include "cachelog.h"
 #include "../storage/http_cache.h"
 #include <algorithm>
@@ -31,6 +33,7 @@ enum class CacheResult { Miss,Hit,Revalidated };
 struct Context {
     std::shared_ptr<Session> session;
     LruCache<Cached> cache{8192,64u<<20};
+    LruCache<std::pair<std::shared_ptr<const web::WebFont>,long long>> fonts{96,16u<<20};
     size_t hits=0,misses=0;
     void record(const std::wstring& url,CacheResult result,bool disk,TabCache* tab){
         const bool hit=result!=CacheResult::Miss;
@@ -54,7 +57,9 @@ struct Work {
     std::wstring url;
     bool priv=false;
     unsigned long long generation=0;
-    enum class Kind { Document, Stylesheet, Icon, Image };
+    enum class Kind { Document, Stylesheet, Font, Icon, Image };
+    std::vector<std::pair<std::wstring,web::FontContainer>> fontSources;
+    ULONGLONG fontStart=0;
     Kind kind=Kind::Document;
     unsigned sheetSlots=0;
     unsigned imageSlot=0;
@@ -142,14 +147,14 @@ void adapt(size_t committed){
     auto mib=committed>>20;
     size_t limit=mib>=960?0:mib>=896?4:mib>=768?16:mib>=512?32:64;
     auto& s=service();std::lock_guard lock(s.guard);
-    for(auto& c:s.contexts)c.cache.resize(limit<<20);
+    for(auto& c:s.contexts){c.cache.resize(limit<<20);c.fonts.resize(std::min<size_t>(16,limit)<<20);}
 }
 bool valid(const std::wstring& url){URL_COMPONENTS u{};return split(url,u);}
 Backend backend(){auto& s=service();std::lock_guard lock(s.guard);return s.backend;}
 namespace {
 void invalidate(Context& c){
     if(c.session)c.session->interrupt();
-    c.session.reset();c.cache.clear();c.hits=c.misses=0;++c.generation;
+    c.session.reset();c.cache.clear();c.fonts.clear();c.hits=c.misses=0;++c.generation;
 }
 }
 DnsMode dnsMode(){auto& s=service();std::lock_guard lock(s.guard);return s.dns;}
@@ -197,12 +202,12 @@ CacheStats stats(bool priv){
 void clearCache(bool priv){
     auto& s=service();std::lock_guard lock(s.guard);
     auto& c=s.contexts[priv];
-    c.cache.clear();c.hits=c.misses=0;++c.generation;
+    c.cache.clear();c.fonts.clear();c.hits=c.misses=0;++c.generation;
     if(!priv)s.disk.clear();
 }
 void trimCaches(){
     auto& s=service();std::lock_guard lock(s.guard);
-    for(auto& c:s.contexts)c.cache.clear();
+    for(auto& c:s.contexts){c.cache.clear();c.fonts.clear();}
 }
 bool Response::open(std::wstring url,bool priv,const std::wstring& headers,bool download,
                     const unsigned long long* expected,const std::wstring& method,std::string_view body){
@@ -385,6 +390,92 @@ bool sameOrigin(const std::wstring& document,const std::wstring& url){
     return split(document,a)&&split(url,b)&&a.nScheme==b.nScheme&&a.nPort==b.nPort&&
            a.dwHostNameLength==b.dwHostNameLength&&!_wcsnicmp(a.lpszHostName,b.lpszHostName,a.dwHostNameLength);
 }
+std::wstring fontOrigin(const std::wstring& url){
+    URL_COMPONENTS parts{};
+    if(!split(url,parts))return {};
+    bool secure=parts.nScheme==INTERNET_SCHEME_HTTPS;
+    std::wstring host=lower(std::wstring(parts.lpszHostName,parts.dwHostNameLength));
+    if(host.find(L':')!=host.npos&&!host.starts_with(L'['))host=L"["+host+L"]";
+    std::wstring origin=(secure?L"https://":L"http://")+host;
+    if(parts.nPort!=(secure?443:80))origin+=L":"+std::to_wstring(parts.nPort);
+    return origin;
+}
+std::shared_ptr<const web::WebFont> fetchFont(Page& page,const Work& work,
+        std::wstring url,web::FontContainer format){
+    const auto origin=fontOrigin(page.url);
+    if(origin.empty())return {};
+    const auto key=origin+L"\n"+std::to_wstring(unsigned(format))+L"\n"+url;
+    auto& state=service();
+    {
+        std::lock_guard lock(state.guard);
+        auto& context=state.contexts[work.priv];
+        if(context.generation!=work.generation)return {};
+        if(auto cached=context.fonts.find(key);cached&&cached->second>std::time(nullptr))return cached->first;
+    }
+    bool redirected=false,tainted=false;
+    for(unsigned hop=0;hop<8;++hop){
+        const auto destination=fontOrigin(url);
+        if(destination.empty()||(origin.starts_with(L"https:")&&!destination.starts_with(L"https:")))return {};
+        const bool cross=tainted||destination!=origin;
+        const auto requestOrigin=tainted?std::wstring(L"null"):origin;
+        Response response(page.cancel.get_token());
+        response.noRedirect=true;
+        response.omitCookies=cross;
+        if(!response.open(url,work.priv,cross?L"Origin: "+requestOrigin+L"\r\n":L"",false,&work.generation))return {};
+        const auto& allowed=response.header(Header::AllowOrigin);
+        if(cross&&allowed!=L"*"&&allowed!=requestOrigin)return {};
+        if(response.status==301||response.status==302||response.status==303||
+           response.status==307||response.status==308){
+            web::markup::Urls base(web::markup::utf8(url));
+            auto next=base.target(web::markup::utf8(response.header(Header::Location)));
+            if(next.empty()||(destination.starts_with(L"https:")&&!next.starts_with(L"https:")))return {};
+            tainted|=cross&&fontOrigin(next)!=destination;
+            redirected=true;
+            url=std::move(next);
+            continue;
+        }
+        if(response.status!=200)return {};
+        std::string bytes;
+        char buffer[16384];
+        for(;;){
+            DWORD count=0;
+            if(!response.read(buffer,sizeof(buffer),count)||bytes.size()+count>web::fontTransferLimit)return {};
+            if(!count)break;
+            bytes.append(buffer,count);
+        }
+        auto asset=web::unpackWebFont(bytes,format);
+        if(asset&&!redirected&&response.header(Header::SetCookie).empty()){
+            bool strict=false;
+            const auto vary=lower(response.header(Header::Vary));
+            const auto until=expiry(lower(response.header(Header::CacheControl)),response,strict);
+            if(until&&*until>std::time(nullptr)&&(vary.empty()||vary==L"origin")){
+                std::lock_guard lock(state.guard);
+                auto& context=state.contexts[work.priv];
+                if(context.generation==work.generation)context.fonts.put(key,{asset,*until},asset->bytes);
+            }
+        }
+        return asset;
+    }
+    return {};
+}
+void receiveFont(Page& page,const Work& work){
+    std::shared_ptr<const web::WebFont> asset;
+    try{
+        for(const auto& [url,format]:work.fontSources){
+            if(page.cancel.stop_requested())break;
+            asset=fetchFont(page,work,url,format);
+            if(asset)break;
+        }
+    }catch(...){asset.reset();}
+    std::lock_guard lock(page.fontGuard);
+    auto& resource=page.fonts[work.imageSlot];
+    if(asset&&asset->bytes<=web::fontDocumentBudget-page.fontBytes){
+        page.fontBytes+=asset->bytes;
+        resource.asset=std::move(asset);
+    }
+    resource.elapsed=unsigned(std::min<ULONGLONG>(60000,GetTickCount64()-work.fontStart));
+    resource.ready=true;
+}
 void receiveStyles(Page& page,const Work& work){
     std::string bytes;
     std::stop_callback stop(page.cancel.get_token(),[&]{page.stylesCancel.request_stop();});
@@ -463,6 +554,7 @@ void run(std::stop_token stop){
                 receiveStyles(*page,work);
                 continue;
             }
+            if(work.kind==Work::Kind::Font){receiveFont(*page,work);continue;}
             if(work.kind==Work::Kind::Icon){
                 try{receiveIcon(*page,work);}catch(...){if(auto worker=page->worker.lock())worker->submitIcon({});}
                 continue;
@@ -522,6 +614,43 @@ std::shared_ptr<Page> fetch(std::wstring url,bool priv,std::weak_ptr<web::Worker
     work.body=std::move(body);
     enqueue(s,std::move(work));
     return page;
+}
+void updateFonts(const std::shared_ptr<Page>& page,bool priv){
+    if(!page->document||!page->document->meta.complete)return;
+    auto& doc=*page->document;
+    bool changed=false;
+    {
+        std::lock_guard lock(page->fontGuard);
+        for(auto& resource:page->fonts)if(resource.ready&&!resource.consumed){
+            resource.consumed=true;
+            doc.webFonts[resource.key]=resource.asset;
+            doc.fontLoadTimes[resource.key]=resource.elapsed;
+            changed|=bool(resource.asset);
+            doc.fontsDirty=true;
+        }
+    }
+    if(changed){++doc.fontRevision;doc.invalidateLayout();}
+    if(!doc.fontsDirty)return;
+    doc.fontsDirty=false;
+    std::vector<Work> requests;
+    for(auto index:web::requiredWebFonts(doc)){
+        const auto& face=doc.fontFaces[index];
+        auto key=web::webFontKey(doc,face);
+        std::lock_guard lock(page->fontGuard);
+        if(page->fonts.size()>=web::fontFaceLimit||std::any_of(page->fonts.begin(),page->fonts.end(),
+            [&](const FontResource& resource){return resource.key==key;}))continue;
+        Work work{page,L"",priv,page->generation,Work::Kind::Font};
+        work.imageSlot=unsigned(page->fonts.size());
+        work.fontStart=GetTickCount64();
+        for(unsigned i=0;i<face.sourceCount;++i)
+            work.fontSources.emplace_back(doc.read(face.sources[i].url),face.sources[i].format);
+        page->fonts.push_back({std::move(key),{},0,false,false});
+        requests.push_back(std::move(work));
+    }
+    if(requests.empty())return;
+    auto& state=service();
+    std::lock_guard lock(state.guard);
+    for(auto& work:requests)enqueue(state,std::move(work));
 }
 void requestStyles(const std::shared_ptr<Page>& page,bool priv){
     auto batch=std::make_shared<StylesheetBatch>();

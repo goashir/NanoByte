@@ -4,6 +4,7 @@
 #include <tuple>
 #include <unordered_map>
 #include "engine/network.h"
+#include "engine/web_font.h"
 #include "engine/document.h"
 #include "ui/controls.h"
 
@@ -73,6 +74,9 @@ void adoptDocument(net::Page& page,web::Document update){
             if(node.parent&&!update.domNode(node.parent))continue;
             appendSubtreeMutation(update,*old,web::DomMutationKind::Removed,node.id,node.parent,0);
         }
+        update.fontRevision=old->fontRevision+unsigned(!web::sameWebFontRules(*old,update));
+        update.webFonts=old->webFonts;
+        update.fontLoadTimes=old->fontLoadTimes;
         update.previousLayout=old->layout?old:old->previousLayout;
         update.findQuery=old->findQuery;
         update.findActive=old->findActive;
@@ -308,7 +312,9 @@ void maintainEngines(HWND w){
     for(auto& t:tabs)if(t.response&&t.response->document){
         auto& response=*t.response;
         auto& doc=*response.document;
-        bool changed=false;
+        const auto fontRevision=doc.fontRevision;
+        net::updateFonts(t.response,t.privateMode);
+        bool changed=doc.fontRevision!=fontRevision;
         {
             std::lock_guard lock(response.imageGuard);
             for(auto& image:response.images)if(image.ready&&!image.consumed){
@@ -384,6 +390,7 @@ void tickLoads(HWND w,web::Time now){
                         doc.meta.limited|=p.truncated;
                         if(!doc.icon.empty())p.waitingIcon=net::requestIcon(t.response,doc.icon,t.privateMode);
                         requestEagerImages(t);
+                        net::updateFonts(t.response,t.privateMode);
                     }else if(!doc.items.empty()){
                         p.body=doc.read(doc.items.front().text);
                         if(p.truncated)p.body+=L"\n\n[Preview limited to 64 KiB]";
