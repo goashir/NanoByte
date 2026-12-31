@@ -679,7 +679,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const auto& item=*run.item;
             mix(item.domNodeId);mix(unsigned(item.kind));mix(run.range.startPosition);mix(run.range.length);
             mix(item.size);mix(effectiveColor(owner,item));mix(item.flags&appearance);
-            mix(item.strikeThrough);mix(item.overline);
+            mix(item.strikeThrough);mix(item.overline);mix(item.textShadowCount!=0);
             mix(std::hash<float>{}(item.letterSpacing));
             mix(std::hash<float>{}(item.wordSpacing));
             mix(item.fontWeight);
@@ -765,6 +765,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                         (a.flags&appearance)==(b.flags&appearance)&&
                         a.strikeThrough==b.strikeThrough&&
                         a.overline==b.overline&&
+                        (a.textShadowCount!=0)==(b.textShadowCount!=0)&&
                         a.letterSpacing==b.letterSpacing&&
                         a.wordSpacing==b.wordSpacing&&
                         a.fontWeight==b.fontWeight&&
@@ -846,7 +847,14 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 if((style.flags&Placeholder)&&style.controlId<doc.items.size())
                     if(auto value=doc.formValues.find(style.domNodeId);value!=doc.formValues.end()&&!value->second.empty())
                         color=doc.items[style.controlId].color;
-                if(auto b=brush(style.visible?color:0u))layout->SetDrawingEffect(b,range);
+                if(auto b=brush(style.visible?color:0u)){
+                    ComPtr<ID2D1SolidColorBrush> distinct;
+                    // Keep DirectWrite glyph callbacks within each shadowed style range.
+                    if(style.visible&&style.textShadowCount&&
+                       SUCCEEDED(graphics.target->CreateSolidColorBrush(b->GetColor(),distinct.GetAddressOf())))
+                        b=distinct.Get();
+                    layout->SetDrawingEffect(b,range);
+                }
             }
             float requestedLineHeight=0.f;
             float imageAscent=0.f,imageDescent=0.f;

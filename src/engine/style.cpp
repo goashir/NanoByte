@@ -63,15 +63,17 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 }
 } // namespace
 
-void applyBoxShadow(Item& item,const Item& parent,Name value){
-    if(value=="inherit"){
-        item.shadows=parent.shadows;
-        item.shadowCount=parent.shadowCount;
+void applyShadow(Item& item,const Item& parent,Name value,bool text){
+    auto& shadows=text?item.textShadows:item.shadows;
+    auto& shadowCount=text?item.textShadowCount:item.shadowCount;
+    if(value=="inherit"||(text&&value=="unset")){
+        shadows=text?parent.textShadows:parent.shadows;
+        shadowCount=text?parent.textShadowCount:parent.shadowCount;
         return;
     }
     if(value=="none"||value=="initial"||value=="unset"||value=="revert"){
-        item.shadows={};
-        item.shadowCount=0;
+        shadows={};
+        shadowCount=0;
         return;
     }
     std::array<BoxShadow,boxShadowLimit> parsed{};
@@ -93,10 +95,10 @@ void applyBoxShadow(Item& item,const Item& parent,Name value){
             if(depth!=0)return;
             const auto token=value.substr(0,end);
             if(auto length=spacingLength(token,item.size)){
-                if(lengthCount==4)return;
+                if(lengthCount==(text?3u:4u))return;
                 lengths[lengthCount++]=*length;
             }else if(token=="inset"){
-                if(shadow.inset)return;
+                if(text||shadow.inset)return;
                 shadow.inset=true;
             }else{
                 if(hasColor)return;
@@ -119,8 +121,8 @@ void applyBoxShadow(Item& item,const Item& parent,Name value){
         }
     }
     if(count){
-        item.shadows=parsed;
-        item.shadowCount=count;
+        shadows=parsed;
+        shadowCount=count;
     }
 }
 
@@ -192,6 +194,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
     item.visible=parent.visible;
+    item.textShadows=parent.textShadows;
+    item.textShadowCount=parent.textShadowCount;
     item.pointerEvents=parent.pointerEvents;
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext|NoValidate);
     item.strikeThrough=parent.strikeThrough;
@@ -747,7 +751,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.overflowWheel=false;
             }
         }
-        else if(key=="box-shadow")applyBoxShadow(item,parent,value);
+        else if(key=="box-shadow"||key=="text-shadow")applyShadow(item,parent,value,key=="text-shadow");
         else if(key=="outline"||key=="outline-width"||key=="outline-style"||key=="outline-color"||key=="outline-offset")
             applyOutline(item,parent,key,value);
         else if(key=="border-color")item.borderColor=color(value,item.color,item.color);

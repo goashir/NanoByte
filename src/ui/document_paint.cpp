@@ -16,6 +16,76 @@ struct PaintClip {
 };
 D2D1_COLOR_F rgba(unsigned c){return D2D1::ColorF(c&0xffffff,(c>>24)/255.f);}
 
+class TextShadowRenderer final : public IDWriteTextRenderer {
+    ID2D1RenderTarget* target;
+    const Line& line;
+    ULONG references=1;
+public:
+    TextShadowRenderer(ID2D1RenderTarget* target,const Line& line):target(target),line(line){}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** result) override {
+        if(!result)return E_POINTER;
+        *result=nullptr;
+        if(id==__uuidof(IUnknown)||id==__uuidof(IDWriteTextRenderer))
+            *result=static_cast<IDWriteTextRenderer*>(this);
+        else if(id==__uuidof(IDWritePixelSnapping))
+            *result=static_cast<IDWritePixelSnapping*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {return ++references;}
+    ULONG STDMETHODCALLTYPE Release() override {return --references;}
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*,BOOL* disabled) override {
+        *disabled=TRUE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*,DWRITE_MATRIX* matrix) override {
+        D2D1_MATRIX_3X2_F transform{};
+        target->GetTransform(&transform);
+        *matrix={transform._11,transform._12,transform._21,transform._22,transform._31,transform._32};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*,FLOAT* scale) override {
+        FLOAT vertical=0;
+        target->GetDpi(scale,&vertical);
+        *scale/=96.f;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*,FLOAT x,FLOAT y,DWRITE_MEASURING_MODE mode,
+        const DWRITE_GLYPH_RUN* glyphs,const DWRITE_GLYPH_RUN_DESCRIPTION* description,IUnknown*) override {
+        if(!description)return S_OK;
+        const auto position=description->textPosition;
+        auto found=std::lower_bound(line.runs.begin(),line.runs.end(),position,[](const Run& run,UINT32 at){
+            return run.range.startPosition+run.range.length<=at;
+        });
+        if(found==line.runs.end()||position<found->range.startPosition||found->object()||!found->item->visible)return S_OK;
+        const auto& item=*found->item;
+        for(unsigned i=item.textShadowCount;i>0;--i){
+            const auto& shadow=item.textShadows[i-1];
+            const unsigned color=shadow.currentColor?item.color:shadow.color;
+            auto ink=rgba(color);
+            if(ink.a<=0)continue;
+            ComPtr<ID2D1SolidColorBrush> brush;
+            if(FAILED(target->CreateSolidColorBrush(ink,brush.GetAddressOf())))continue;
+            const float dx=x+shadow.x,dy=y+shadow.y;
+            if(shadow.blur>0){
+                constexpr float directions[][2]={{0,0},{1,0},{-1,0},{0,1},{0,-1},
+                    {.707f,.707f},{.707f,-.707f},{-.707f,.707f},{-.707f,-.707f}};
+                const float radius=shadow.blur*.5f;
+                brush->SetOpacity(1.f-std::pow(1.f-ink.a*.9f,1.f/9.f));
+                brush->SetColor(D2D1::ColorF(color&0xffffff,1.f));
+                for(const auto& direction:directions)
+                    target->DrawGlyphRun(D2D1::Point2F(dx+direction[0]*radius,dy+direction[1]*radius),glyphs,brush.Get(),mode);
+            }else target->DrawGlyphRun(D2D1::Point2F(dx,dy),glyphs,brush.Get(),mode);
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawUnderline(void*,FLOAT,FLOAT,const DWRITE_UNDERLINE*,IUnknown*) override {return S_OK;}
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*,FLOAT,FLOAT,const DWRITE_STRIKETHROUGH*,IUnknown*) override {return S_OK;}
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*,FLOAT,FLOAT,IDWriteInlineObject*,BOOL,BOOL,IUnknown*) override {return S_OK;}
+};
+
 void drawFittedImage(ID2D1RenderTarget* target,ID2D1Bitmap* bitmap,D2D1_RECT_F rect,const Item& style){
     float width=rect.right-rect.left,height=rect.bottom-rect.top;
     if(width<=0||height<=0)return;
@@ -642,6 +712,12 @@ void Layout::paint(const Document& doc,float first,float last){
         auto paintLine=[&](const Line& line){
             if(line.y>last||line.y+line.height<first)return;
             PaintClip ancestorClip(target,lineClip(line));
+            if(std::any_of(line.runs.begin(),line.runs.end(),[](const Run& run){
+                return run.item->visible&&run.item->textShadowCount&&!run.object();
+            })){
+                TextShadowRenderer renderer(target,line);
+                line.layout->Draw(nullptr,&renderer,line.x,line.y);
+            }
             target->DrawTextLayout(D2D1::Point2F(line.x,line.y),line.layout.Get(),ink);
             for(const auto& run:line.runs){
                 if(!run.item->visible||!run.item->overline||run.object()||!run.range.length)continue;
