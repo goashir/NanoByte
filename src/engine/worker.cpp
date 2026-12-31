@@ -205,6 +205,8 @@ struct Process final : Worker {
             if(item.wordBreak>WordBreak::BreakWord)item.wordBreak=WordBreak::Normal;
             if(item.overflowWrap>OverflowWrap::BreakWord)item.overflowWrap=OverflowWrap::Normal;
             item.aspectRatio=std::isfinite(item.aspectRatio)?std::clamp(item.aspectRatio,0.f,1e6f):0.f;
+            if(item.overflowX>OverflowMode::Scroll)item.overflowX=OverflowMode::Visible;
+            if(item.overflowY>OverflowMode::Scroll)item.overflowY=OverflowMode::Visible;
             item.size=std::clamp(item.size,6,128);
             item.columnSpan=std::clamp(item.columnSpan,1u,64u);
             if(item.linkId>domNodeLimit)item.linkId=0;
@@ -366,7 +368,7 @@ std::shared_ptr<Worker> launch(std::uint64_t tab,std::wstring_view url,bool netw
     if(!p->data){CloseHandle(h);return {};}
     HANDLE handles[]={h,p->changed};
     p->data->changed=p->changed;
-    p->data->version=54;
+    p->data->version=55;
     p->data->network=network;
     p->data->density=std::isfinite(density)?std::clamp(density,.25f,16.f):1.f;
     p->data->viewportHeight=std::isfinite(viewportHeight)?std::clamp(viewportHeight,1.f,32768.f):720.f;
@@ -418,7 +420,7 @@ int runWorker(const wchar_t* args){
     auto c=(Channel*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Channel));
     if(!c) return 2;
     CloseHandle(h);
-    if(c->version!=54||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
+    if(c->version!=55||!c->tab||c->url[32767]||!std::isfinite(c->density)||c->density<.25f||c->density>16.f||
        !std::isfinite(c->viewportWidth)||c->viewportWidth<1.f||c->viewportWidth>32768.f||
        !std::isfinite(c->viewportHeight)||c->viewportHeight<1.f||c->viewportHeight>32768.f) return 3;
     if(c->network)try{

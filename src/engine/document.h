@@ -45,6 +45,7 @@ enum class FontStyle : unsigned { Normal,Italic,Oblique };
 enum class TextTransform : unsigned { None,Capitalize,Uppercase,Lowercase };
 enum class WordBreak : unsigned char { Normal, BreakAll, BreakWord };
 enum class OverflowWrap : unsigned char { Normal, Anywhere, BreakWord };
+enum class OverflowMode : unsigned char { Visible, Clip, Hidden, Auto, Scroll };
 enum class WhiteSpaceMode : unsigned { Normal,NoWrap,Pre,PreWrap,PreLine,BreakSpaces };
 enum class FontVariantCaps : unsigned { Normal,SmallCaps,AllSmallCaps,PetiteCaps,AllPetiteCaps,Unicase,TitlingCaps };
 enum class FontVariantFeature : unsigned {
@@ -171,7 +172,12 @@ struct Item {
     float opacity=1;
     bool pointerTarget() const {return visible&&pointerEvents;}
     bool textOverflowEllipsis=false;
-    bool overflowClip=false,overflowScrollContainer=false,overflowWheel=false;
+    OverflowMode overflowX=OverflowMode::Visible,overflowY=OverflowMode::Visible;
+    bool clipsX() const {return overflowX!=OverflowMode::Visible;}
+    bool clipsY() const {return overflowY!=OverflowMode::Visible;}
+    bool clipsOverflow() const {return clipsX()||clipsY();}
+    bool scrollContainerY() const {return overflowY>=OverflowMode::Hidden;}
+    bool wheelScrollY() const {return overflowY>=OverflowMode::Auto;}
     bool strikeThrough=false,overline=false;
     float letterSpacing=0,wordSpacing=0;
     LineHeightKind lineHeightKind=LineHeightKind::Normal;
@@ -204,7 +210,7 @@ struct Item {
                         radialRadiusX,radialRadiusY,radialFromRight,radialFromBottom,radialExplicitRadius,radialEllipse,
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
-                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,wordBreak,overflowWrap,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,opacity,textOverflowEllipsis,overflowClip,overflowScrollContainer,overflowWheel,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
+                        backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,wordBreak,overflowWrap,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,opacity,textOverflowEllipsis,overflowX,overflowY,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
                         minHeight,maxHeight,aspectRatio,preferIntrinsicRatio,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
@@ -219,7 +225,7 @@ struct Item {
                         other.backgroundImage,other.backgroundRepeat,other.backgroundSize,other.backgroundWidth,
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.wordBreak,other.overflowWrap,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
-                        other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.visible,other.pointerEvents,other.opacity,other.textOverflowEllipsis,other.overflowClip,other.overflowScrollContainer,other.overflowWheel,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
+                        other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.visible,other.pointerEvents,other.opacity,other.textOverflowEllipsis,other.overflowX,other.overflowY,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
                         other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.aspectRatio,other.preferIntrinsicRatio,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,

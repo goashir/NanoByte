@@ -34,11 +34,11 @@ void Layout::finishPositioning(float flowBottom){
     for(size_t i=boxes.size();i-->0;){
         const auto& box=boxes[i];
         const float edge=box.y+box.height-box.style->border;
-        if(box.style->overflowWheel&&bottoms[i]>edge+.5f)
+        if(box.style->wheelScrollY()&&bottoms[i]>edge+.5f)
             scrollContainers.push_back({i,bottoms[i]-edge});
         const auto parent=blocks[i].parent;
         if(parent!=Block::root&&box.style->position.mode!=PositionMode::Fixed)
-            bottoms[parent]=std::max(bottoms[parent],box.style->overflowClip?box.y+box.height:bottoms[i]);
+            bottoms[parent]=std::max(bottoms[parent],box.style->clipsY()?box.y+box.height:bottoms[i]);
     }
     if(!scrollContainers.empty())containerOffsets.resize(boxes.size());
     const bool hasPosition=!scrollContainers.empty()||std::any_of(boxes.begin(),boxes.end(),[](const Box& box){
@@ -55,8 +55,8 @@ void Layout::finishPositioning(float flowBottom){
                 const auto& owner=positioned[parent];
                 entry.containing=boxes[parent].style->position.mode==PositionMode::Static?owner.containing:parent;
                 entry.fixed=owner.fixed;
-                entry.clipped=owner.clipped||boxes[parent].style->overflowClip;
-                entry.localScroll=owner.localScroll||boxes[parent].style->overflowScrollContainer;
+                entry.clipped=owner.clipped||boxes[parent].style->clipsOverflow();
+                entry.localScroll=owner.localScroll||boxes[parent].style->scrollContainerY();
             }
             const auto& style=box.style->position;
             if(style.mode==PositionMode::Fixed){

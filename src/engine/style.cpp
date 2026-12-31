@@ -63,6 +63,37 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 }
 } // namespace
 
+std::optional<OverflowMode> overflowMode(Name value){
+    if(value=="visible")return OverflowMode::Visible;
+    if(value=="clip")return OverflowMode::Clip;
+    if(value=="hidden")return OverflowMode::Hidden;
+    if(value=="auto"||value=="overlay")return OverflowMode::Auto;
+    if(value=="scroll")return OverflowMode::Scroll;
+    return {};
+}
+
+void applyOverflow(Item& item,const Item& parent,Name key,Name value){
+    const bool horizontal=key!="overflow-y",vertical=key!="overflow-x";
+    if(value=="inherit"){
+        if(horizontal)item.overflowX=parent.overflowX;
+        if(vertical)item.overflowY=parent.overflowY;
+    }else if(value=="initial"||value=="unset"||value=="revert"){
+        if(horizontal)item.overflowX=OverflowMode::Visible;
+        if(vertical)item.overflowY=OverflowMode::Visible;
+    }else if(horizontal&&vertical){
+        const auto split=value.find_first_of(" \t\r\n\f");
+        const auto x=overflowMode(value.substr(0,split));
+        const auto y=split==Name::npos?x:overflowMode(trim(value.substr(split)));
+        if(x&&y){
+            item.overflowX=*x;
+            item.overflowY=*y;
+        }
+    }else if(auto mode=overflowMode(value)){
+        if(horizontal)item.overflowX=*mode;
+        else item.overflowY=*mode;
+    }
+}
+
 void applyAspectRatio(Item& item,const Item& parent,Name value){
     if(value=="inherit"){
         item.aspectRatio=parent.aspectRatio;
@@ -796,21 +827,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="ellipsis")item.textOverflowEllipsis=true;
             else if(value=="clip"||value=="initial"||value=="unset"||value=="revert")item.textOverflowEllipsis=false;
         }
-        else if(key=="overflow"){
-            if(value=="inherit"){
-                item.overflowClip=parent.overflowClip;
-                item.overflowScrollContainer=parent.overflowScrollContainer;
-                item.overflowWheel=parent.overflowWheel;
-            }else if(value=="hidden"||value=="clip"||value=="auto"||value=="scroll"){
-                item.overflowClip=true;
-                item.overflowScrollContainer=value!="clip";
-                item.overflowWheel=value=="auto"||value=="scroll";
-            }else if(value=="visible"||value=="initial"||value=="unset"||value=="revert"){
-                item.overflowClip=false;
-                item.overflowScrollContainer=false;
-                item.overflowWheel=false;
-            }
-        }
+        else if(key=="overflow"||key=="overflow-x"||key=="overflow-y")applyOverflow(item,parent,key,value);
         else if(key=="box-shadow"||key=="text-shadow")applyShadow(item,parent,value,key=="text-shadow");
         else if(key=="outline"||key=="outline-width"||key=="outline-style"||key=="outline-color"||key=="outline-offset")
             applyOutline(item,parent,key,value);
@@ -828,6 +845,15 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             }
         }
     }
+    auto resolveOverflow=[](OverflowMode axis,OverflowMode other){
+        if(other<OverflowMode::Hidden)return axis;
+        if(axis==OverflowMode::Visible)return OverflowMode::Auto;
+        if(axis==OverflowMode::Clip)return OverflowMode::Hidden;
+        return axis;
+    };
+    const auto overflowX=item.overflowX,overflowY=item.overflowY;
+    item.overflowX=resolveOverflow(overflowX,overflowY);
+    item.overflowY=resolveOverflow(overflowY,overflowX);
     return result;
 }
 } // namespace web::markup

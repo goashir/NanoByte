@@ -318,11 +318,14 @@ std::optional<D2D1_RECT_F> Line::objectBounds(const Run& run) const{
 
 void Layout::indexOverflowClips(){
     overflowClips.clear();
-    for(const auto& box:boxes)if(box.style->overflowClip&&box.style->domNodeId){
+    for(const auto& box:boxes)if(box.style->clipsOverflow()&&box.style->domNodeId){
         const float edge=std::max(0.f,float(box.style->border));
+        const bool x=box.style->clipsX(),y=box.style->clipsY();
+        constexpr float unbounded=1e9f;
         overflowClips.try_emplace(box.style->domNodeId,D2D1::RectF(
-            box.x+edge,box.y+edge,std::max(box.x+edge,box.x+box.width-edge),
-            std::max(box.y+edge,box.y+box.height-edge)));
+            x?box.x+edge:-unbounded,y?box.y+edge:-unbounded,
+            x?std::max(box.x+edge,box.x+box.width-edge):unbounded,
+            y?std::max(box.y+edge,box.y+box.height-edge):unbounded));
     }
 }
 
@@ -569,10 +572,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const float contentEdges=!anonymous&&(item.flags&BorderBox)?0:mainEdges;
             const float natural=plan->column?(image?dimensions.height:blockHeight):image?dimensions.width:preferred;
             slot.intrinsicMain=plan->column&&specified<0&&basis<0&&!image;
-            slot.autoMinMain=plan->column&&!item.overflowClip&&(anonymous||item.minHeight.unit==SizeUnit::Auto);
+            slot.autoMinMain=plan->column&&!item.scrollContainerY()&&(anonymous||item.minHeight.unit==SizeUnit::Auto);
             slot.base=basis>=0?std::max(mainEdges,basis+contentEdges):specified>=0?
                 std::max(mainEdges,specified+contentEdges):std::max(0.f,natural)+mainEdges;
-            if(!plan->column&&!item.overflowClip&&(anonymous||item.minWidth.unit==SizeUnit::Auto)){
+            if(!plan->column&&item.overflowX<OverflowMode::Hidden&&(anonymous||item.minWidth.unit==SizeUnit::Auto)){
                 float intrinsic=mainEdges+minimum;
                 if(specified>=0)intrinsic=std::min(intrinsic,specified+contentEdges);
                 slot.minimum=std::min(slot.maximum,std::max(slot.minimum,intrinsic));
@@ -787,7 +790,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         line.owner=frame.style?frame.box:LayoutBlock::root;
         // Reuse any unchanged shaped line, even after earlier DOM nodes move it.
         bool hasImage=std::any_of(spans.begin(),spans.end(),[](const Run& run){return run.object();});
-        line.ellipsis=!hasImage&&frame.style&&frame.style->textOverflowEllipsis&&frame.style->overflowClip&&
+        line.ellipsis=!hasImage&&frame.style&&frame.style->textOverflowEllipsis&&frame.style->clipsX()&&
             std::all_of(spans.begin(),spans.end(),[](const Run& run){
                 return run.item->whiteSpace==WhiteSpaceMode::NoWrap||run.item->whiteSpace==WhiteSpaceMode::Pre;
             });
@@ -1117,7 +1120,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         auto frame=std::move(stack.back());stack.pop_back();
         auto& s=*frame.style;
         if(s.position.mode!=PositionMode::Static)--positionDepth;
-        if(s.overflowWheel)--scrollDepth;
+        if(s.wheelScrollY())--scrollDepth;
         auto& box=boxes[frame.box];
         float content=frame.contentHeight;
         if(frame.flex){
@@ -1467,7 +1470,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         stack.back().bottomMargin=margin[2];
         auto& frame=stack.back();
         if(s.position.mode!=PositionMode::Static)++positionDepth;
-        if(s.overflowWheel)++scrollDepth;
+        if(s.wheelScrollY())++scrollDepth;
         frame.inlineFlow=std::move(inlineFlow);
         if(s.flex.container){
             ++flexDepth;

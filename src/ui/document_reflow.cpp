@@ -31,13 +31,13 @@ bool paintsBox(const Box& box,const Document& doc){
     const auto& style=*box.style;
     return style.background||style.backgroundKind!=BackgroundKind::Solid||style.backgroundImage.length||
         style.border||style.image.length||style.imageAlt.length||style.marker.length||
-        style.control!=Control::None||style.summaryElement||style.overflowClip||
+        style.control!=Control::None||style.summaryElement||style.clipsOverflow()||
         (doc.focusedNode&&doc.focusedNode==style.domNodeId);
 }
 } // namespace
 
 bool Layout::independentItem(const Item& item){
-    return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&!item.grid.container&&!item.inlineBlock&&!item.overflowWheel&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
+    return item.position.mode==PositionMode::Static&&item.position.zAuto&&!item.flex.container&&!item.grid.container&&!item.inlineBlock&&!item.wheelScrollY()&&item.control==Control::None&&!(item.flags&(Placeholder|SelectOption))&&
         !item.detailsElement&&!item.summaryElement&&item.kind!=Kind::Image&&
         !item.image.length&&!item.imageAlt.length&&!item.backgroundImage.length;
 }
@@ -106,7 +106,7 @@ float Layout::damageStart(const Document& previous,const Document& current) cons
         if((!a||!paintsBox(*a,previous))&&(!b||!paintsBox(*b,current)))continue;
         if(a&&b&&a->x==b->x&&a->y==b->y&&a->width==b->width&&a->height==b->height&&
            a->expanded==b->expanded&&a->padding==b->padding&&equivalentItem(previous,*a->style,current,*b->style))continue;
-        if((a&&a->style->overflowClip)||(b&&b->style->overflowClip))return 0;
+        if((a&&a->style->clipsOverflow())||(b&&b->style->clipsOverflow()))return 0;
         if(a)first=std::min(first,a->y);
         if(b)first=std::min(first,b->y);
     }
