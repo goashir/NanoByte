@@ -112,6 +112,7 @@ bool setRangeFromPoint(int index,int x){
         float left=box.x+8.f,right=std::max(left+1.f,box.x+box.width-8.f);
         double progress=std::clamp(double((x/view.scale-left)/(right-left)),0.0,1.0);
         auto state=web::rangeState(doc,item);
+        if(item.flags&web::Rtl)progress=1-progress;
         web::setRangeValue(doc,item,std::lerp(state.minimum,state.maximum,progress));
         return true;
     }
@@ -441,8 +442,10 @@ bool handleDocumentKey(HWND window,WPARAM key,bool backwards){
         double value=state.value;
         if(key==VK_HOME)value=state.minimum;
         else if(key==VK_END)value=state.maximum;
-        else if(key==VK_LEFT||key==VK_DOWN)value-=state.step;
-        else if(key==VK_RIGHT||key==VK_UP)value+=state.step;
+        else if(key==VK_LEFT||key==VK_RIGHT)
+            value+=(key==VK_RIGHT)!=bool(item.flags&web::Rtl)?state.step:-state.step;
+        else if(key==VK_DOWN)value-=state.step;
+        else if(key==VK_UP)value+=state.step;
         else if(key==VK_PRIOR)value+=state.step*10;
         else if(key==VK_NEXT)value-=state.step*10;
         else return false;

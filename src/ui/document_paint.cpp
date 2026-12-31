@@ -832,11 +832,12 @@ void Layout::paint(const Document& doc,float first,float last,float viewportOffs
                 double low=state.minimum/scale,high=state.maximum/scale;
                 double ratio=high>low?(state.value/scale-low)/(high-low):0.0;
                 float progress=float(std::clamp(ratio,0.0,1.0));
-                float thumb=left+(right-left)*std::clamp(progress,0.f,1.f);
+                const bool rtl=s.flags&Rtl;
+                float thumb=std::lerp(left,right,rtl?1.f-progress:progress);
                 auto trackColor=s.flags&Disabled?0xff77737b:0xff5b5662;
                 auto fillColor=s.flags&Disabled?0xff77737b:s.controlAccent(0xff9b6bff);
                 if(auto b=brush(trackColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(right,center),b,4);
-                if(auto b=brush(fillColor))target->DrawLine(D2D1::Point2F(left,center),D2D1::Point2F(thumb,center),b,4);
+                if(auto b=brush(fillColor))target->DrawLine(D2D1::Point2F(rtl?right:left,center),D2D1::Point2F(thumb,center),b,4);
                 if(auto b=brush(s.flags&Disabled?0xffb0adb5:0xffeeeaf4))
                     target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumb,center),6,6),b);
                 if(auto b=brush(fillColor))

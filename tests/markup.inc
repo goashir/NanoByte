@@ -468,6 +468,21 @@ if(options.starts_with(L"--markup=")){
     auto temporalForm=wait();
     extern bool checkTemporalForm(web::Document&);
     if(!temporalForm||!checkTemporalForm(*temporalForm))return 231;
+    navigate(w,base+L"/range-values");
+    {
+        auto page=wait();
+        if(!page)return 276;
+        std::vector<double> values;
+        for(const auto& item:page->items){
+            if(item.kind!=web::Kind::Open||item.control!=web::Control::Range)continue;
+            values.push_back(web::rangeState(*page,item).value);
+            if(values.size()==3){
+                web::setRangeValue(*page,item,5);
+                if(web::rangeState(*page,item).value!=7)return 277;
+            }
+        }
+        if(values!=std::vector<double>{6,10,3,.2,1,2,.125,.3})return 278;
+    }
     navigate(w,base+L"/input-values");
     {
         auto page=wait();

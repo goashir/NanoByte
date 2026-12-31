@@ -42,68 +42,6 @@ bool parseFiniteNumber(std::wstring_view value,double& number){
 }
 } // namespace
 
-namespace web {
-namespace {
-RangeState rangeParameters(const Document& doc,const Item& item){
-    RangeState state;
-    double value=0;
-    if(::parseFiniteNumber(doc.read(item.minValue),value))state.minimum=value;
-    if(::parseFiniteNumber(doc.read(item.maxValue),value))state.maximum=value;
-    if(state.maximum<=state.minimum){
-        state.maximum=std::nextafter(state.minimum,std::numeric_limits<double>::infinity());
-        if(!std::isfinite(state.maximum)){
-            state.maximum=state.minimum;
-            state.minimum=std::nextafter(state.maximum,-std::numeric_limits<double>::infinity());
-        }
-    }
-    auto stepText=doc.read(item.stepValue);
-    state.anyStep=stepText.size()==3&&
-        (stepText[0]==L'a'||stepText[0]==L'A')&&(stepText[1]==L'n'||stepText[1]==L'N')&&
-        (stepText[2]==L'y'||stepText[2]==L'Y');
-    if(state.anyStep){
-        auto increment=std::abs(state.maximum/100-state.minimum/100);
-        state.step=increment>0&&std::isfinite(increment)?increment:1;
-    }else if(::parseFiniteNumber(stepText,value)&&value>0)state.step=value;
-    double current=std::lerp(state.minimum,state.maximum,.5);
-    if(auto stored=doc.formValues.find(item.domNodeId);stored!=doc.formValues.end()){
-        if(::parseFiniteNumber(stored->second,value))current=value;
-    }else if((item.flags&HasValue)&&::parseFiniteNumber(doc.read(item.value),value))current=value;
-    current=std::clamp(current,state.minimum,state.maximum);
-    if(!state.anyStep){
-        long double steps=(static_cast<long double>(current)-state.minimum)/state.step;
-        if(std::isfinite(steps))current=double(static_cast<long double>(state.minimum)+std::round(steps)*state.step);
-    }
-    state.value=std::clamp(current,state.minimum,state.maximum);
-    return state;
-}
-std::wstring rangeNumberText(double value){
-    char buffer[64]{};
-    auto result=std::to_chars(buffer,buffer+sizeof(buffer),value,std::chars_format::general);
-    if(result.ec!=std::errc{})return L"0";
-    std::wstring text;
-    for(auto at=buffer;at!=result.ptr;++at)text+=wchar_t(*at);
-    return text;
-}
-} // namespace
-
-RangeState rangeState(const Document& doc,const Item& item){return rangeParameters(doc,item);}
-bool setRangeValue(Document& doc,const Item& item,double value){
-    auto state=rangeParameters(doc,item);
-    if(!std::isfinite(value))return false;
-    value=std::clamp(value,state.minimum,state.maximum);
-    if(!state.anyStep){
-        long double steps=(static_cast<long double>(value)-state.minimum)/state.step;
-        if(std::isfinite(steps))value=double(static_cast<long double>(state.minimum)+std::round(steps)*state.step);
-    }
-    value=std::clamp(value,state.minimum,state.maximum);
-    auto text=rangeNumberText(value);
-    auto stored=doc.formValues.find(item.domNodeId);
-    if(stored!=doc.formValues.end()&&stored->second==text)return false;
-    doc.formValues[item.domNodeId]=std::move(text);
-    return true;
-}
-} // namespace web
-
 namespace forms {
 std::wstring normalizeFormText(std::wstring_view input){
     std::wstring output;
@@ -122,10 +60,8 @@ std::wstring formFieldValue(const web::Document& doc,const web::Item& field,size
         if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
         return field.flags&web::HasValue?std::wstring(doc.read(field.value)):L"";
     }
-    if(field.control==web::Control::Range){
-        if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
-        return std::to_wstring(web::rangeState(doc,field).value);
-    }
+    if(field.control==web::Control::Range)
+        return web::rangeNumberText(web::rangeState(doc,field).value);
     if(field.control==web::Control::TextArea){
         if(auto value=doc.formValues.find(field.domNodeId);value!=doc.formValues.end())return value->second;
         std::wstring value;

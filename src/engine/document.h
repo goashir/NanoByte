@@ -452,6 +452,7 @@ struct Document {
     }
 };
 struct RangeState {double minimum=0,maximum=100,step=1,value=50;bool anyStep=false;};
+std::wstring rangeNumberText(double);
 RangeState rangeState(const Document&,const Item&);
 bool setRangeValue(Document&,const Item&,double);
 class Parser {
