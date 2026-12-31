@@ -61,6 +61,7 @@ def compare(server, case, browsers):
     width, top, bottom, dpi, limited, pending, images = map(int, Path('build/comparison.txt').read_text().split())
     if limited:
         raise RuntimeError(f'{case} truncated')
+    (OUT / f'{case}-layout.txt').write_bytes(Path('build/comparison-layout.txt').read_bytes())
     native = Image.open('build/comparison.png').convert('RGB').crop((0, top, width, bottom))
     native.save(OUT / f'{case}-native.png')
     result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)

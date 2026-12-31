@@ -62,6 +62,18 @@ if(options.starts_with(L"--compare=")){
                     info<<web::markup::utf8(page->url)<<"\n"<<web::markup::utf8(page->mime);
                     if(!html||!info)return 215;
                 }
+                const auto& doc=*page->document;
+                std::ofstream metrics("build/comparison-layout.txt");
+                metrics<<"style_us "<<doc.meta.styleMicros<<" layout_us "<<doc.layoutMicros
+                       <<" paint_us "<<doc.paintMicros<<" items "<<doc.items.size()<<"\n";
+                for(const auto& [key,asset]:doc.images)if(asset)
+                    metrics<<"asset "<<asset->width<<" "<<asset->height<<" "<<std::count_if(
+                        asset->pixels.begin(),asset->pixels.end(),[](auto p){return p>>24;})<<"\n";
+                if(doc.layout)for(const auto& box:doc.layout->boxes){
+                    auto& s=*box.style;
+                    metrics<<"box "<<s.domNodeId<<" "<<box.x<<" "<<box.y<<" "<<box.width<<" "<<box.height
+                           <<" "<<s.backgroundImage.length<<" "<<s.backgroundOffsetX<<" "<<s.backgroundOffsetY<<"\n";
+                }
                 if(!preview(dc,L"build/comparison.png",bottom))return 214;
                 std::ofstream meta("build/comparison.txt");
                 meta<<width<<" "<<top<<" "<<bottom<<" "<<dpi<<" "<<page->document->meta.limited<<" "<<loading<<" "<<page->document->images.size();
