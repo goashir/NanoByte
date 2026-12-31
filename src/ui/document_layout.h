@@ -83,7 +83,7 @@ struct LayoutBlock {
 
 struct PaintPass {
     std::vector<size_t> boxes,lines;
-    enum class Kind { Draw, PushOpacity, PopOpacity, Scrollbars };
+    enum class Kind { Draw, PushOpacity, PopOpacity, Scrollbars, TableBorders };
     Kind kind=Kind::Draw;
     float opacity=1;
 };
@@ -165,6 +165,10 @@ private:
     std::vector<FragmentOrigin> containerOffsets;
     float positionScroll=-1.f;
     void finishPositioning(float flowBottom);
+    struct CollapsedTable {size_t box;std::vector<size_t> cells;};
+    std::vector<CollapsedTable> collapsedTables;
+    std::vector<bool> collapsedCellBorders;
+    void indexCollapsedTables();
     void buildPaintPasses();
     unsigned paper=0xffffffff;
     size_t paperBox=LayoutBlock::root;

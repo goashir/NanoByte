@@ -3,6 +3,31 @@
 #include <numeric>
 
 namespace web {
+void Layout::indexCollapsedTables(){
+    if(std::none_of(boxes.begin(),boxes.end(),[](const Box& box){
+        return (box.style->flags&Table)&&box.style->collapseTableBorders;
+    }))return;
+    constexpr auto none=LayoutBlock::root;
+    std::vector<size_t> owner(boxes.size(),none);
+    collapsedCellBorders.resize(boxes.size());
+    for(size_t i=0;i<boxes.size();++i){
+        const auto& item=*boxes[i].style;
+        const auto parent=blocks[i].parent;
+        if(item.flags&Table){
+            if(item.collapseTableBorders){
+                owner[i]=collapsedTables.size();
+                collapsedTables.push_back({i,{}});
+            }
+            continue;
+        }
+        if(parent==none||item.opacity<1||item.position.mode!=PositionMode::Static||!item.position.zAuto)continue;
+        owner[i]=owner[parent];
+        if(owner[i]==none||!(item.flags&TableCell)||!(boxes[parent].style->flags&TableRow))continue;
+        collapsedCellBorders[i]=true;
+        if(item.border>0)collapsedTables[owner[i]].cells.push_back(i);
+    }
+}
+
 void Layout::buildPaintPasses(){
     if(std::none_of(boxes.begin(),boxes.end(),[](const Box& box){
         const auto& style=box.style->position;
@@ -15,7 +40,7 @@ void Layout::buildPaintPasses(){
         int z=0;
         PaintPass normal;
         std::vector<size_t> children;
-        std::vector<size_t> scrollbars;
+        std::vector<size_t> scrollbars,tableBorders;
     };
     std::vector<Layer> layers(1);
     std::vector<size_t> owners(boxes.size()),contexts(boxes.size()),rank(boxes.size());
@@ -52,6 +77,10 @@ void Layout::buildPaintPasses(){
         const auto owner=lines[index].owner;
         layers[owner==Block::root?0:owners[owner]].normal.lines.push_back(index);
     }
+    for(size_t i=0;i<collapsedTables.size();++i){
+        const auto& table=collapsedTables[i];
+        if(!table.cells.empty())layers[owners[table.box]].tableBorders.push_back(i);
+    }
     for(size_t i=scrollContainers.size();i-->0;)layers[owners[scrollContainers[i].box]].scrollbars.push_back(i);
     for(auto& layer:layers)std::stable_sort(layer.children.begin(),layer.children.end(),[&](size_t a,size_t b){
         const auto& x=layers[a];const auto& y=layers[b];
@@ -65,6 +94,8 @@ void Layout::buildPaintPasses(){
         auto child=layer.children.begin();
         for(;child!=layer.children.end()&&layers[*child].z<0;++child)self(self,*child);
         if(!layer.normal.boxes.empty()||!layer.normal.lines.empty())paintPasses.push_back(std::move(layer.normal));
+        if(!layer.tableBorders.empty())
+            paintPasses.push_back({std::move(layer.tableBorders),{},PaintPass::Kind::TableBorders});
         for(;child!=layer.children.end();++child)self(self,*child);
         if(!layer.scrollbars.empty())
             paintPasses.push_back({std::move(layer.scrollbars),{},PaintPass::Kind::Scrollbars});

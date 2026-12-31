@@ -600,6 +600,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
     item.visible=parent.visible;
+    item.collapseTableBorders=parent.collapseTableBorders;
     item.tableSpacingX=parent.tableSpacingX;
     item.tableSpacingY=parent.tableSpacingY;
     item.customScrollbarColors=parent.customScrollbarColors;
@@ -1248,6 +1249,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.inlineAlign=InlineAlign::Offset;
                 item.inlineOffset=*offset;
             }
+        }
+        else if(key=="border-collapse"){
+            if(value=="inherit"||value=="unset")item.collapseTableBorders=parent.collapseTableBorders;
+            else if(value=="collapse")item.collapseTableBorders=true;
+            else if(value=="separate"||value=="initial"||value=="revert")item.collapseTableBorders=false;
         }
         else if(key=="border-spacing"){
             if(value=="inherit"||value=="unset"){

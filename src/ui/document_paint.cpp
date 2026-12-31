@@ -652,7 +652,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 drawOutline(s,rect);
                 continue;
             }
-            if(s.border){
+            if(s.border&&(collapsedCellBorders.empty()||!collapsedCellBorders[boxId])){
                 if(auto b=brush(s.borderColor)){
                     if(s.control==Control::Radio){
                         target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(box.x+box.width*.5f,box.y+box.height*.5f),
@@ -907,6 +907,83 @@ void Layout::paint(const Document& doc,float first,float last){
             }
         }
     };
+    auto drawCollapsedBorders=[&](const CollapsedTable& table){
+        const auto& outer=boxes[table.box];
+        if(outer.y+outer.height<first||outer.y>last)return;
+        PaintClip tableClip(target,clipBounds(doc,outer.style->domNodeId,false));
+        struct Edge {
+            bool vertical,preferred;
+            float axis,start,end;
+            unsigned width,color;
+        };
+        std::vector<Edge> edges;
+        const bool rtl=outer.style->flags&Rtl;
+        for(auto index:table.cells){
+            const auto& cell=boxes[index];
+            const auto& style=*cell.style;
+            const auto border=unsigned(style.border);
+            if(!style.visible||!border||cell.y+cell.height+border*.5f<first||cell.y-border*.5f>last)continue;
+            const auto clip=clipBounds(doc,style.domNodeId,false);
+            auto add=[&](bool vertical,bool preferred,float axis,float start,float end){
+                if(clip){
+                    const float clipMin=vertical?clip->left:clip->top,clipMax=vertical?clip->right:clip->bottom;
+                    if(axis<clipMin||axis>clipMax)return;
+                    start=std::max(start,vertical?clip->top:clip->left);
+                    end=std::min(end,vertical?clip->bottom:clip->right);
+                }
+                if(vertical){
+                    start=std::max(start,first);
+                    end=std::min(end,last);
+                }else if(axis+border*.5f<first||axis-border*.5f>last)return;
+                if(end>start)edges.push_back({vertical,preferred,std::round(axis*64.f)/64.f,start,end,border,style.borderColor});
+            };
+            add(false,false,cell.y,cell.x,cell.x+cell.width);
+            add(false,true,cell.y+cell.height,cell.x,cell.x+cell.width);
+            add(true,rtl,cell.x,cell.y,cell.y+cell.height);
+            add(true,!rtl,cell.x+cell.width,cell.y,cell.y+cell.height);
+        }
+        std::stable_sort(edges.begin(),edges.end(),[](const Edge& a,const Edge& b){
+            return std::tie(a.vertical,a.axis,a.start)<std::tie(b.vertical,b.axis,b.start);
+        });
+        auto weaker=[&](size_t a,size_t b){
+            const auto& x=edges[a];
+            const auto& y=edges[b];
+            const auto priorityX=std::tie(x.width,x.preferred),priorityY=std::tie(y.width,y.preferred);
+            return priorityX==priorityY?a>b:priorityX<priorityY;
+        };
+        std::vector<size_t> storage;
+        for(size_t begin=0;begin<edges.size();){
+            size_t end=begin+1;
+            const auto& firstEdge=edges[begin];
+            while(end<edges.size()&&edges[end].vertical==firstEdge.vertical&&edges[end].axis==firstEdge.axis)++end;
+            storage.clear();
+            size_t next=begin;
+            float at=firstEdge.start;
+            while(next<end||!storage.empty()){
+                while(next<end&&edges[next].start<=at){
+                    storage.push_back(next++);
+                    std::push_heap(storage.begin(),storage.end(),weaker);
+                }
+                while(!storage.empty()&&edges[storage.front()].end<=at){
+                    std::pop_heap(storage.begin(),storage.end(),weaker);
+                    storage.pop_back();
+                }
+                if(storage.empty()){
+                    if(next<end)at=edges[next].start;
+                    continue;
+                }
+                const auto& edge=edges[storage.front()];
+                const float stop=next<end?std::min(edge.end,edges[next].start):edge.end;
+                if(auto ink=brush(edge.color)){
+                    const auto from=edge.vertical?D2D1::Point2F(edge.axis,at):D2D1::Point2F(at,edge.axis);
+                    const auto to=edge.vertical?D2D1::Point2F(edge.axis,stop):D2D1::Point2F(stop,edge.axis);
+                    target->DrawLine(from,to,ink,float(edge.width));
+                }
+                at=stop;
+            }
+            begin=end;
+        }
+    };
     auto drawScrollbar=[&](const ScrollContainer& scroll){
         const auto& box=boxes[scroll.box];
         const auto& style=*box.style;
@@ -925,6 +1002,7 @@ void Layout::paint(const Document& doc,float first,float last){
     };
     if(paintPasses.empty()){
         drawPass(nullptr);
+        for(const auto& table:collapsedTables)drawCollapsedBorders(table);
         for(auto scroll=scrollContainers.rbegin();scroll!=scrollContainers.rend();++scroll)drawScrollbar(*scroll);
     }
     else{
@@ -952,6 +1030,8 @@ void Layout::paint(const Document& doc,float first,float last){
             }else if(!invisibleDepth){
                 if(pass.kind==PaintPass::Kind::Scrollbars){
                     for(auto index:pass.boxes)drawScrollbar(scrollContainers[index]);
+                }else if(pass.kind==PaintPass::Kind::TableBorders){
+                    for(auto index:pass.boxes)drawCollapsedBorders(collapsedTables[index]);
                 }else drawPass(&pass);
             }
         }

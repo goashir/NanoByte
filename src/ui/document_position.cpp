@@ -124,6 +124,7 @@ void Layout::finishPositioning(float flowBottom){
                 height=std::max(height,line.y+line.height);
         }
     }
+    indexCollapsedTables();
     buildPaintPasses();
 }
 

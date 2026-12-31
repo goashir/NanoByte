@@ -1649,10 +1649,10 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         auto& frame=stack.back();
         // Table rows share their table's fixed track widths, including across row groups.
         const auto& enclosing=stack[stack.size()-2];
-        if(s.flags&Table){
+        if((s.flags&Table)&&!s.collapseTableBorders){
             frame.columnSpacing=std::min(resolve(s.tableSpacingX,0.f,width,viewportHeight,0.f),frame.width/(tracks+1));
             frame.rowSpacing=resolve(s.tableSpacingY,0.f,width,viewportHeight,0.f);
-        }else{
+        }else if(!(s.flags&Table)){
             frame.columnEdges=enclosing.columnEdges;
             frame.columnSpacing=enclosing.columnSpacing;
             frame.rowSpacing=enclosing.rowSpacing;
