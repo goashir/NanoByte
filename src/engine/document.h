@@ -177,6 +177,8 @@ struct Item {
     LineHeightKind lineHeightKind=LineHeightKind::Normal;
     float lineHeight=0;
     BoxLength width,height,minWidth,maxWidth,minHeight,maxHeight;
+    float aspectRatio=0;
+    bool preferIntrinsicRatio=false;
     FlexStyle flex;
     GridStyle grid;
     PositionStyle position;
@@ -203,7 +205,7 @@ struct Item {
                         backgroundImage,backgroundRepeat,backgroundSize,backgroundWidth,backgroundHeight,
                         backgroundPositionX,backgroundPositionY,backgroundOffsetX,backgroundOffsetY,
                         backgroundFromRight,backgroundFromBottom,size,border,fontWeight,fontStretch,fontStyle,textTransform,whiteSpace,wordBreak,overflowWrap,fontVariantCaps,fontFeatureOn,fontFeatureOff,borderRadius,borderRadiusPercent,inlineBlock,visible,pointerEvents,opacity,textOverflowEllipsis,overflowClip,overflowScrollContainer,overflowWheel,strikeThrough,overline,letterSpacing,wordSpacing,lineHeightKind,lineHeight,width,height,minWidth,maxWidth,
-                        minHeight,maxHeight,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
+                        minHeight,maxHeight,aspectRatio,preferIntrinsicRatio,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,columnSpan,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
                         formPost,formValid,lazyImage,namedAnchor,detailsElement,detailsOpen,summaryElement)==
@@ -218,7 +220,7 @@ struct Item {
                         other.backgroundHeight,other.backgroundPositionX,other.backgroundPositionY,other.backgroundOffsetX,
                         other.backgroundOffsetY,other.backgroundFromRight,other.backgroundFromBottom,other.size,other.border,other.fontWeight,other.fontStretch,other.fontStyle,other.textTransform,other.whiteSpace,other.wordBreak,other.overflowWrap,other.fontVariantCaps,other.fontFeatureOn,other.fontFeatureOff,
                         other.borderRadius,other.borderRadiusPercent,other.inlineBlock,other.visible,other.pointerEvents,other.opacity,other.textOverflowEllipsis,other.overflowClip,other.overflowScrollContainer,other.overflowWheel,other.strikeThrough,other.overline,other.letterSpacing,other.wordSpacing,other.lineHeightKind,other.lineHeight,
-                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
+                        other.width,other.height,other.minWidth,other.maxWidth,other.minHeight,other.maxHeight,other.aspectRatio,other.preferIntrinsicRatio,other.inlineAlign,other.inlineOffset,other.font,other.fontList,
                         other.link,other.text,other.marker,other.name,other.placeholder,other.optionValue,other.value,
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
                         other.image,other.imageAlt,other.listStyle,other.columnSpan,other.linkId,other.implicitLabel,

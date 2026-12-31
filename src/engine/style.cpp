@@ -63,6 +63,46 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 }
 } // namespace
 
+void applyAspectRatio(Item& item,const Item& parent,Name value){
+    if(value=="inherit"){
+        item.aspectRatio=parent.aspectRatio;
+        item.preferIntrinsicRatio=parent.preferIntrinsicRatio;
+        return;
+    }
+    if(value=="auto"||value=="initial"||value=="unset"||value=="revert"){
+        item.aspectRatio=0;
+        item.preferIntrinsicRatio=false;
+        return;
+    }
+    bool intrinsic=false;
+    const auto leading=value.find_first_of(" \t\r\n\f");
+    if(value.substr(0,leading)=="auto"){
+        value=trim(value.substr(leading));
+        intrinsic=true;
+    }else{
+        const auto trailing=value.find_last_of(" \t\r\n\f");
+        if(trailing!=Name::npos&&value.substr(trailing+1)=="auto"){
+            value=trim(value.substr(0,trailing));
+            intrinsic=true;
+        }
+    }
+    auto readNumber=[](Name text)->std::optional<double>{
+        text=trim(text);
+        if(!text.empty()&&text.front()=='+')text.remove_prefix(1);
+        if(text.empty())return {};
+        double number=0;
+        const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),number);
+        if(error!=std::errc{}||end!=text.data()+text.size()||!std::isfinite(number)||number<0)return {};
+        return number;
+    };
+    const auto slash=value.find('/');
+    auto numerator=readNumber(value.substr(0,slash));
+    auto denominator=slash==Name::npos?std::optional<double>{1}:readNumber(value.substr(slash+1));
+    if(!numerator||!denominator)return;
+    item.aspectRatio=*numerator>0&&*denominator>0?float(std::clamp(*numerator / *denominator,1e-6,1e6)):0.f;
+    item.preferIntrinsicRatio=intrinsic;
+}
+
 void applyShadow(Item& item,const Item& parent,Name value,bool text){
     auto& shadows=text?item.textShadows:item.shadows;
     auto& shadowCount=text?item.textShadowCount:item.shadowCount;
@@ -723,6 +763,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             }
         }
         else if(key=="box-sizing")flag(item,BorderBox,value=="border-box");
+        else if(key=="aspect-ratio")applyAspectRatio(item,parent,value);
         else if(key=="width"||key=="height"||key=="min-width"||key=="max-width"||
                 key=="min-height"||key=="max-height"||key=="inline-size"||key=="block-size"||
                 key=="min-inline-size"||key=="max-inline-size"||key=="min-block-size"||key=="max-block-size"){

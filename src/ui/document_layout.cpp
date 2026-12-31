@@ -75,6 +75,15 @@ struct BoxDimensions {
     std::array<float,4> margin{},padding{};
     float horizontalEdges=0,verticalEdges=0;
     float width=0,height=-1,minHeight=0,maxHeight=1e9f,minWidth=0,maxWidth=1e9f;
+    float ratio=0,ratioWidthEdges=0,ratioHeightEdges=0;
+    bool widthFromRatio=false,heightFromRatio=false;
+
+    float ratioHeight() const {
+        return std::clamp((width+ratioWidthEdges)/ratio-ratioHeightEdges,minHeight,std::clamp(8192.f,minHeight,maxHeight));
+    }
+    float ratioWidth() const {
+        return std::clamp((height+ratioHeightEdges)*ratio-ratioWidthEdges,minWidth,std::clamp(8192.f,minWidth,maxWidth));
+    }
 };
 
 BoxDimensions measureBox(const Document& doc,const Item& item,const Frame& parent,
@@ -105,29 +114,47 @@ BoxDimensions measureBox(const Document& doc,const Item& item,const Frame& paren
     box.maxHeight=std::max(box.minHeight,content(item.maxHeight,parent.contentHeight,1e9f,heightEdges));
     box.width=content(item.width,parent.width,-1.f,widthEdges);
     box.height=content(item.height,parent.contentHeight,-1.f,heightEdges);
+    box.ratio=item.aspectRatio;
+    box.ratioWidthEdges=widthEdges;
+    box.ratioHeightEdges=heightEdges;
     if(replaced){
+        bool hasIntrinsicRatio=false;
         float intrinsicWidth=300.f,intrinsicHeight=150.f;
         if(auto image=doc.images.find(std::wstring(doc.read(item.image)));image!=doc.images.end()&&image->second){
             intrinsicWidth=float(image->second->width);
             intrinsicHeight=float(image->second->height);
+            hasIntrinsicRatio=intrinsicWidth>0&&intrinsicHeight>0;
         }
-        const float ratio=std::max(1.f,intrinsicWidth)/std::max(1.f,intrinsicHeight);
-        if(box.width<0&&box.height<0){
-            const float lower=std::max(minWidth,box.minHeight*ratio);
-            const float upper=std::min(maxWidth,box.maxHeight*ratio);
-            box.width=lower<=upper?std::clamp(std::min(intrinsicWidth,available),lower,upper):
-                std::clamp(std::min(intrinsicWidth,available),minWidth,maxWidth);
-            box.height=box.width/ratio;
-        }else if(box.width<0){
-            box.height=std::clamp(box.height,box.minHeight,box.maxHeight);
-            box.width=box.height*ratio;
-        }else if(box.height<0){
-            box.width=std::clamp(box.width,minWidth,maxWidth);
-            box.height=box.width/ratio;
+        if(box.ratio>0&&!(item.preferIntrinsicRatio&&hasIntrinsicRatio)){
+            if(box.width<0&&box.height<0)box.width=std::min(intrinsicWidth,available);
+        }else{
+            box.ratio=0;
+            const float ratio=std::max(1.f,intrinsicWidth)/std::max(1.f,intrinsicHeight);
+            if(box.width<0&&box.height<0){
+                const float lower=std::max(minWidth,box.minHeight*ratio);
+                const float upper=std::min(maxWidth,box.maxHeight*ratio);
+                box.width=lower<=upper?std::clamp(std::min(intrinsicWidth,available),lower,upper):
+                    std::clamp(std::min(intrinsicWidth,available),minWidth,maxWidth);
+                box.height=box.width/ratio;
+            }else if(box.width<0){
+                box.height=std::clamp(box.height,box.minHeight,box.maxHeight);
+                box.width=box.height*ratio;
+            }else if(box.height<0){
+                box.width=std::clamp(box.width,minWidth,maxWidth);
+                box.height=box.width/ratio;
+            }
         }
     }
-    box.width=std::clamp(box.width<0?available:box.width,minWidth,maxWidth);
     if(box.height>=0)box.height=std::clamp(box.height,box.minHeight,box.maxHeight);
+    if(box.ratio>0&&box.width<0&&box.height>=0&&item.width.intrinsic==IntrinsicSize::None){
+        box.widthFromRatio=true;
+        box.width=box.ratioWidth();
+    }
+    box.width=std::clamp(box.width<0?available:box.width,minWidth,maxWidth);
+    if(box.ratio>0&&box.height<0){
+        box.heightFromRatio=true;
+        box.height=box.ratioHeight();
+    }
     return box;
 }
 
@@ -656,7 +683,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                     std::clamp(shrinkWidth(first,1e6f)+dimensions.horizontalEdges,slot.minWidth,slot.maxWidth):
                     dimensions.width+dimensions.horizontalEdges;
                 slot.width=slot.preferredWidth;
-                slot.preferredHeight=std::max(dimensions.minHeight,dimensions.height)+dimensions.verticalEdges;
+                slot.preferredHeight=std::max(dimensions.minHeight,slot.autoWidth&&dimensions.heightFromRatio?-1.f:dimensions.height)+
+                    dimensions.verticalEdges;
                 slot.height=slot.preferredHeight;
                 GridLayout::resolvePlacement(slot,child,doc,columns,rows,areas);
             }
@@ -1324,6 +1352,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         if(gridSlot){
             gridSlot->margin=dimensions.margin;
             const float horizontal=dimensions.horizontalEdges,vertical=dimensions.verticalEdges;
+            if(dimensions.widthFromRatio)gridSlot->autoWidth=false;
+            if(dimensions.heightFromRatio)gridSlot->autoHeight=false;
             if(!gridSlot->autoWidth)gridSlot->width=dimensions.width+horizontal;
             else dimensions.width=std::max(0.f,gridSlot->width-horizontal);
             if(gridArea.contentHeight>=0&&gridSlot->autoHeight&&gridSlot->align==FlexAlign::Stretch&&
@@ -1339,7 +1369,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             const auto left=positionInset(in[3],containing.width,width,viewportHeight);
             const float available=containing.width-left.value_or(0)-right.value_or(0)-
                 dimensions.margin[1]-dimensions.margin[3]-dimensions.horizontalEdges;
-            if(!imageElement&&resolve(s.width,containing.width,width,viewportHeight,-1)<0)
+            if(!imageElement&&!dimensions.widthFromRatio&&resolve(s.width,containing.width,width,viewportHeight,-1)<0)
                 dimensions.width=std::clamp(left&&right?std::max(0.f,available):
                     shrinkWidth(index,available),dimensions.minWidth,dimensions.maxWidth);
             if(!imageElement&&top&&bottom&&dimensions.height<0)
@@ -1365,27 +1395,30 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             dimensions.maxWidth=std::max(dimensions.minWidth,contentWidth(s.maxWidth,dimensions.maxWidth));
             dimensions.width=std::clamp(contentWidth(s.width,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
         }
-        if(inlineBox&&!s.flex.container&&!s.grid.container&&!imageElement&&s.width.unit==SizeUnit::Auto&&
+        if(inlineBox&&!s.flex.container&&!s.grid.container&&!imageElement&&!dimensions.widthFromRatio&&s.width.unit==SizeUnit::Auto&&
            s.width.intrinsic==IntrinsicSize::None)
             dimensions.width=std::clamp(shrinkWidth(index,dimensions.width),dimensions.minWidth,dimensions.maxWidth);
         if(flexSlot){
             if(parent.flex->column){
                 dimensions.width=std::max(0.f,flexSlot->cross-dimensions.horizontalEdges);
-                if(!flexSlot->intrinsicMain)
+                if(!flexSlot->intrinsicMain){
                     dimensions.height=std::max(0.f,flexSlot->main-dimensions.verticalEdges);
+                    dimensions.heightFromRatio=false;
+                }
             }else{
                 const float naturalWidth=dimensions.width;
                 dimensions.width=std::max(0.f,flexSlot->main-dimensions.horizontalEdges);
-                if(imageElement&&flexSlot->autoCross&&naturalWidth>0&&dimensions.height>=0)
+                if(imageElement&&!dimensions.heightFromRatio&&flexSlot->autoCross&&naturalWidth>0&&dimensions.height>=0)
                     dimensions.height=std::clamp(dimensions.height*dimensions.width/naturalWidth,
                         dimensions.minHeight,dimensions.maxHeight);
-                if(flexSlot->autoCross&&flexSlot->align==FlexAlign::Stretch&&!parent.flex->wrap&&
+                if(flexSlot->autoCross&&!dimensions.heightFromRatio&&flexSlot->align==FlexAlign::Stretch&&!parent.flex->wrap&&
                    parent.contentHeight>=0&&!flexSlot->crossMargin.autoBefore&&!flexSlot->crossMargin.autoAfter){
                     dimensions.height=std::clamp(parent.contentHeight-flexSlot->crossMargin.before-
                         flexSlot->crossMargin.after-dimensions.verticalEdges,dimensions.minHeight,dimensions.maxHeight);
                 }
             }
         }
+        if(dimensions.heightFromRatio)dimensions.height=dimensions.ratioHeight();
         const auto& margin=dimensions.margin;
         const auto& padding=dimensions.padding;
         float boxWidth=dimensions.width+dimensions.horizontalEdges;
