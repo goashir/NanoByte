@@ -51,7 +51,12 @@ if(options.starts_with(L"--markup=")){
     if(!heading||!linkColor)return 115;
     if(!externalStyle)return 161;
     if(!std::any_of(doc->items.begin(),doc->items.end(),[&](const auto& item){
-        return doc->read(item.backgroundImage)==base+L"/styles/Tile.png";
+        return doc->read(item.backgroundImage)==base+L"/styles/Tile.png"&&
+               item.background==0xffffffff&&item.backgroundRepeat==web::BackgroundRepeat::None&&
+               item.backgroundPositionX==.25f&&item.backgroundPositionY==.5f&&
+               item.backgroundAttachment==web::BackgroundAttachment::Fixed&&
+               item.backgroundSize==web::BackgroundSize::Cover&&
+               item.backgroundOrigin==web::BackgroundBox::Padding&&item.backgroundClip==web::BackgroundBox::Content;
     }))return 210;
     for(int i=0;i<200&&tabs[active].response->waitingIcon;i++){Sleep(10);maintainEngines(w);}
     auto& pixels=tabs[active].response->icon;

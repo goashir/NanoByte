@@ -35,7 +35,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
        rule.name!="list-style-image"&&rule.name!="list-style-position"&&rule.name!="list-style"&&rule.name!="scroll-behavior"&&rule.name!="scrollbar-width"&&rule.name!="scrollbar-color"&&
        !rule.name.starts_with("overscroll-behavior")&&rule.name!="overflow-x"&&rule.name!="overflow-y"&&rule.name!="aspect-ratio"&&rule.name!="text-overflow"&&rule.name!="word-break"&&rule.name!="overflow-wrap"&&rule.name!="word-wrap"&&
        rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="text-decoration-style"&&rule.name!="text-decoration-color"&&rule.name!="text-decoration-thickness"&&rule.name!="text-underline-offset"&&
-       rule.name!="caption-side"&&rule.name!="empty-cells"&&rule.name!="border-collapse"&&rule.name!="border-spacing"&&rule.name!="table-layout"&&rule.name!="background-position"&&rule.name!="background-position-x"&&rule.name!="background-position-y"&&rule.name!="background-size"&&rule.name!="background-repeat"&&rule.name!="background-attachment"&&rule.name!="background-origin"&&rule.name!="background-clip"&&rule.name!="tab-size"&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
+       rule.name!="caption-side"&&rule.name!="empty-cells"&&rule.name!="border-collapse"&&rule.name!="border-spacing"&&rule.name!="table-layout"&&rule.name!="background"&&rule.name!="background-image"&&rule.name!="background-position"&&rule.name!="background-position-x"&&rule.name!="background-position-y"&&rule.name!="background-size"&&rule.name!="background-repeat"&&rule.name!="background-attachment"&&rule.name!="background-origin"&&rule.name!="background-clip"&&rule.name!="tab-size"&&rule.name!="accent-color"&&rule.name!="user-select"&&rule.name!="-webkit-user-select"&&rule.name!="cursor"&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
        trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
        lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
@@ -173,6 +173,100 @@ void expandFont(const Rule& rule,std::vector<Rule>& out){
 }
 
 bool conditionSpace(char value){return value==' '||value=='\t'||value=='\r'||value=='\n'||value=='\f';}
+// Parse a single layer before emitting anything. A slash or comma inside a
+// quoted URL, a color function or a gradient is part of that component.
+bool expandBackground(const Rule& source,std::vector<Rule>& output){
+    const Name raw=trim(source.value);
+    const auto folded=lower(raw);
+    if(folded=="initial"||folded=="unset"||folded=="revert"||folded=="none"){
+        output.push_back({"background","none",source.priority,source.group,source.position});
+        return true;
+    }
+    std::array<Name,16> parts{};
+    size_t count=0;
+    for(size_t i=0;i<raw.size();){
+        if(conditionSpace(raw[i])){++i;continue;}
+        if(count==parts.size())return false;
+        size_t start=i;
+        if(raw[i]=='/'){parts[count++]=raw.substr(i++,1);continue;}
+        char quote=0;
+        unsigned level=0;
+        for(;i<raw.size();++i){
+            char c=raw[i];
+            if(c=='\\'&&i+1<raw.size()){++i;continue;}
+            if(quote){if(c==quote)quote=0;continue;}
+            if(c=='\''||c=='"')quote=c;
+            else if(c=='(')++level;
+            else if(c==')'){if(!level)return false;--level;}
+            else if(!level&&(conditionSpace(c)||c=='/'))break;
+            else if(!level&&c==',')return false;
+        }
+        if(quote||level||i==start)return false;
+        parts[count++]=raw.substr(start,i-start);
+    }
+    if(!count)return false;
+    Name image,ink,attachment,origin,clip;
+    std::string position,size,repeat;
+    for(size_t i=0;i<count;++i){
+        auto token=lower(parts[i]);
+        if(token=="none"||cssUrl(parts[i])||token.starts_with("linear-gradient(")||
+           token.starts_with("radial-gradient(")||token.starts_with("repeating-linear-gradient(")){
+            if(!image.empty())return false;
+            if(token.find("gradient(")!=token.npos&&!token.starts_with("url(")){
+                Item check;
+                if(!gradient(parts[i],check,false,0xff000000))return false;
+            }
+            image=parts[i];
+        }else if(backgroundBoxValue(token)){
+            if(origin.empty())origin=parts[i];
+            else if(clip.empty())clip=parts[i];
+            else return false;
+        }else if(backgroundAttachmentValue(token)){
+            if(!attachment.empty())return false;
+            attachment=parts[i];
+        }else if(backgroundRepeatValue(token)){
+            if(!repeat.empty())return false;
+            repeat=token;
+            if(i+1<count){
+                auto pair=token+" "+lower(parts[i+1]);
+                if(backgroundRepeatValue(pair)){repeat=std::move(pair);++i;}
+            }
+        }else if(backgroundPosition(token)){
+            if(!position.empty())return false;
+            position=token;
+            while(i+1<count&&backgroundPosition(lower(parts[i+1])))position+=" "+lower(parts[++i]);
+            if(!backgroundPosition(position))return false;
+            if(i+1<count&&parts[i+1]=="/"){
+                if(i+2>=count)return false;
+                i+=2;
+                size=lower(parts[i]);
+                if(size!="cover"&&size!="contain"){
+                    if(!backgroundSize(size))return false;
+                    if(i+1<count){
+                        auto pair=size+" "+lower(parts[i+1]);
+                        if(backgroundSize(pair)){size=std::move(pair);++i;}
+                    }
+                }
+            }
+        }else{
+            if(!ink.empty()||color(token,0)!=color(token,1))return false;
+            ink=parts[i];
+        }
+    }
+    auto add=[&](const char* property,Name value){
+        if(!value.empty())output.push_back({property,std::string(value),source.priority,source.group,source.position});
+    };
+    add("background","none");
+    add("background-color",ink);
+    add("background-image",image);
+    add("background-position",position);
+    add("background-size",size);
+    add("background-repeat",repeat);
+    add("background-attachment",attachment);
+    add("background-origin",origin);
+    add("background-clip",clip.empty()?origin:clip);
+    return true;
+}
 size_t conditionOperator(Name condition,Name operation){
     unsigned depth=0;
     char quote=0;
@@ -210,6 +304,10 @@ bool supportsCondition(Name condition,unsigned depth=0){
         auto axis=property=="background-position"?BackgroundAxis::Both:
             property=="background-position-x"?BackgroundAxis::X:BackgroundAxis::Y;
         return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||backgroundPosition(value,axis).has_value();
+    }
+    if(property=="background"){
+        std::vector<Rule> expanded;
+        return expandBackground({"background",value,0,nullptr,0},expanded);
     }
     if(property=="background-repeat")
         return value=="inherit"||value=="initial"||value=="unset"||value=="revert"||backgroundRepeatValue(value).has_value();
@@ -668,6 +766,7 @@ std::vector<Rule> orderedDeclarations(const Writer& writer,Element* e){
         if(rule.value.find("var(")!=std::string::npos)rule.value=variable(writer,e,rule.value);
         if(rule.value.empty())continue;
         if(rule.name=="font")expandFont(rule,rules);
+        else if(rule.name=="background")expandBackground(rule,rules);
         else rules.push_back(std::move(rule));
     }
     // Shorthands and deferred var() values can have a different property ID

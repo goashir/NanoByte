@@ -896,36 +896,6 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 if(image.length){item.backgroundKind=BackgroundKind::Solid;item.backgroundImage=image;}
             }
         }
-        else if(key=="background"&&(value.starts_with("linear-gradient(")||value.starts_with("repeating-linear-gradient(")||
-                                     value.starts_with("radial-gradient("))){
-            if(gradient(rule.value,item,true,item.color)){
-                item.backgroundOrigin=BackgroundBox::Padding;
-                item.backgroundClip=BackgroundBox::Border;
-                item.backgroundAttachment=BackgroundAttachment::Scroll;
-                item.backgroundRepeat=BackgroundRepeat::Both;
-                item.backgroundSize=BackgroundSize::Auto;
-                item.backgroundWidth=item.backgroundHeight={};
-                item.backgroundPositionX=item.backgroundPositionY=0.f;
-                item.backgroundOffsetX=item.backgroundOffsetY=0.f;
-                item.backgroundFromRight=item.backgroundFromBottom=false;
-            }
-        }
-        else if(key=="background"&&value.starts_with("url(")){
-            if(auto reference=cssUrl(rule.value)){
-                auto image=writer.putUrlReference(*reference,rule.group);
-                if(image.length){
-                    item.backgroundKind=BackgroundKind::Solid;item.background=0;item.backgroundImage=image;
-                    item.backgroundOrigin=BackgroundBox::Padding;
-                    item.backgroundClip=BackgroundBox::Border;
-                    item.backgroundAttachment=BackgroundAttachment::Scroll;
-                    item.backgroundRepeat=BackgroundRepeat::Both;item.backgroundSize=BackgroundSize::Auto;
-                    item.backgroundWidth=item.backgroundHeight={};
-                    item.backgroundPositionX=item.backgroundPositionY=0.f;
-                    item.backgroundOffsetX=item.backgroundOffsetY=0.f;
-                    item.backgroundFromRight=item.backgroundFromBottom=false;
-                }
-            }
-        }
         else if(key=="background-attachment"){
             if(value=="inherit")item.backgroundAttachment=parent.backgroundAttachment;
             else if(value=="initial"||value=="unset"||value=="revert")item.backgroundAttachment=BackgroundAttachment::Scroll;
@@ -989,20 +959,6 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         else if(key=="background"&&value=="none"){
             item.backgroundKind=BackgroundKind::Solid;
             item.background=0;
-            item.backgroundImage={};
-            item.backgroundOrigin=BackgroundBox::Padding;
-            item.backgroundClip=BackgroundBox::Border;
-            item.backgroundAttachment=BackgroundAttachment::Scroll;
-            item.backgroundRepeat=BackgroundRepeat::Both;
-            item.backgroundSize=BackgroundSize::Auto;
-            item.backgroundWidth=item.backgroundHeight={};
-            item.backgroundPositionX=item.backgroundPositionY=0.f;
-            item.backgroundOffsetX=item.backgroundOffsetY=0.f;
-            item.backgroundFromRight=item.backgroundFromBottom=false;
-        }
-        else if(key=="background"){
-            item.backgroundKind=BackgroundKind::Solid;
-            item.background=color(value,item.background,item.color);
             item.backgroundImage={};
             item.backgroundOrigin=BackgroundBox::Padding;
             item.backgroundClip=BackgroundBox::Border;

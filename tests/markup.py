@@ -79,7 +79,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         elif self.path == '/styles/final.css':
-            mime, body = 'text/css', b'article{background-image:url(Tile.png)}'
+            mime, body = 'text/css', (b'article{background:white url("Tile.png") center / cover no-repeat '
+                                      b'fixed padding-box content-box; background-position-x:25%}')
         elif self.path == '/styles/Tile.png':
             mime, body = 'image/png', icon
         elif self.path in ('/missing', '/server-error'):
