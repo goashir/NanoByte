@@ -927,10 +927,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(auto box=backgroundBoxValue(value))item.*member=*box;
         }
         else if(key=="background-repeat"){
-            if(value=="repeat")item.backgroundRepeat=BackgroundRepeat::Both;
-            else if(value=="repeat-x")item.backgroundRepeat=BackgroundRepeat::Horizontal;
-            else if(value=="repeat-y")item.backgroundRepeat=BackgroundRepeat::Vertical;
-            else if(value=="no-repeat")item.backgroundRepeat=BackgroundRepeat::None;
+            if(auto repeat=backgroundRepeatValue(value))item.backgroundRepeat=*repeat;
             else if(value=="inherit")item.backgroundRepeat=parent.backgroundRepeat;
             else if(value=="initial"||value=="unset"||value=="revert")item.backgroundRepeat=BackgroundRepeat::Both;
         }

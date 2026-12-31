@@ -149,6 +149,17 @@ std::optional<Name> cssUrl(Name raw){
     }else if(reference.find_first_of(" \t\r\n\f\"'()")!=Name::npos)return {};
     return reference;
 }
+std::optional<BackgroundRepeat> backgroundRepeatValue(Name raw){
+    raw=trim(raw);
+    if(raw=="repeat-x")return BackgroundRepeat::Horizontal;
+    if(raw=="repeat-y")return BackgroundRepeat::Vertical;
+    const auto split=raw.find_first_of(" \t\r\n\f");
+    const auto x=raw.substr(0,split),y=split==Name::npos?x:trim(raw.substr(split));
+    if((x!="repeat"&&x!="no-repeat")||(y!="repeat"&&y!="no-repeat"))return {};
+    if(x=="repeat")return y=="repeat"?BackgroundRepeat::Both:BackgroundRepeat::Horizontal;
+    return y=="repeat"?BackgroundRepeat::Vertical:BackgroundRepeat::None;
+}
+
 std::optional<BackgroundAttachment> backgroundAttachmentValue(Name raw){
     if(raw=="scroll")return BackgroundAttachment::Scroll;
     if(raw=="fixed")return BackgroundAttachment::Fixed;
