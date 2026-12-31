@@ -63,6 +63,70 @@ void sides(Item& item,const Item& parent,Name property,Name value,bool margin){
 }
 } // namespace
 
+void applyOutline(Item& item,const Item& parent,Name key,Name value){
+    auto& outline=item.outline;
+    if(key=="outline-offset"){
+        if(value=="inherit")outline.offset=parent.outline.offset;
+        else if(value=="initial"||value=="unset"||value=="revert")outline.offset=0;
+        else if(auto offset=spacingLength(value,item.size))outline.offset=*offset;
+        return;
+    }
+    const bool shorthand=key=="outline";
+    if(value=="inherit"||value=="initial"||value=="unset"||value=="revert"){
+        const auto source=value=="inherit"?parent.outline:Outline{};
+        if(shorthand||key=="outline-style")outline.style=source.style;
+        if(shorthand||key=="outline-width")outline.width=source.width;
+        if(shorthand||key=="outline-color"){
+            outline.color=source.color;
+            outline.currentColor=source.currentColor;
+        }
+        return;
+    }
+    Outline parsed=shorthand?Outline{}:outline;
+    auto parseToken=[&](Name token){
+        using Stroke=Outline::Style;
+        if(shorthand||key=="outline-style"){
+            if(token=="none"||token=="hidden"){parsed.style=Stroke::None;return true;}
+            if(token=="solid"||token=="auto"){parsed.style=Stroke::Solid;return true;}
+            if(token=="dotted"){parsed.style=Stroke::Dotted;return true;}
+            if(token=="dashed"){parsed.style=Stroke::Dashed;return true;}
+            if(token=="double"){parsed.style=Stroke::Double;return true;}
+        }
+        if(shorthand||key=="outline-width"){
+            if(token=="thin"){parsed.width=1;return true;}
+            if(token=="medium"){parsed.width=3;return true;}
+            if(token=="thick"){parsed.width=5;return true;}
+            if(auto width=spacingLength(token,item.size);width&&*width>=0){parsed.width=*width;return true;}
+        }
+        if(shorthand||key=="outline-color"){
+            if(token=="currentcolor"){parsed.currentColor=true;return true;}
+            const auto ink=color(token,0,item.color);
+            if(ink||color(token,1,item.color)==0){
+                parsed.currentColor=false;
+                parsed.color=ink;
+                return true;
+            }
+        }
+        return false;
+    };
+    if(shorthand){
+        while(!value.empty()){
+            size_t end=0;
+            int depth=0;
+            for(;end<value.size();++end){
+                char c=value[end];
+                if(c=='(')++depth;
+                else if(c==')')--depth;
+                else if(!depth&&Name(" \t\r\n\f").find(c)!=Name::npos)break;
+            }
+            if(!parseToken(value.substr(0,end)))return;
+            value=trim(value.substr(end));
+        }
+    }else if(!parseToken(value))return;
+    parsed.offset=outline.offset;
+    outline=parsed;
+}
+
 Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     Style result;
     auto& item=result.item;
@@ -622,6 +686,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
                 item.overflowWheel=false;
             }
         }
+        else if(key=="outline"||key=="outline-width"||key=="outline-style"||key=="outline-color"||key=="outline-offset")
+            applyOutline(item,parent,key,value);
         else if(key=="border-color")item.borderColor=color(value,item.color,item.color);
         else if(key=="border-width")item.border=length(value,item.size);
         else if(key=="border"){

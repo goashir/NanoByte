@@ -313,6 +313,41 @@ void Layout::paint(const Document& doc,float first,float last){
         const float y=style.borderRadiusPercent?height*style.borderRadius*.01f:style.borderRadius;
         return D2D1_ROUNDED_RECT{rect,std::clamp(x,0.f,width*.5f),std::clamp(y,0.f,height*.5f)};
     };
+    ComPtr<ID2D1StrokeStyle> dottedOutline,dashedOutline;
+    auto drawOutline=[&](const Item& item,D2D1_RECT_F rect){
+        using Style=Outline::Style;
+        const auto& outline=item.outline;
+        if(outline.style==Style::None||outline.width<=0)return;
+        auto ink=brush(outline.currentColor?item.color:outline.color);
+        if(!ink)return;
+        ID2D1StrokeStyle* stroke=nullptr;
+        if(outline.style==Style::Dotted||outline.style==Style::Dashed){
+            const bool dotted=outline.style==Style::Dotted;
+            auto& cache=dotted?dottedOutline:dashedOutline;
+            if(!cache){
+                auto properties=D2D1::StrokeStyleProperties();
+                properties.dashStyle=dotted?D2D1_DASH_STYLE_DOT:D2D1_DASH_STYLE_DASH;
+                properties.dashCap=dotted?D2D1_CAP_STYLE_ROUND:D2D1_CAP_STYLE_FLAT;
+                graphics.factory->CreateStrokeStyle(properties,nullptr,0,cache.GetAddressOf());
+            }
+            stroke=cache.Get();
+        }
+        const auto base=roundedRect(item,rect);
+        auto drawStroke=[&](float offset,float width){
+            const auto expanded=D2D1::RectF(rect.left-offset,rect.top-offset,rect.right+offset,rect.bottom+offset);
+            if(expanded.left>=expanded.right||expanded.top>=expanded.bottom)return;
+            if(base.radiusX>0&&base.radiusY>0){
+                const auto radiusX=std::clamp(base.radiusX+offset,0.f,(expanded.right-expanded.left)*.5f);
+                const auto radiusY=std::clamp(base.radiusY+offset,0.f,(expanded.bottom-expanded.top)*.5f);
+                target->DrawRoundedRectangle(D2D1::RoundedRect(expanded,radiusX,radiusY),ink,width,stroke);
+            }else target->DrawRectangle(expanded,ink,width,stroke);
+        };
+        if(outline.style==Style::Double&&outline.width>=3){
+            const float stripe=outline.width/3;
+            drawStroke(outline.offset+stripe*.5f,stripe);
+            drawStroke(outline.offset+stripe*2.5f,stripe);
+        }else drawStroke(outline.offset+outline.width*.5f,outline.width);
+    };
     auto pushRoundedClip=[&](const Item& style,D2D1_RECT_F rect,
                              ComPtr<ID2D1RoundedRectangleGeometry>& geometry,
                              ComPtr<ID2D1Layer>& layer){
@@ -334,7 +369,9 @@ void Layout::paint(const Document& doc,float first,float last){
         for(size_t i=0;i<boxCount;++i){
             const size_t boxId=boxIndex(i);
             const auto& box=boxes[boxId];
-            if(!box.style->visible||box.y+box.height<first||box.y>last)continue;
+            const auto& outline=box.style->outline;
+            const float outset=outline.style==Outline::Style::None?0.f:std::max(0.f,outline.offset+outline.width);
+            if(!box.style->visible||box.y+box.height+outset<first||box.y-outset>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId,false));
@@ -363,6 +400,7 @@ void Layout::paint(const Document& doc,float first,float last){
                     else target->DrawRectangle(rect,b,float(s.border));
                 }
                 if(rounded)target->PopLayer();
+                drawOutline(s,rect);
                 continue;
             }
             if(s.border){
@@ -431,6 +469,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 }
             }
             if(rounded)target->PopLayer();
+            drawOutline(s,rect);
             if(doc.focusedControl==unsigned(&s-doc.items.data())&&(s.control!=Control::None||s.summaryElement)){
                 if(auto b=brush(0xff9b6bff))
                     target->DrawRectangle(D2D1::RectF(box.x-2,box.y-2,box.x+box.width+2,box.y+box.height+2),b,2);
@@ -557,6 +596,7 @@ void Layout::paint(const Document& doc,float first,float last){
                     else target->DrawRectangle(borderBox,edge,float(run.item->border));
                 }
                 if(rounded)target->PopLayer();
+                drawOutline(*run.item,borderBox);
             }
         }
         if(doc.focusedLink)if(auto outline=brush(0xff9b6bff)){

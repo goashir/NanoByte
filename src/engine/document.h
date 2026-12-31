@@ -105,7 +105,17 @@ struct GridStyle {
     bool operator==(const GridStyle&) const=default;
 };
 enum class ListStyle : unsigned { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
+struct Outline {
+    enum class Style : unsigned { None, Solid, Dotted, Dashed, Double };
+    Style style=Style::None;
+    float width=3,offset=0;
+    unsigned color=0;
+    bool currentColor=true;
+    bool operator==(const Outline&) const=default;
+};
+
 struct Item {
+    Outline outline;
     Kind kind=Kind::Text;
     DomNodeId domNodeId=0;
     DomNodeId parentDomNodeId=0;
@@ -168,7 +178,7 @@ struct Item {
     bool detailsElement=false,detailsOpen=false,summaryElement=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
-        return position==other.position&&flex==other.flex&&grid==other.grid&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
+        return outline==other.outline&&position==other.position&&flex==other.flex&&grid==other.grid&&std::tie(kind,domNodeId,parentDomNodeId,flags,color,background,borderColor,objectFit,
                         objectPositionX,objectPositionY,objectOffsetX,objectOffsetY,objectFromRight,objectFromBottom,
                         backgroundKind,gradientColors,gradientPositions,gradientStopCount,gradientAngle,
                         gradientDirection,gradientRepeating,radialCenterX,radialCenterY,radialOffsetX,radialOffsetY,

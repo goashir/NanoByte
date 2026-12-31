@@ -30,7 +30,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
     if(rule.name.starts_with("--"))return LXB_STATUS_OK;
     if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&rule.value.find("var(")==std::string::npos&&
        !isFlexProperty(rule.name)&&!isPositionProperty(rule.name)&&!isGridProperty(rule.name)&&
-       rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
+       !rule.name.starts_with("outline")&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
        trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
        lower(rule.value).find("calc(")==std::string::npos)return LXB_STATUS_OK;
     rules.push_back(std::move(rule));
