@@ -292,7 +292,7 @@ if(options==L"--runtime"){
     maintainEngines(w);
     size_t bytes=0;
     for(auto& tab:tabs) bytes+=tab.preview.capacity()*sizeof(unsigned);
-    if(bytes>(16u<<20)) return 147;
+    if(bytes>budget::previews*budget::MiB) return 147;
     std::ofstream(markFile().parent_path()/L"identity.txt")<<window<<" "<<firstId;
     DestroyWindow(w);return 0;
 }
