@@ -931,26 +931,27 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             else if(value=="inherit")item.backgroundRepeat=parent.backgroundRepeat;
             else if(value=="initial"||value=="unset"||value=="revert")item.backgroundRepeat=BackgroundRepeat::Both;
         }
-        else if(key=="background-position"){
+        else if(key=="background-position"||key=="background-position-x"||key=="background-position-y"){
+            auto axis=key=="background-position"?BackgroundAxis::Both:
+                key=="background-position-x"?BackgroundAxis::X:BackgroundAxis::Y;
+            BackgroundPosition position{0.f,0.f};
             if(value=="inherit"){
-                item.backgroundPositionX=parent.backgroundPositionX;
-                item.backgroundPositionY=parent.backgroundPositionY;
-                item.backgroundOffsetX=parent.backgroundOffsetX;
-                item.backgroundOffsetY=parent.backgroundOffsetY;
-                item.backgroundFromRight=parent.backgroundFromRight;
-                item.backgroundFromBottom=parent.backgroundFromBottom;
-            }else if(value=="initial"||value=="unset"||value=="revert"){
-                item.backgroundPositionX=item.backgroundPositionY=0.f;
-                item.backgroundOffsetX=item.backgroundOffsetY=0.f;
-                item.backgroundFromRight=item.backgroundFromBottom=false;
+                position={parent.backgroundPositionX,parent.backgroundPositionY,parent.backgroundOffsetX,
+                          parent.backgroundOffsetY,parent.backgroundFromRight,parent.backgroundFromBottom};
+            }else if(value!="initial"&&value!="unset"&&value!="revert"){
+                auto parsed=backgroundPosition(value,axis);
+                if(!parsed)continue;
+                position=*parsed;
             }
-            else if(auto position=backgroundPosition(value)){
-                item.backgroundPositionX=position->x;
-                item.backgroundPositionY=position->y;
-                item.backgroundOffsetX=position->offsetX;
-                item.backgroundOffsetY=position->offsetY;
-                item.backgroundFromRight=position->fromRight;
-                item.backgroundFromBottom=position->fromBottom;
+            if(axis!=BackgroundAxis::Y){
+                item.backgroundPositionX=position.x;
+                item.backgroundOffsetX=position.offsetX;
+                item.backgroundFromRight=position.fromRight;
+            }
+            if(axis!=BackgroundAxis::X){
+                item.backgroundPositionY=position.y;
+                item.backgroundOffsetY=position.offsetY;
+                item.backgroundFromBottom=position.fromBottom;
             }
         }
         else if(key=="background-size"){

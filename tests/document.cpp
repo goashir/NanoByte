@@ -500,6 +500,15 @@ bool checkPositionLayout(const web::Document& doc){
 bool checkResponsiveLayout(const web::Document& doc,bool narrow){
     using namespace web;
     auto approx=[](float a,float b){return std::abs(a-b)<.05f;};
+    using markup::BackgroundAxis;
+    auto x=markup::backgroundPosition("right 25%",BackgroundAxis::X);
+    auto y=markup::backgroundPosition("bottom 12px",BackgroundAxis::Y);
+    auto centered=markup::backgroundPosition("center bottom 25%");
+    if(!x||x->x!=.75f||x->fromRight||!y||!y->fromBottom||y->offsetY!=12||
+       !centered||centered->x!=.5f||centered->y!=.75f||
+       markup::backgroundPosition("top",BackgroundAxis::X)||
+       markup::backgroundPosition("left 10px",BackgroundAxis::Y)||
+       markup::backgroundPosition("right center",BackgroundAxis::X))return false;
     auto expression=markup::boxLength("calc((50% - 10px) * 2 / 2 + 5vw)",16);
     if(!expression||expression->unit!=SizeUnit::Calculated||expression->value!=-10||
        expression->percent!=50||expression->vw!=5||markup::boxLength("calc(10px * 2px)",16)||
@@ -558,7 +567,7 @@ bool checkLayoutCore(const web::Document& doc){
     resized.build(doc,700,600,1,nullptr);
     if(resized.blocks[index].identity!=layout.blocks[index].identity)return false;
     const float top=inner->y,frameTop=scroll->y;
-    if(!layout.scrollContainerAt(doc,scroll->x+5,scroll->y+5,50)||
+    if(layout.scrollContainerAt(doc,scroll->x+5,scroll->y+5,50,false)!=web::Layout::WheelResult::Scrolled||
        inner->y!=top-50||scroll->y!=frameTop)return false;
     resized.inheritScroll(layout);
     return resized.boxes[size_t(inner-layout.boxes.data())].y==top-50;

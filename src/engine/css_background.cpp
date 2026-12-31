@@ -178,7 +178,7 @@ std::optional<BackgroundBox> backgroundBoxValue(Name raw){
     return {};
 }
 
-std::optional<BackgroundPosition> backgroundPosition(Name raw){
+std::optional<BackgroundPosition> backgroundPosition(Name raw,BackgroundAxis requested){
     std::array<Name,4> parts{};
     size_t count=0,pos=0;
     while(pos<raw.size()){
@@ -221,24 +221,60 @@ std::optional<BackgroundPosition> backgroundPosition(Name raw){
         if(token=="bottom")return std::pair{Axis::Vertical,true};
         return {};
     };
+    if(requested!=BackgroundAxis::Both){
+        const bool horizontal=requested==BackgroundAxis::X;
+        const auto axis=horizontal?Axis::Horizontal:Axis::Vertical;
+        if(count>2)return {};
+        if(count==1){
+            auto parsed=value(parts[0]);
+            if(!parsed)return {};
+            auto [fraction,pixels,kind]=*parsed;
+            if(kind!=Axis::Any&&kind!=axis)return {};
+            BackgroundPosition result;
+            if(horizontal){result.x=fraction;result.offsetX=pixels;}
+            else{result.y=fraction;result.offsetY=pixels;}
+            return result;
+        }
+        auto side=edge(parts[0]);
+        if(!side||side->first!=axis)return {};
+        parts[count++]="center";
+    }
     if(count>=3){
         BackgroundPosition result;
-        bool haveX=false,haveY=false;
+        bool haveX=false,haveY=false,center=false;
         for(size_t i=0;i<count;++i){
+            if(parts[i]=="center"){
+                if(center)return {};
+                center=true;
+                continue;
+            }
             auto side=edge(parts[i]);
             if(!side)return {};
             float pixels=0.f;
-            if(i+1<count)if(auto parsed=offset(parts[i+1])){pixels=*parsed;++i;}
-            auto [axis,fromEnd]=*side;
+            float fraction=side->second?1.f:0.f;
+            bool fromEnd=side->second;
+            if(i+1<count){
+                if(parts[i+1].ends_with('%')){
+                    auto parsed=value(parts[++i]);
+                    if(!parsed)return {};
+                    float distance=std::get<0>(*parsed);
+                    fraction=fromEnd?1.f-distance:distance;
+                    fromEnd=false;
+                }else if(auto parsed=offset(parts[i+1])){
+                    pixels=*parsed;
+                    ++i;
+                }
+            }
+            auto axis=side->first;
             if(axis==Axis::Horizontal){
                 if(haveX)return {};
-                result.x=fromEnd?1.f:0.f;result.fromRight=fromEnd;result.offsetX=pixels;haveX=true;
+                result.x=fraction;result.fromRight=fromEnd;result.offsetX=pixels;haveX=true;
             }else{
                 if(haveY)return {};
-                result.y=fromEnd?1.f:0.f;result.fromBottom=fromEnd;result.offsetY=pixels;haveY=true;
+                result.y=fraction;result.fromBottom=fromEnd;result.offsetY=pixels;haveY=true;
             }
         }
-        if(!haveX||!haveY)return {};
+        if(int(haveX)+int(haveY)+int(center)!=2)return {};
         return result;
     }
     auto first=value(parts[0]);

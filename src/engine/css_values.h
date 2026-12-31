@@ -49,7 +49,8 @@ std::optional<Name> cssUrl(Name raw);
 std::optional<BackgroundRepeat> backgroundRepeatValue(Name raw);
 std::optional<BackgroundAttachment> backgroundAttachmentValue(Name raw);
 std::optional<BackgroundBox> backgroundBoxValue(Name raw);
-std::optional<BackgroundPosition> backgroundPosition(Name raw);
+enum class BackgroundAxis {Both,X,Y};
+std::optional<BackgroundPosition> backgroundPosition(Name raw,BackgroundAxis axis=BackgroundAxis::Both);
 bool gradient(Name raw,Item& item,bool clearColor,unsigned currentColor);
 std::optional<std::pair<BoxLength,BoxLength>> backgroundSize(Name raw);
 } // namespace web::markup
