@@ -74,6 +74,9 @@ int pressedFormIndex=-1;
 std::shared_ptr<net::Page> pressedFormPage;
 std::shared_ptr<const web::Document> pressedFormDocument;
 namespace {
+constexpr UINT_PTR viewportScrollTimer=94;
+constexpr ULONGLONG viewportScrollDuration=170;
+
 struct ActiveScrollbarDrag {
     std::weak_ptr<web::Layout> layout;
     Identity tab;
@@ -177,6 +180,19 @@ bool scrollDocumentWheel(HWND window,LPARAM location,WPARAM wheel,bool horizonta
     return true;
 }
 }
+bool animateViewportScroll(HWND window,int target){
+    auto& view=tabs[active].viewport;
+    target=std::clamp(target,0,view.limit);
+    if(target==view.offset||IsIconic(window)||!SetTimer(window,viewportScrollTimer,15,nullptr)){
+        view.scrollStarted=0;
+        return false;
+    }
+    view.scrollFrom=view.scrollFrame=view.offset;
+    view.scrollTarget=target;
+    view.scrollStarted=GetTickCount64();
+    return true;
+}
+
 LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     static std::wstring linkStatus;
     static bool trackingLinkStatus=false;
@@ -313,21 +329,21 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_MOVE: permissions::dismiss();session::mark(w); break;
     case WM_TIMER:
-        if(wp==94){
+        if(wp==viewportScrollTimer){
             auto& view=tabs[active].viewport;
             if(!view.scrollStarted||view.offset!=view.scrollFrame||IsIconic(w)){
                 view.scrollStarted=0;
-                KillTimer(w,94);
+                KillTimer(w,viewportScrollTimer);
                 return 0;
             }
-            const double progress=std::min(1.0,double(GetTickCount64()-view.scrollStarted)/170.0);
+            const double progress=std::min(1.0,double(GetTickCount64()-view.scrollStarted)/double(viewportScrollDuration));
             const double remaining=1.0-progress;
             const int target=std::clamp(view.scrollTarget,0,view.limit);
             view.offset=view.scrollFrame=std::clamp(int(std::lround(target+
                 (view.scrollFrom-target)*remaining*remaining*remaining)),0,view.limit);
             if(progress>=1.0||view.offset==target){
                 view.scrollStarted=0;
-                KillTimer(w,94);
+                KillTimer(w,viewportScrollTimer);
             }
             RECT content{};
             GetClientRect(w,&content);
@@ -400,19 +416,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             view.wheelRemainder=delta%WHEEL_DELTA;
             const int steps=delta/WHEEL_DELTA;
             if(!steps)return 0;
-            const bool moving=view.scrollStarted&&GetTickCount64()-view.scrollStarted<170&&
+            const bool moving=view.scrollStarted&&GetTickCount64()-view.scrollStarted<viewportScrollDuration&&
                 view.offset==view.scrollFrame;
             const int base=moving?view.scrollTarget:view.offset;
             const int next=std::clamp(base+steps,0,view.limit);
-            if(next!=base){
-                view.scrollFrom=view.scrollFrame=view.offset;
-                view.scrollTarget=next;
-                view.scrollStarted=GetTickCount64();
-                if(!SetTimer(w,94,15,nullptr)){
-                    view.offset=next;
-                    view.scrollStarted=0;
-                    InvalidateRect(w,nullptr,FALSE);
-                }
+            if(next!=base&&!animateViewportScroll(w,next)){
+                view.offset=next;
+                InvalidateRect(w,nullptr,FALSE);
             }
             return 0;
         }

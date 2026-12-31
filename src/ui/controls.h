@@ -16,6 +16,7 @@ void releaseDocumentGraphics();
 void drawChrome(HDC,HWND);
 void paintHeader(HWND,HDC);
 void paintContent(HWND,HDC,RECT);
+bool animateViewportScroll(HWND,int target);
 bool paintDocument(HWND,HDC,RECT,web::Document&);
 void invalidateDocumentUpdate(HWND,web::Document&);
 std::wstring documentLink(int,int,bool* newContext=nullptr);

@@ -920,6 +920,11 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         else if(key=="scroll-margin"||key=="scroll-margin-top"||key=="scroll-margin-block"||key=="scroll-margin-block-start"||
                 key=="scroll-padding"||key=="scroll-padding-top"||key=="scroll-padding-block"||key=="scroll-padding-block-start")
             applyScrollSpacing(item,parent,key,value);
+        else if(key=="scroll-behavior"){
+            if(value=="inherit")item.smoothScroll=parent.smoothScroll;
+            else if(value=="smooth")item.smoothScroll=true;
+            else if(value=="auto"||value=="initial"||value=="unset"||value=="revert")item.smoothScroll=false;
+        }
         else if(key=="scrollbar-color")applyScrollbarColor(item,parent,value);
         else if(key=="scrollbar-width"){
             if(value=="inherit")item.scrollbarWidth=parent.scrollbarWidth;

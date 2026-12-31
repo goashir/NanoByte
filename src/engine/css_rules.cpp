@@ -31,7 +31,7 @@ lxb_status_t matched(Element*,const lxb_css_rule_declaration_t* declaration,void
     if(declaration->type==LXB_CSS_PROPERTY__UNDEF&&rule.value.find("var(")==std::string::npos&&
        !isFlexProperty(rule.name)&&!isPositionProperty(rule.name)&&!isGridProperty(rule.name)&&
        !rule.name.starts_with("scroll-margin")&&!rule.name.starts_with("scroll-padding")&&
-       rule.name!="scrollbar-width"&&rule.name!="scrollbar-color"&&
+       rule.name!="scroll-behavior"&&rule.name!="scrollbar-width"&&rule.name!="scrollbar-color"&&
        !rule.name.starts_with("overscroll-behavior")&&rule.name!="overflow-x"&&rule.name!="overflow-y"&&rule.name!="aspect-ratio"&&rule.name!="text-overflow"&&rule.name!="word-break"&&rule.name!="overflow-wrap"&&rule.name!="word-wrap"&&
        rule.name!="text-shadow"&&rule.name!="box-shadow"&&!rule.name.starts_with("outline")&&rule.name!="pointer-events"&&rule.name!="visibility"&&rule.name!="opacity"&&!trim(rule.value).starts_with("fit-content")&&
        trim(rule.value)!="min-content"&&trim(rule.value)!="max-content"&&
