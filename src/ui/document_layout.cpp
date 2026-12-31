@@ -363,6 +363,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                    const Layout* local){
     if(local)previous=&doc;
     fontRevision=doc.fontRevision;
+    hasCursorStyles=std::any_of(doc.items.begin(),doc.items.end(),[](const Item& item){
+        return item.cursor!=CursorStyle::Auto;
+    });
     for(const auto& [key,font]:doc.webFonts)if(font)fontLeases.push_back(font);
     auto& graphics=documentGraphics();
     width=available;viewportHeight=visibleHeight;scale=factor;generation=graphics.generation;

@@ -73,32 +73,50 @@ void Layout::buildPaintPasses(){
     emit(emit,0);
 }
 
-const Item* Layout::topHit(const Document& doc,float x,float y) const{
+const Item* Layout::topHit(const Document& doc,float x,float y,bool unstacked) const{
+    auto hitLine=[&](size_t index)->const Item*{
+        const auto& line=lines[index];
+        if(y<line.y||y>=line.y+line.height)return nullptr;
+        BOOL trailing=FALSE,inside=FALSE;
+        DWRITE_HIT_TEST_METRICS hit{};
+        if(FAILED(line.layout->HitTestPoint(x-line.x,y-line.y,&trailing,&inside,&hit))||!inside)return nullptr;
+        for(const auto& run:line.runs){
+            const auto& item=*run.item;
+            if(!item.pointerTarget()||run.inlineEndBox||hit.textPosition<run.range.startPosition||
+               hit.textPosition-run.range.startPosition>=run.range.length||
+               !pointVisible(doc,item.domNodeId?item.domNodeId:item.parentDomNodeId,x,y,true))continue;
+            if(run.object()){
+                const auto bounds=line.objectBounds(run);
+                if(!bounds||x<bounds->left+run.margin[3]||x>=bounds->right-run.margin[1]||
+                   y<bounds->top+run.margin[0]||y>=bounds->bottom-run.margin[2])continue;
+            }
+            return &item;
+        }
+        return nullptr;
+    };
+    auto hitBox=[&](size_t index)->const Item*{
+        const auto& box=boxes[index];
+        const auto& style=*box.style;
+        if(style.pointerTarget()&&x>=box.x&&x<box.x+box.width&&y>=box.y&&y<box.y+box.height&&
+           pointVisible(doc,style.domNodeId?style.domNodeId:style.parentDomNodeId,x,y,!style.domNodeId))return &style;
+        return nullptr;
+    };
+    if(paintPasses.empty()&&unstacked){
+        if(orderedLines&&linePaintOrder.empty()){
+            const auto line=std::upper_bound(lines.begin(),lines.end(),y,[](float at,const Line& candidate){return at<candidate.y;});
+            if(line!=lines.begin())
+                if(auto item=hitLine(size_t(line-lines.begin()-1)))return item;
+        }else for(size_t i=lines.size();i-->0;)
+            if(auto item=hitLine(linePaintOrder.empty()?i:linePaintOrder[i]))return item;
+        for(size_t i=boxes.size();i-->0;)
+            if(auto item=hitBox(boxPaintOrder.empty()?i:boxPaintOrder[i]))return item;
+    }
     for(auto pass=paintPasses.rbegin();pass!=paintPasses.rend();++pass){
         if(pass->kind!=PaintPass::Kind::Draw)continue;
-        for(auto i=pass->lines.rbegin();i!=pass->lines.rend();++i){
-            const auto& line=lines[*i];
-            if(y<line.y||y>=line.y+line.height)continue;
-            BOOL trailing=FALSE,inside=FALSE;
-            DWRITE_HIT_TEST_METRICS hit{};
-            if(FAILED(line.layout->HitTestPoint(x-line.x,y-line.y,&trailing,&inside,&hit))||!inside)continue;
-            for(const auto& run:line.runs){
-                if(!run.item->pointerTarget()||run.inlineEndBox||hit.textPosition<run.range.startPosition||
-                   hit.textPosition-run.range.startPosition>=run.range.length||
-                   !pointVisible(doc,run.item->domNodeId,x,y,true))continue;
-                if(run.object()){
-                    const auto bounds=line.objectBounds(run);
-                    if(!bounds||x<bounds->left+run.margin[3]||x>=bounds->right-run.margin[1]||
-                       y<bounds->top+run.margin[0]||y>=bounds->bottom-run.margin[2])continue;
-                }
-                return run.item;
-            }
-        }
-        for(auto i=pass->boxes.rbegin();i!=pass->boxes.rend();++i){
-            const auto& box=boxes[*i];
-            if(box.style->pointerTarget()&&x>=box.x&&x<box.x+box.width&&y>=box.y&&y<box.y+box.height&&
-               pointVisible(doc,box.style->domNodeId,x,y,false))return box.style;
-        }
+        for(auto i=pass->lines.rbegin();i!=pass->lines.rend();++i)
+            if(auto item=hitLine(*i))return item;
+        for(auto i=pass->boxes.rbegin();i!=pass->boxes.rend();++i)
+            if(auto item=hitBox(*i))return item;
     }
     return nullptr;
 }

@@ -111,7 +111,7 @@ private:
     };
 public:
     float width=0,height=0,viewportHeight=0,scale=1;
-    bool orderedLines=true;
+    bool orderedLines=true,hasCursorStyles=false;
     unsigned generation=0,fontRevision=0;
     std::vector<std::shared_ptr<const WebFont>> fontLeases;
     std::vector<Box> boxes;
@@ -140,7 +140,7 @@ public:
     bool dragScrollbar(const ScrollbarDrag& drag,float x,float y);
     std::optional<float> scrollToFragment(const Document& doc,const Item& item);
     void inheritScroll(const Layout& previous);
-    const Item* topHit(const Document& doc,float x,float y) const;
+    const Item* topHit(const Document& doc,float x,float y,bool unstacked=false) const;
     bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;
     std::vector<PaintPass> paintPasses;
     void prepareImages(const Document& doc);

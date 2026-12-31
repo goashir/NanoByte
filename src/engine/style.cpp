@@ -72,6 +72,38 @@ std::optional<OverflowMode> overflowMode(Name value){
     return {};
 }
 
+void applyCursor(Item& item,const Item& parent,Name value){
+    if(value=="inherit"||value=="unset"){
+        item.cursor=parent.cursor;
+        return;
+    }
+    if(value=="initial"||value=="revert"){
+        item.cursor=CursorStyle::Auto;
+        return;
+    }
+    // A native keyword remains usable when a CSS cursor image is unavailable.
+    if(auto comma=value.rfind(',');comma!=Name::npos)value=trim(value.substr(comma+1));
+    using Cursor=CursorStyle;
+    constexpr std::pair<Name,Cursor> keywords[]={
+        {"auto",Cursor::Auto},{"default",Cursor::Default},{"none",Cursor::None},
+        {"pointer",Cursor::Pointer},{"text",Cursor::Text},{"vertical-text",Cursor::Text},
+        {"crosshair",Cursor::Crosshair},{"cell",Cursor::Crosshair},{"help",Cursor::Help},
+        {"wait",Cursor::Wait},{"progress",Cursor::Progress},{"move",Cursor::Move},
+        {"all-scroll",Cursor::Move},{"grab",Cursor::Move},{"grabbing",Cursor::Move},
+        {"not-allowed",Cursor::NoDrop},{"no-drop",Cursor::NoDrop},
+        {"e-resize",Cursor::ResizeHorizontal},{"w-resize",Cursor::ResizeHorizontal},
+        {"ew-resize",Cursor::ResizeHorizontal},{"col-resize",Cursor::ResizeHorizontal},
+        {"n-resize",Cursor::ResizeVertical},{"s-resize",Cursor::ResizeVertical},
+        {"ns-resize",Cursor::ResizeVertical},{"row-resize",Cursor::ResizeVertical},
+        {"ne-resize",Cursor::ResizeNorthEast},{"sw-resize",Cursor::ResizeNorthEast},
+        {"nesw-resize",Cursor::ResizeNorthEast},{"nw-resize",Cursor::ResizeNorthWest},
+        {"se-resize",Cursor::ResizeNorthWest},{"nwse-resize",Cursor::ResizeNorthWest},
+        {"context-menu",Cursor::Default},{"copy",Cursor::Default},{"alias",Cursor::Default},
+        {"zoom-in",Cursor::Crosshair},{"zoom-out",Cursor::Crosshair}};
+    if(auto found=std::find_if(std::begin(keywords),std::end(keywords),
+       [&](const auto& entry){return entry.first==value;});found!=std::end(keywords))item.cursor=found->second;
+}
+
 void applyScrollSpacing(Item& item,const Item& parent,Name key,Name value){
     const bool margin=key.starts_with("scroll-margin");
     auto& top=margin?item.scrollMarginTop:item.scrollPaddingTop;
@@ -505,6 +537,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     item.textShadows=parent.textShadows;
     item.textShadowCount=parent.textShadowCount;
     item.pointerEvents=parent.pointerEvents;
+    item.cursor=parent.cursor;
     item.flags=parent.flags&(Bold|Italic|Underline|Rtl|Center|Right|Left|AutoDirection|AlignEnd|Justify|LinkNewContext|FormNewContext|NoValidate);
     item.strikeThrough=parent.strikeThrough;
     item.overline=parent.overline;
@@ -689,7 +722,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             if(value=="visible"||value=="initial"||value=="revert")item.visible=true;
             else if(value=="hidden"||value=="collapse")item.visible=false;
             else if(value=="inherit"||value=="unset")item.visible=parent.visible;
-        }else if(key=="pointer-events"){
+        }else if(key=="cursor")applyCursor(item,parent,value);
+        else if(key=="pointer-events"){
             if(value=="none")item.pointerEvents=false;
             else if(value=="auto"||value=="initial"||value=="revert")item.pointerEvents=true;
             else if(value=="inherit"||value=="unset")item.pointerEvents=parent.pointerEvents;

@@ -88,6 +88,48 @@ std::optional<ActiveScrollbarDrag> scrollbarDrag;
 int documentContentTop(){
     return full?0:header?px(bookmarksBar?128:96):0;
 }
+bool setDocumentCursor(HWND window,int x,int y){
+    using Cursor=web::CursorStyle;
+    if(dropdown||internal()>=0||GetCapture()==window||y<documentContentTop()||
+       (full&&header&&y<px(bookmarksBar?128:96)))return false;
+    auto& tab=tabs[active];
+    if(!tab.response||!tab.response->document)return false;
+    auto& doc=*tab.response->document;
+    Cursor cursor=Cursor::Auto;
+    if(doc.layout&&doc.layout->hasCursorStyles){
+        auto& view=*doc.layout;
+        const float scroll=std::min(tab.viewport.offset,tab.viewport.limit)/view.scale;
+        view.syncPosition(scroll);
+        if(const auto* item=view.topHit(doc,x/view.scale,(y-documentContentTop())/view.scale+scroll,true))
+            cursor=item->cursor;
+    }
+    LPCWSTR resource=nullptr;
+    switch(cursor){
+    case Cursor::Auto:
+        if(documentLink(x,y).empty())return false;
+        resource=IDC_HAND;break;
+    case Cursor::None:SetCursor(nullptr);return true;
+    case Cursor::Default:resource=IDC_ARROW;break;
+    case Cursor::Pointer:resource=IDC_HAND;break;
+    case Cursor::Text:resource=IDC_IBEAM;break;
+    case Cursor::Crosshair:resource=IDC_CROSS;break;
+    case Cursor::Help:resource=IDC_HELP;break;
+    case Cursor::Wait:resource=IDC_WAIT;break;
+    case Cursor::Progress:resource=IDC_APPSTARTING;break;
+    case Cursor::Move:resource=IDC_SIZEALL;break;
+    case Cursor::NoDrop:resource=IDC_NO;break;
+    case Cursor::ResizeHorizontal:resource=IDC_SIZEWE;break;
+    case Cursor::ResizeVertical:resource=IDC_SIZENS;break;
+    case Cursor::ResizeNorthEast:resource=IDC_SIZENESW;break;
+    case Cursor::ResizeNorthWest:resource=IDC_SIZENWSE;break;
+    }
+    if(!resource)return false;
+    if(auto handle=LoadCursorW(nullptr,resource)){
+        SetCursor(handle);
+        return true;
+    }
+    return false;
+}
 void repaintScrolledDocument(HWND window,web::Document& doc){
     RECT region{};
     GetClientRect(window,&region);
@@ -313,6 +355,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             refresh(w);
         }
         break;
+    case WM_SETCURSOR:
+        if(reinterpret_cast<HWND>(wp)==w&&LOWORD(lp)==HTCLIENT){
+            POINT cursor{};
+            if(GetCursorPos(&cursor)&&ScreenToClient(w,&cursor)&&setDocumentCursor(w,cursor.x,cursor.y))
+                return TRUE;
+        }
+        break;
     case WM_NCHITTEST:{
         POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(w,&p);
@@ -495,7 +544,6 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
                 RECT area{0,client.bottom-px(24),client.right,client.bottom};
                 InvalidateRect(w,&area,FALSE);
             }
-            if(!documentLink(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)).empty())SetCursor(LoadCursor(nullptr,IDC_HAND));
         }else{
             trackingLinkStatus=false;
             auto link=focusedDocumentLink();
