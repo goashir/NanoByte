@@ -19,7 +19,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'lists', 'flex', 'position', 'responsive', 'forms')
+CASES = ('control', 'compat', 'table', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid')
 
 
 SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'nobatinjast', 'wordpress')
@@ -28,6 +28,20 @@ SITES = ('wikipedia', 'zoomit', 'digiato', 'github', 'mdn', 'stackoverflow', 'no
 class Handler(Site):
     def do_GET(self):
         if self.path == '/fixture':
+            if self.server.case == 'rtl-grid':
+                page = b'''<!doctype html><meta charset="utf-8"><style>
+                    body{margin:0;background:white}
+                    main{direction:rtl;display:grid;grid-template-columns:1fr 2fr;gap:12px}
+                    div{height:80px;background-color:#336699}
+                    div+div{background-color:#cc8844}
+                    @media(max-width:600px){main{grid-template-columns:1fr}}
+                </style><main><div></div><div></div></main>'''
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.send_header('Content-Length', str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+                return
             if self.server.case == 'control':
                 page = (b'<!doctype html><style>body{margin:0;background-color:white}'
                         b'div{width:128px;height:80px;background-color:#336699}</style>'
@@ -42,7 +56,17 @@ class Handler(Site):
         super().do_GET()
 
 
-def compare(server, case, browsers):
+def swatches(image):
+    bounds = {}
+    for color in ((51, 102, 153), (204, 136, 68)):
+        diff = ImageChops.difference(image, Image.new('RGB', image.size, color))
+        r, g, b = diff.split()
+        mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda c: 255 if c == 0 else 0)
+        bounds[bytes(color).hex()] = mask.getbbox()
+    return bounds
+
+
+def compare(server, case, browsers, preset):
     server.case = case
     port = server.server_port
     startup = subprocess.STARTUPINFO()
@@ -53,7 +77,7 @@ def compare(server, case, browsers):
     status = Path('build/comparison-error.txt')
     status.unlink(missing_ok=True)
     proc = subprocess.run(['build/test.exe', f'--compare={target}'], timeout=85 if live else 25,
-                   env=dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()), NANOBYTE_COMPARE_SOURCE='1' if live else '0'), startupinfo=startup,
+                   env=dict(os.environ, BROWSER_TEST_ID=str(uuid.uuid4()), NANOBYTE_VIEWPORT=preset, NANOBYTE_COMPARE_SOURCE='1' if live else '0'), startupinfo=startup,
                    creationflags=subprocess.CREATE_NO_WINDOW)
     if proc.returncode:
         reason = status.read_text(encoding='utf8') if status.exists() else f'native exit {proc.returncode}'
@@ -65,6 +89,11 @@ def compare(server, case, browsers):
     native = Image.open('build/comparison.png').convert('RGB').crop((0, top, width, bottom))
     native.save(OUT / f'{case}-native.png')
     result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)
+    if case == 'rtl-grid':
+        result['native_bounds'] = swatches(native)
+    result['viewport'] = preset
+    header = (OUT / f'{case}-layout.txt').read_text().splitlines()[0].split()
+    result['native_metrics'] = dict(zip(header[::2], map(int, header[1::2])))
     url = f'http://127.0.0.1:{port}/fixture'
     if live:
         url, mime = Path('build/comparison-source.txt').read_text(encoding='utf8').splitlines()
@@ -92,6 +121,8 @@ def compare(server, case, browsers):
             histogram = ImageChops.lighter(red, ImageChops.lighter(green, blue)).histogram()
             result[name] = dict(version=browser.version, changed=sum(histogram[1:]),
                                 above16=sum(histogram[17:]))
+            if case == 'rtl-grid':
+                result[name]['bounds'] = swatches(reference)
         except BrowserError as exc:
             if not live:
                 raise
@@ -106,7 +137,10 @@ if __name__ == '__main__':
     args.add_argument('--case', choices=CASES, action='append')
     args.add_argument('--live', choices=SITES + ('all',), action='append',
                       help='Opt in to public HTTPS test pages and their live subresources')
+    args.add_argument('--viewport', choices=('standard', 'narrow', 'wide'), default='standard')
     options = args.parse_args()
+    if options.viewport != 'standard':
+        OUT = OUT / options.viewport
     online = options.live or []
     selected = (options.case or []) + list(SITES if 'all' in online else online) or CASES
     os.chdir(ROOT)
@@ -118,7 +152,7 @@ if __name__ == '__main__':
             rows = []
             for case in selected:
                 try:
-                    rows.append(compare(server, case, browsers))
+                    rows.append(compare(server, case, browsers, options.viewport))
                 except (RuntimeError, subprocess.TimeoutExpired) as exc:
                     if case not in SITES:
                         raise

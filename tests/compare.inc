@@ -16,11 +16,18 @@ if(options.starts_with(L"--compare=")){
     const bool live=!url.empty();
     if(!live&&(port.empty()||port.size()>5||port.find_first_not_of(L"0123456789")!=port.npos))return 211;
     net::configure(false,L"direct");
-    SetWindowPos(w,nullptr,0,0,px(960),px(680),SWP_NOACTIVATE);
+    int viewportWidth=960,viewportHeight=584;
+    if(auto raw=_wgetenv(L"NANOBYTE_VIEWPORT")){
+        std::wstring_view preset(raw);
+        if(preset==L"narrow"){viewportWidth=480;viewportHeight=720;}
+        else if(preset==L"wide"){viewportWidth=1440;viewportHeight=900;}
+        else if(preset!=L"standard")return 230;
+    }
+    SetWindowPos(w,nullptr,0,0,px(viewportWidth),px(viewportHeight+96),SWP_NOACTIVATE);
     navigate(w,live?url:L"http://127.0.0.1:"+port+L"/fixture");
     Surface image;
     auto screen=GetDC(w);
-    const int top=px(96),bottom=px(680);
+    const int top=px(96),bottom=px(viewportHeight+96);
     auto dc=image.acquire(screen,width,bottom);
     ReleaseDC(w,screen);
     if(!dc)return 212;
