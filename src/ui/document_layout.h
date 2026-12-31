@@ -48,7 +48,16 @@ struct DisclosureVisibility {
     struct Scope {DomNodeId id;bool parentVisible,open;};
     std::vector<Scope> stack;
     bool visible=true;
+    DomNodeId hiddenDialog=0;
     bool visit(const Item& item){
+        if(hiddenDialog){
+            if(item.dialogElement&&item.kind==Kind::Close&&item.domNodeId==hiddenDialog)hiddenDialog=0;
+            return false;
+        }
+        if(item.dialogElement&&item.dialogClosed&&item.kind==Kind::Open){
+            hiddenDialog=item.domNodeId;
+            return false;
+        }
         if(item.detailsElement&&item.kind==Kind::Open){
             stack.push_back({item.domNodeId,visible,item.detailsOpen});
             visible=visible&&item.detailsOpen;

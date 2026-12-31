@@ -1,4 +1,5 @@
 #include <chrono>
+#include <unordered_set>
 #include "markup_urls.h"
 #include "html_time.h"
 #include "inline_svg.h"
@@ -76,7 +77,8 @@ struct Tree {
     std::unordered_map<std::wstring,std::unique_ptr<Urls>> stylesheetUrls;
     bool space=false,atStart=true,baseFound=false,targetFound=false,defaultBlank=false;
     Name icon;
-    unsigned nodes=0,forms=0,implicitLabels=0;
+    std::unordered_set<Name> expandedGroups;
+    unsigned nodes=0,implicitLabels=0;
     std::unordered_map<lxb_dom_node_t*,lxb_dom_node_t*> firstLegends;
     std::unordered_map<lxb_dom_node_t*,unsigned> formNumbers;
     std::unordered_map<std::string,lxb_dom_node_t*> formsById;
@@ -185,7 +187,7 @@ struct Tree {
                name=="title"||name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe")
                 childFormsAllowed=false;
             if(name=="form"&&formsAllowed){
-                auto id=++forms;
+                auto id=nodeId;
                 formNumbers.emplace(node,id);
                 auto name=attr(element,"id");
                 if(!name.empty())formsById.try_emplace(std::string(name),node);
@@ -206,7 +208,9 @@ struct Tree {
         auto element=lxb_dom_interface_element(node);
         item.formId=id;
         item.formAction={};
-        item.formPost=lower(attr(element,"method"))=="post";
+        auto method=lower(attr(element,"method"));
+        item.formPost=method=="post";
+        item.formDialog=method=="dialog";
         item.formEncoding=formEncoding(attr(element,"enctype"));
         item.formValid=true;
         item.flags&=~(FormNewContext|NoValidate);
@@ -404,12 +408,16 @@ struct Tree {
         }
         auto elementId=attr(e,"id");
         if(!elementId.empty())item.elementId=writer.put(wide(elementId));
+        item.dialogElement=name=="dialog";
         if(name=="details"){
             item.detailsElement=true;
-            item.detailsOpen=lxb_dom_element_has_attribute(e,bytes("open"),4);
+            auto group=attr(e,"name");
+            if(!group.empty())item.name=writer.put(wide(group));
+            item.detailsOpen=lxb_dom_element_has_attribute(e,bytes("open"),4)&&
+                (group.empty()||expandedGroups.insert(group).second);
         }
         item.summaryElement=summary;
-        if(item.detailsElement||item.summaryElement||parent.flex.container||parent.grid.container)style.block=true;
+        if(item.dialogElement||item.detailsElement||item.summaryElement||parent.flex.container||parent.grid.container)style.block=true;
         if(parent.flex.container||parent.grid.container){item.flex.inlineContainer=false;item.grid.inlineContainer=false;item.inlineBlock=false;}
         const bool priorStart=atStart,priorSpace=space;
         if(item.position.outOfFlow()){
@@ -431,6 +439,7 @@ struct Tree {
         item.formId=parent.formId;
         item.formAction=parent.formAction;
         item.formPost=parent.formPost;
+        item.formDialog=parent.formDialog;
         item.formEncoding=parent.formEncoding;
         item.formValid=parent.formValid;
         if(name=="form"){
@@ -441,7 +450,7 @@ struct Tree {
             auto reference=attr(e,"form");
             auto form=formsById.find(std::string(reference));
             if(form==formsById.end()){
-                item.formId=0;item.formAction={};item.formPost=false;item.formValid=true;item.flags&=~FormNewContext;
+                item.formId=0;item.formAction={};item.formPost=item.formDialog=false;item.formValid=true;item.flags&=~FormNewContext;
             }else{
                 auto id=formNumbers.find(form->second);
                 bindForm(item,form->second,id==formNumbers.end()?0:id->second);
@@ -548,8 +557,11 @@ struct Tree {
                 }
                 if(lxb_dom_element_has_attribute(e,bytes("formenctype"),11))
                     item.formEncoding=formEncoding(attr(e,"formenctype"));
-                if(lxb_dom_element_has_attribute(e,bytes("formmethod"),10))
-                    item.formPost=lower(attr(e,"formmethod"))=="post";
+                if(lxb_dom_element_has_attribute(e,bytes("formmethod"),10)){
+                    auto method=lower(attr(e,"formmethod"));
+                    item.formPost=method=="post";
+                    item.formDialog=method=="dialog";
+                }
                 if(lxb_dom_element_has_attribute(e,bytes("formtarget"),10)){
                     if(blankTarget(attr(e,"formtarget")))item.flags|=FormNewContext;
                     else item.flags&=~FormNewContext;
@@ -743,7 +755,8 @@ struct Tree {
                         firstSummary=child;
                         break;
                     }
-                if(!firstSummary){
+                if(firstSummary)walk(firstSummary,item,depth+1,list,true);
+                else{
                     Item label{};
                     label.kind=Kind::Open;
                     label.parentDomNodeId=item.domNodeId;
@@ -771,12 +784,12 @@ struct Tree {
                     if(!styled.item.captionBottom&&!m.limited)walk(caption,item,depth+1,list,false,&styled);
                 for(auto child=node->first_child;child&&!m.limited;child=child->next){
                     if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="caption")continue;
-                    walk(child,item,depth+1,list,child==firstSummary);
+                    if(child!=firstSummary)walk(child,item,depth+1,list);
                 }
                 for(auto& [caption,styled]:captions)
                     if(styled.item.captionBottom&&!m.limited)walk(caption,item,depth+1,list,false,&styled);
             }else for(auto child=node->first_child;child&&!m.limited;child=child->next)
-                walk(child,item,depth+1,list,child==firstSummary);
+                if(child!=firstSummary)walk(child,item,depth+1,list);
         }
         if(generatesText&&!m.limited)emitPseudoText(e,item,GeneratedPart::After,number);
         if(name=="textarea"&&!m.limited){

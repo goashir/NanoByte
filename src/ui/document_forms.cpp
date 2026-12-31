@@ -387,7 +387,7 @@ bool buildFormRequest(const web::Document& doc,int submitIndex,std::wstring& url
     bool submitButton=submitter.control==web::Control::Button&&(submitter.flags&web::Submit);
     bool implicitInput=submitter.control==web::Control::Text;
     if(submitter.kind!=web::Kind::Open||(!submitButton&&!implicitInput)||
-       (submitter.flags&web::Disabled)||!submitter.formId||!submitter.formValid)return false;
+       (submitter.flags&web::Disabled)||!submitter.formId||submitter.formDialog||!submitter.formValid)return false;
     method=submitter.formPost?L"POST":L"GET";
     url=std::wstring(doc.read(submitter.formAction));
     if(url.empty()&&!tabs.empty())url=tabs[active].location;
@@ -527,6 +527,25 @@ bool submitForm(HWND window,int submitIndex){
             focusFormControl(window,invalid);
             return true;
         }
+    }
+    if(submitter.formDialog){
+        // A dialog submission must never fall back to a network request.
+        auto ancestors=doc.domEventPath(submitter.formId);
+        for(auto id:ancestors){
+            auto dialog=std::find_if(doc.items.begin(),doc.items.end(),[&](const auto& item){
+                return item.kind==web::Kind::Open&&item.dialogElement&&item.domNodeId==id;
+            });
+            if(dialog==doc.items.end())continue;
+            dialog->dialogClosed=true;
+            doc.focusedControl=~0u;
+            doc.focusedNode=doc.focusedLink=0;
+            doc.hasSelection=doc.findActive=false;
+            doc.invalidateLayout();
+            doc.previousLayout.reset();
+            InvalidateRect(window,nullptr,FALSE);
+            break;
+        }
+        return true;
     }
     std::wstring url,method;
     std::string body;
@@ -736,6 +755,15 @@ bool activateFormControl(int index){
             auto& owner=doc->items[i];
             if(!owner.detailsElement||owner.kind!=web::Kind::Open||owner.domNodeId!=control.parentDomNodeId)continue;
             owner.detailsOpen=!owner.detailsOpen;
+            if(owner.detailsOpen&&owner.name.length){
+                auto group=doc->read(owner.name);
+                for(auto& peer:doc->items){
+                    if(&peer==&owner||peer.kind!=web::Kind::Open||!peer.detailsElement||
+                       !peer.detailsOpen||doc->read(peer.name)!=group)continue;
+                    peer.detailsOpen=false;
+                    document_tasks::toggle(GetParent(edit),*doc,peer.domNodeId);
+                }
+            }
             doc->hasSelection=doc->findActive=false;
             doc->invalidateLayout();
             doc->previousLayout.reset();

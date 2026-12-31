@@ -300,6 +300,12 @@ class Site(http.server.BaseHTTPRequestHandler):
             body = (b'<style>article {width:50vw;min-width:220px;max-width:300px;'
                     b'height:30vh;min-height:100px;max-height:200px;box-sizing:border-box;'
                     b'padding:12px;border:2px solid red}</style><article>Box</article>')
+        elif self.path == '/interactive':
+            body = (b'<details open name=g><p>First body</p><summary>First</summary></details>'
+                    b'<details open name=g><summary>Second</summary>Second body</details>'
+                    b'<details open name=G><summary>Third</summary>Third body</details>'
+                    b'<dialog open><form id=panel method=dialog><button formmethod=post>Post</button>'
+                    b'<button>Close</button></form></dialog><button form=panel>Outside</button>')
         elif self.path == '/disclosure':
             body = (b'<details><summary>Show</summary><a href="/sizing">Inside</a></details>'
                     b'<img src="/photo.png#first" width="28" height="28"><img src="/photo.png#second">')

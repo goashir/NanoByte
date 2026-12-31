@@ -87,10 +87,12 @@ void adoptDocument(net::Page& page,web::Document update){
         if(old->focusedControl<old->items.size()&&old->items[old->focusedControl].summaryElement)
             focusedDetails=old->items[old->focusedControl].parentDomNodeId;
         std::unordered_map<std::uint32_t,bool> valueNodes,selectNodes,optionNodes;
-        std::unordered_map<std::uint32_t,bool> checked,detailsOpen;
+        std::unordered_map<std::uint32_t,bool> checked,detailsOpen,closedDialogs;
         for(const auto& item:old->items){
             if(item.kind==web::Kind::Open&&item.detailsElement&&item.domNodeId)
                 detailsOpen.try_emplace(item.domNodeId,item.detailsOpen);
+            if(item.kind==web::Kind::Open&&item.dialogElement&&item.dialogClosed)
+                closedDialogs.emplace(item.domNodeId,true);
             if(!item.domNodeId)continue;
             if((item.kind==web::Kind::Open&&
                 (item.control==web::Control::Checkbox||item.control==web::Control::Radio))||
@@ -115,6 +117,8 @@ void adoptDocument(net::Page& page,web::Document update){
             if(item.linkId==old->focusedLink&&item.link.length)update.focusedLink=item.linkId;
         }
         for(auto& item:update.items){
+            if(item.kind==web::Kind::Open&&item.dialogElement&&closedDialogs.contains(item.domNodeId))
+                item.dialogClosed=true;
             if(item.kind==web::Kind::Open&&item.detailsElement)
                 if(auto found=detailsOpen.find(item.domNodeId);found!=detailsOpen.end())item.detailsOpen=found->second;
             if(!item.domNodeId)continue;

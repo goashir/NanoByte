@@ -248,8 +248,8 @@ struct Item {
     bool hasTabIndex=false;
     FormEncoding formEncoding=FormEncoding::Url;
     bool fileInput=false;
-    bool formPost=false,formValid=true,lazyImage=false,namedAnchor=false;
-    bool detailsElement=false,detailsOpen=false,summaryElement=false;
+    bool formPost=false,formDialog=false,formValid=true,lazyImage=false,namedAnchor=false;
+    bool dialogElement=false,dialogClosed=false,detailsElement=false,detailsOpen=false,summaryElement=false;
     // Used to prove that rebinding an existing layout preserves its inputs.
     bool operator==(const Item& other) const{
         return scrollbarWidth==other.scrollbarWidth&&customScrollbarColors==other.customScrollbarColors&&
@@ -264,7 +264,7 @@ struct Item {
                         minHeight,maxHeight,scrollMarginTop,scrollPaddingTop,tabStopLength,tabSpaceCount,smoothScroll,aspectRatio,preferIntrinsicRatio,inlineAlign,inlineOffset,font,fontList,link,text,marker,name,placeholder,optionValue,value,formAction,
                         elementId,labelFor,minValue,maxValue,stepValue,image,imageAlt,listStyle,listMarkerInside,listItem,customMarkerContent,listStyleImage,markerInk,columnSpan,rowSpan,fixedTableLayout,collapseTableBorders,captionBottom,hideEmptyCells,tableSpacingX,tableSpacingY,linkId,
                         implicitLabel,control,textType,controlId,formId,minLength,maxLength,tabIndex,hasTabIndex,
-                        formEncoding,fileInput,formPost,formValid,lazyImage,namedAnchor,detailsElement,detailsOpen,summaryElement)==
+                        formEncoding,fileInput,formPost,formDialog,formValid,lazyImage,namedAnchor,dialogElement,dialogClosed,detailsElement,detailsOpen,summaryElement)==
                std::tie(other.kind,other.domNodeId,other.parentDomNodeId,other.flags,other.color,other.background,
                         other.borderColor,other.objectFit,other.objectPositionX,other.objectPositionY,other.objectOffsetX,
                         other.objectOffsetY,other.objectFromRight,other.objectFromBottom,other.backgroundKind,
@@ -281,8 +281,8 @@ struct Item {
                         other.formAction,other.elementId,other.labelFor,other.minValue,other.maxValue,other.stepValue,
                         other.image,other.imageAlt,other.listStyle,other.listMarkerInside,other.listItem,other.customMarkerContent,other.listStyleImage,other.markerInk,other.columnSpan,other.rowSpan,other.fixedTableLayout,other.collapseTableBorders,other.captionBottom,other.hideEmptyCells,other.tableSpacingX,other.tableSpacingY,other.linkId,other.implicitLabel,
                         other.control,other.textType,other.controlId,other.formId,other.minLength,other.maxLength,
-                        other.tabIndex,other.hasTabIndex,other.formEncoding,other.fileInput,other.formPost,other.formValid,other.lazyImage,other.namedAnchor,
-                        other.detailsElement,other.detailsOpen,other.summaryElement)&&
+                        other.tabIndex,other.hasTabIndex,other.formEncoding,other.fileInput,other.formPost,other.formDialog,other.formValid,other.lazyImage,other.namedAnchor,
+                        other.dialogElement,other.dialogClosed,other.detailsElement,other.detailsOpen,other.summaryElement)&&
                margin[0]==other.margin[0]&&margin[1]==other.margin[1]&&margin[2]==other.margin[2]&&margin[3]==other.margin[3]&&
                padding[0]==other.padding[0]&&padding[1]==other.padding[1]&&padding[2]==other.padding[2]&&padding[3]==other.padding[3];
     }

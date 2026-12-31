@@ -263,6 +263,34 @@ if(options.starts_with(L"--markup=")){
     DispatchMessageW(&task);
     disclosure->events().remove(listener);
     if(toggles!=1||PeekMessageW(&task,w,WM_APP+48,WM_APP+48,PM_REMOVE))return 225;
+    navigate(w,base+L"/interactive");
+    {
+        auto page=wait();
+        if(!page)return 234;
+        extern bool submitForm(HWND,int);
+        extern bool activateFormControl(int);
+        std::vector<int> groups,summaries,buttons;
+        int panel=-1;
+        for(int i=0;i<int(page->items.size());++i){
+            auto& field=page->items[i];
+            if(field.kind!=web::Kind::Open)continue;
+            if(field.detailsElement)groups.push_back(i);
+            if(field.summaryElement)summaries.push_back(i);
+            if(field.dialogElement)panel=i;
+            if(field.control==web::Control::Button)buttons.push_back(i);
+        }
+        if(groups.size()!=3||summaries.size()!=3||buttons.size()!=3||panel<0||
+           summaries[0]!=groups[0]+1)return 235;
+        auto open=[&](int i){return page->items[groups[i]].detailsOpen;};
+        if(!open(0)||open(1)||!open(2)||!activateFormControl(summaries[1])||
+           open(0)||!open(1)||!open(2))return 236;
+        if(page->items[buttons[0]].formDialog||!page->items[buttons[0]].formPost||
+           !page->items[buttons[1]].formDialog||!page->items[buttons[2]].formDialog)return 237;
+        if(!submitForm(w,buttons[2])||!page->items[panel].dialogClosed)return 238;
+        paintContent(w,dc,{0,px(96),width,px(680)});
+        if(!page->layout||std::any_of(page->layout->boxes.begin(),page->layout->boxes.end(),
+            [&](const auto& box){return box.style->dialogElement||box.style==&page->items[buttons[1]];}))return 239;
+    }
     navigate(w,base+L"/compat");
     auto compat=wait();
     if(!compat||text(*compat)!=L"fallback")return 180;
