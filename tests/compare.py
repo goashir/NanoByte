@@ -15,7 +15,7 @@ import subprocess
 import threading
 import uuid
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import Error as BrowserError, sync_playwright
 from markup import Site
 
@@ -125,6 +125,16 @@ def swatches(image):
     return bounds
 
 
+def luminance_deviation(image):
+    return round(ImageStat.Stat(image.convert('L')).stddev[0] / 255, 6)
+
+
+def suspected_blank(native, references):
+    # Require two informative references so sparse pages are not failures.
+    return (len(references) >= 2 and min(references) >= 0.025
+            and native < min(0.025, min(references) / 4))
+
+
 def words(text):
     return Counter(re.findall(r'\w+', text.casefold()))
 
@@ -161,7 +171,8 @@ def compare(server, case, browsers, preset, backend, binary):
         for x, y, color in [(3, 3, 0xffffff), (80, 60, 0x336699), (156, 116, 0xffffff)]:
             if native.getpixel((round(x*dpi/96), round(y*dpi/96))) != tuple(color.to_bytes(3, 'big')):
                 raise RuntimeError('Rounded overflow clip mismatch')
-    result = dict(case=case, pixels=native.size, dpi=dpi, pending=bool(pending), images=images)
+    result = dict(case=case, pixels=native.size, native_luma_sigma=luminance_deviation(native),
+                  dpi=dpi, pending=bool(pending), images=images)
     if case in ('rtl-grid', 'nested', 'margins', 'media'):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
@@ -228,7 +239,8 @@ def compare(server, case, browsers, preset, backend, binary):
             red, green, blue = diff.split()
             histogram = ImageChops.lighter(red, ImageChops.lighter(green, blue)).histogram()
             result[name] = dict(version=browser.version, changed=sum(histogram[1:]),
-                                above16=sum(histogram[17:]))
+                                above16=sum(histogram[17:]), luma_sigma=luminance_deviation(reference),
+                                fraction_above16=sum(histogram[17:]) / (reference.width * reference.height))
             body = page.locator('body')
             reference_words = words(body.inner_text(timeout=3000))
             result[name].update(resources=dict(resources), body_box=body.bounding_box(timeout=3000),
@@ -243,6 +255,8 @@ def compare(server, case, browsers, preset, backend, binary):
             result[name] = dict(error=str(exc).splitlines()[0])
         finally:
             page.close()
+    result['suspected_blank'] = suspected_blank(
+        result['native_luma_sigma'], [result[name].get('luma_sigma', 0) for name in browsers])
     return result
 
 
@@ -281,6 +295,9 @@ if __name__ == '__main__':
                 (OUT / ('live.json' if online else 'report.json')).write_text(json.dumps(rows, indent=2))
             if any('error' in row or any('error' in row[name] for name in browsers) for row in rows):
                 raise SystemExit('Some pages could not be compared. See live.json.')
+            blanks = [row['case'] for row in rows if row['case'] in CASES and row['suspected_blank']]
+            if blanks:
+                raise SystemExit('Suspected blank render in ' + ', '.join(blanks))
             exact = {'control', 'nested', 'margins', 'rtl-grid', 'media'}
             mismatches = [f"{row['case']}/{name}" for row in rows if row['case'] in exact
                           for name in browsers if row[name]['changed']]
