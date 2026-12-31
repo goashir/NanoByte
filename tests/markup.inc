@@ -159,7 +159,10 @@ if(options.starts_with(L"--markup=")){
     auto summary=disclosure->focusedControl;
     if(summary>=disclosure->items.size()||!disclosure->items[summary].summaryElement||
        !handleDocumentKey(w,VK_TAB,false)||disclosure->focusedControl!=summary)return 165;
-    if(!handleDocumentKey(w,VK_RETURN,false))return 166;
+    int toggles=0;
+    auto details=disclosure->items[summary].parentDomNodeId;
+    auto listener=disclosure->events().add(details,web::DomEventType::Toggle,[&](auto&){++toggles;});
+    if(!handleDocumentKey(w,VK_RETURN,false)||toggles)return 166;
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!handleDocumentKey(w,VK_TAB,false)||!disclosure->focusedLink)return 167;
     POINT toggle{};
@@ -170,6 +173,11 @@ if(options.starts_with(L"--markup=")){
     SendMessage(w,WM_LBUTTONUP,0,MAKELPARAM(toggle.x,toggle.y));
     paintContent(w,dc,{0,px(96),width,px(680)});
     if(!handleDocumentKey(w,VK_TAB,false)||disclosure->focusedControl!=summary)return 169;
+    MSG task{};
+    if(toggles||!PeekMessageW(&task,w,WM_APP+48,WM_APP+48,PM_REMOVE))return 224;
+    DispatchMessageW(&task);
+    disclosure->events().remove(listener);
+    if(toggles!=1||PeekMessageW(&task,w,WM_APP+48,WM_APP+48,PM_REMOVE))return 225;
     navigate(w,base+L"/compat");
     auto compat=wait();
     if(!compat||text(*compat)!=L"fallback")return 180;

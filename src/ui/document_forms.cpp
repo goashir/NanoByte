@@ -1,6 +1,7 @@
 #include "document_forms.h"
 #include "../navigation.h"
 #include "../engine/network.h"
+#include "document_tasks.h"
 #include <charconv>
 #include <limits>
 
@@ -615,7 +616,7 @@ bool activateFormControl(int index){
             doc->hasSelection=doc->findActive=false;
             doc->invalidateLayout();
             doc->previousLayout.reset();
-            doc->dispatch(owner.domNodeId,E::Toggle);
+            document_tasks::toggle(GetParent(edit),*doc,owner.domNodeId);
             return true;
         }
         return false;

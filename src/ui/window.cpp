@@ -1,6 +1,7 @@
 #include "permissions.h"
 #include "../storage/download.h"
 #include "../engine/network.h"
+#include "document_tasks.h"
 #include "../engine/cachelog.h"
 #include "controls.h"
 #include "surface.h"
@@ -377,6 +378,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return p.y<px(46)&&hit(p.x,p.y)<0?HTCAPTION:HTCLIENT;
     }
     case WM_MOVE: permissions::dismiss();session::mark(w); break;
+    case document_tasks::wake: document_tasks::drain(w,tabs);return 0;
     case WM_TIMER:
         if(wp==viewportScrollTimer){
             auto& view=tabs[active].viewport;
@@ -874,6 +876,7 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_ENDSESSION: if(wp) session::save(w,true); return 0;
     case WM_DESTROY:
+        document_tasks::clear(w);
         browser().events.clear();
         releasePageFont();tooltip::hide(w);
         session::save(w,true);
