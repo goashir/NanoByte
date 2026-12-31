@@ -360,12 +360,12 @@ struct Tree {
         if(lxb_style_init(child.get())||lxb_html_document_parse(child.get(),bytes(source),source.size()))return;
         auto root=lxb_dom_document_element(&child->dom_document);
         if(!root)return;
-        auto dimension=[](BoxLength size,double parent,double fallback){
-            if(size.unit==SizeUnit::Pixels)return double(size.value);
-            if(size.unit==SizeUnit::Percent)return parent*size.value/100.;
-            return fallback;
-        };
-        MediaViewport view{dimension(host.width,viewport.width,300),dimension(host.height,viewport.height,150),viewport.density};
+        const float vw=float(viewport.width),vh=float(viewport.height);
+        float width=resolveBoxLength(host.width,vw,vw,vh,-1);
+        float height=resolveBoxLength(host.height,vh,vw,vh,-1);
+        if(width<0)width=host.aspectRatio>0&&height>=0?std::min(8192.f,height*host.aspectRatio):300.f;
+        if(height<0)height=host.aspectRatio>0?std::min(8192.f,width/host.aspectRatio):150.f;
+        MediaViewport view{width,height,viewport.density};
         auto& packet=writer.out;
         const auto saved=packet.meta;
         std::unordered_map<const lxb_dom_node_t*,std::uint32_t> ids;

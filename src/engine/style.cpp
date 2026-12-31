@@ -724,8 +724,6 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
         item.height=dimension("height");
         if(tag=="iframe"){
             result.block=item.inlineBlock=true;
-            if(item.width.unit==SizeUnit::Auto)item.width={300,SizeUnit::Pixels};
-            if(item.height.unit==SizeUnit::Auto)item.height={150,SizeUnit::Pixels};
             item.border=attr(e,"frameborder")=="0"?0:2;
             item.borderColor=0xff858585;
         }
@@ -1488,6 +1486,7 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
             item.gradientColors={fill,fill,track,track};
         }
     }
+    if(tag=="iframe")resolveFrameDefaults(item.width,item.height,item.aspectRatio);
     auto resolveOverflow=[](OverflowMode axis,OverflowMode other){
         if(other<OverflowMode::Hidden)return axis;
         if(axis==OverflowMode::Visible)return OverflowMode::Auto;

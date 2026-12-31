@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <algorithm>
 #include "budget.h"
 #include "form_data.h"
 #include "dom_events.h"
@@ -94,6 +95,30 @@ struct BoxLength {
     constexpr BoxLength(float amount,SizeUnit type):value(amount),unit(type){}
     bool operator==(const BoxLength&) const=default;
 };
+inline float resolveBoxLength(BoxLength length,float basis,float viewportWidth,float viewportHeight,float fallback,float minimum=0.f){
+    float value=length.value;
+    switch(length.unit){
+    case SizeUnit::Auto:return fallback;
+    case SizeUnit::Pixels:break;
+    case SizeUnit::Percent:if(basis<0)return fallback;value*=basis/100;break;
+    case SizeUnit::ViewWidth:value*=viewportWidth/100;break;
+    case SizeUnit::ViewHeight:value*=viewportHeight/100;break;
+    case SizeUnit::Calculated:
+        if(basis<0&&length.percent!=0)return fallback;
+        value+=(length.percent*std::max(0.f,basis)+length.vw*viewportWidth+length.vh*viewportHeight)*.01f;
+        break;
+    }
+    return std::clamp(value,minimum,8192.f);
+}
+
+inline void resolveFrameDefaults(BoxLength& width,BoxLength& height,float ratio){
+    // An iframe has default dimensions but no intrinsic aspect ratio.
+    const bool autoWidth=width.unit==SizeUnit::Auto&&width.intrinsic==IntrinsicSize::None;
+    const bool autoHeight=height.unit==SizeUnit::Auto&&height.intrinsic==IntrinsicSize::None;
+    if(autoWidth&&(autoHeight||ratio<=0))width=BoxLength(300);
+    if(autoHeight&&ratio<=0)height=BoxLength(150);
+}
+
 enum class PositionMode : unsigned char { Static, Relative, Absolute, Fixed, Sticky };
 struct PositionStyle {
     PositionMode mode=PositionMode::Static;

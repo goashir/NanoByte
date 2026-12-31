@@ -122,19 +122,7 @@ TableTracks planTableTracks(const Document& doc){
 }
 
 float resolve(BoxLength length,float basis,float viewportWidth,float viewportHeight,float fallback,float minimum=0.f){
-    float value=length.value;
-    switch(length.unit){
-    case SizeUnit::Auto:return fallback;
-    case SizeUnit::Pixels:break;
-    case SizeUnit::Percent:if(basis<0)return fallback;value*=basis/100;break;
-    case SizeUnit::ViewWidth:value*=viewportWidth/100;break;
-    case SizeUnit::ViewHeight:value*=viewportHeight/100;break;
-    case SizeUnit::Calculated:
-        if(basis<0&&length.percent!=0)return fallback;
-        value+=(length.percent*std::max(0.f,basis)+length.vw*viewportWidth+length.vh*viewportHeight)*.01f;
-        break;
-    }
-    return std::clamp(value,minimum,8192.f);
+    return resolveBoxLength(length,basis,viewportWidth,viewportHeight,fallback,minimum);
 }
 struct BoxDimensions {
     std::array<float,4> margin{},padding{};

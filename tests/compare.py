@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame', 'frame-sizing')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -41,6 +41,18 @@ class Handler(Site):
                     <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
                     <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
                     <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'frame-sizing':
+                page = b'''<!doctype html><style>
+                    body{margin:0} iframe{display:block;border:0;width:auto;height:auto}
+                    #wide{width:calc(100px + 20px)}
+                    #short{height:40px}
+                    #ratio{width:120px;aspect-ratio:3/1}
+                    div{height:20px;background:#cc8844}
+                </style><iframe id=wide width=70 height=50 sandbox srcdoc="
+                    <style>body{margin:0;height:100vh;background:red}
+                    @media (width:120px) and (height:150px){body{background:#336699}}</style>"></iframe>
+                    <iframe id=short width=80 sandbox srcdoc="<style>body{margin:0;height:100vh;background:#336699}</style>"></iframe>
+                    <iframe id=ratio sandbox srcdoc="<style>body{margin:0;height:100vh;background:#336699}</style>"></iframe><div></div>'''
             elif self.server.case == 'frame':
                 page = b'''<!doctype html><style>
                     body{margin:0} iframe{display:block;border:none}
@@ -135,6 +147,14 @@ def suspected_blank(native, references):
             and native < min(0.025, min(references) / 4))
 
 
+def check_frame_sizing(image, dpi):
+    for x, y, color in [(110, 145, 0x336699), (130, 145, 0xffffff),
+                        (290, 175, 0x336699), (110, 220, 0x336699),
+                        (130, 220, 0xffffff), (10, 240, 0xcc8844)]:
+        if image.getpixel((round(x*dpi/96), round(y*dpi/96))) != tuple(color.to_bytes(3, 'big')):
+            raise RuntimeError(f'Unexpected iframe dimensions or media query at {(x, y)}')
+
+
 def words(text):
     return Counter(re.findall(r'\w+', text.casefold()))
 
@@ -177,6 +197,8 @@ def compare(server, case, browsers, preset, backend, binary):
         result['native_bounds'] = swatches(native)
     text_path = Path('build/comparison-text.txt')
     native_words = words(text_path.read_text(encoding='utf8'))
+    if case == 'frame-sizing':
+        check_frame_sizing(native, dpi)
     if case == 'frame':
         if native_words != Counter(child=1, parent=1):
             raise RuntimeError(f'Unexpected frame text: {native_words}')
