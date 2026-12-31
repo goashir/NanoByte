@@ -137,6 +137,7 @@ public:
     struct ScrollbarDrag {size_t container;bool horizontal;float anchor;};
     std::optional<ScrollbarDrag> scrollbarAt(const Document& doc,float x,float y) const;
     bool dragScrollbar(const ScrollbarDrag& drag,float x,float y);
+    std::optional<float> scrollToFragment(const Document& doc,const Item& item);
     void inheritScroll(const Layout& previous);
     const Item* topHit(const Document& doc,float x,float y) const;
     bool acceptsHit(const Document& doc,const Item* hit,const Item& candidate) const;

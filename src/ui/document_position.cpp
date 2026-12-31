@@ -53,7 +53,7 @@ void Layout::finishPositioning(float flowBottom){
     for(size_t i=boxes.size();i-->0;){
         const auto& box=boxes[i];
         const float edge=box.y+box.height-box.style->border;
-        const float maxY=box.style->wheelScrollY()?std::max(0.f,bottoms[i]-edge):0.f;
+        const float maxY=box.style->scrollContainerY()?std::max(0.f,bottoms[i]-edge):0.f;
         float minX=0,maxX=0;
         if(horizontal&&box.style->overflowX>=OverflowMode::Auto){
             const auto& extent=horizontalExtents[i];
@@ -240,7 +240,7 @@ std::optional<Layout::ScrollbarGeometry> Layout::scrollbarGeometry(const ScrollC
     if(!style.visible||style.scrollbarWidth==ScrollbarWidth::None)return {};
     const float horizontalRange=scroll.maxX-scroll.minX;
     const bool showX=horizontalRange>.5f||style.overflowX==OverflowMode::Scroll;
-    const bool showY=scroll.maxY>.5f||style.overflowY==OverflowMode::Scroll;
+    const bool showY=style.wheelScrollY()&&(scroll.maxY>.5f||style.overflowY==OverflowMode::Scroll);
     if(horizontal?!showX:!showY)return {};
     const float thickness=style.scrollbarWidth==ScrollbarWidth::Thin?5.f:9.f;
     const float border=float(style.border);
@@ -359,10 +359,65 @@ Layout::WheelResult Layout::scrollContainerAt(const Document& doc,float x,float 
         started=true;
         ancestor=blocks[scroll.box].parent;
         const float offset=(horizontal?scroll.offset.x:scroll.offset.y)+delta;
-        if(setContainerOffset(scroll,horizontal,offset))return WheelResult::Scrolled;
+        if(overflow>=OverflowMode::Auto&&setContainerOffset(scroll,horizontal,offset))return WheelResult::Scrolled;
         if(behavior!=OverscrollBehavior::Auto)return WheelResult::Contained;
     }
     return WheelResult::Unhandled;
+}
+
+std::optional<float> Layout::scrollToFragment(const Document& doc,const Item& item){
+    using Block=LayoutBlock;
+    syncPosition(0);
+    const Box* destinationBox=nullptr;
+    const Line* destinationLine=nullptr;
+    float lineOffset=0;
+    float earliest=std::numeric_limits<float>::infinity();
+    size_t ancestor=Block::root;
+    for(size_t i=0;i<boxes.size();++i){
+        if(boxes[i].style!=&item||boxes[i].y>=earliest)continue;
+        destinationBox=&boxes[i];
+        earliest=destinationBox->y;
+        ancestor=blocks[i].parent;
+    }
+    if(!destinationBox){
+        for(const auto& line:lines)for(const auto& run:line.runs){
+            if(run.item!=&item)continue;
+            DWRITE_HIT_TEST_METRICS metrics{};
+            FLOAT x=0,y=0;
+            if(FAILED(line.layout->HitTestTextPosition(run.range.startPosition,FALSE,&x,&y,&metrics)))continue;
+            if(line.y+y>=earliest)continue;
+            destinationLine=&line;
+            lineOffset=y;
+            earliest=line.y+y;
+            ancestor=line.owner;
+        }
+    }
+    if(!destinationBox&&!destinationLine)return {};
+    const auto destinationTop=[&]{return destinationBox?destinationBox->y:destinationLine->y+lineOffset;};
+    const auto resolveSpacing=[&](BoxLength spacing,float basis){
+        return positionInset(spacing,basis,width,viewportHeight).value_or(0.f);
+    };
+    const float margin=resolveSpacing(item.scrollMarginTop,viewportHeight);
+    const auto owner=destinationBox?size_t(destinationBox-boxes.data()):destinationLine->owner;
+    if(owner!=Block::root&&!positioned.empty()&&positioned[owner].fixed)return {};
+    for(unsigned depth=0;ancestor!=Block::root&&depth<=domDepthLimit;++depth){
+        const auto container=std::lower_bound(scrollContainers.begin(),scrollContainers.end(),ancestor,
+            [](const ScrollContainer& scroll,size_t index){return scroll.box>index;});
+        if(container!=scrollContainers.end()&&container->box==ancestor&&container->maxY>0){
+            const auto& box=boxes[ancestor];
+            const float edge=box.style->border;
+            const float padding=std::max(0.f,resolveSpacing(box.style->scrollPaddingTop,std::max(0.f,box.height-2*edge)));
+            const float target=destinationTop()-box.y-edge-padding-margin;
+            setContainerOffset(*container,false,container->offset.y+target);
+        }
+        ancestor=blocks[ancestor].parent;
+    }
+    float top=destinationTop();
+    if(const auto clip=clipBounds(doc,item.domNodeId,false))
+        top=std::clamp(top,clip->top,clip->bottom);
+    const auto* root=doc.rootElement();
+    const float padding=root?std::max(0.f,resolveSpacing(root->scrollPaddingTop,viewportHeight)):0.f;
+    return top-padding-margin;
 }
 
 void Layout::inheritScroll(const Layout& previous){
