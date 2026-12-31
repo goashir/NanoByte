@@ -185,10 +185,11 @@ struct Parser::State {
                 ++index;
             }
             const bool object=node->local_name==LXB_TAG_OBJECT;
-            if((object||node->local_name==LXB_TAG_IFRAME)&&allowFrames&&pendingFrames.size()<4){
+            const bool iframe=node->local_name==LXB_TAG_IFRAME;
+            if((object||iframe||node->local_name==LXB_TAG_EMBED)&&allowFrames&&pendingFrames.size()<4){
                 auto frame=lxb_dom_interface_element(node);
-                if(object&&!acceptsHtmlObject(frame))continue;
-                if((!object&&lxb_dom_element_has_attribute(frame,bytes("srcdoc"),6))||
+                if(!iframe&&!acceptsEmbeddedHtml(frame))continue;
+                if((iframe&&lxb_dom_element_has_attribute(frame,bytes("srcdoc"),6))||
                    lxb_dom_element_has_attribute(frame,bytes("csp"),3))continue;
                 auto src=trim(attr(frame,object?"data":"src"));
                 if(src.empty()||src.size()>4096)continue;

@@ -310,6 +310,13 @@ class Site(http.server.BaseHTTPRequestHandler):
                     b'<p style="pointer-events:auto;user-select:text">InertText</p>'
                     b'<input name=kept value=yes><details><summary>Show</summary>Body</details>'
                     b'</section><button>Send</button><p>ActiveTarget</p></form>')
+        elif self.path == '/embed-http':
+            body = (b'<embed type="text/html; charset=UTF-8" src="embed-ok">'
+                    b'<embed src="data:text/html,%3Cb%3EInline%3C/b%3E">'
+                    b'<embed type="application/pdf" src="/frame-never">'
+                    b'<embed src="/embed-deny">')
+        elif self.path in ('/embed-ok', '/embed-deny'):
+            body = b'<p>EmbedChild</p><script>Hidden</script>'
         elif self.path == '/object-http':
             body = (b'<object data="object-ok" type="text/html">Hidden<iframe src="/frame-never"></iframe></object>'
                     b'<object data="/object-deny">Denied</object>'
@@ -396,7 +403,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         if self.path == '/frame-redirect':
             self.send_header('Location', '/frame-never')
-        if self.path in ('/frame-deny', '/object-deny'):
+        if self.path in ('/frame-deny', '/object-deny', '/embed-deny'):
             self.send_header('X-Frame-Options', 'DENY')
         if self.path == '/frame-policy':
             self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
@@ -440,6 +447,7 @@ if __name__ == '__main__':
                 assert hits['/start'] == hits['/continue'] == hits['/docs/article?q=1&lang=fa'] == 1
                 assert hits['/frame-ok'] == hits['/frame-deny'] == hits['/frame-policy'] == hits['/frame-redirect'] == 1
                 assert hits['/object-ok'] == hits['/object-deny'] == 1
+                assert hits['/embed-ok'] == hits['/embed-deny'] == 1
                 assert not hits['/frame-never']
                 assert hits['/mark.png'] >= 1
                 assert hits['/photo.png'] == 1

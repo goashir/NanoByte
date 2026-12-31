@@ -435,17 +435,17 @@ struct Tree {
         // Network payloads have already passed the static frame loader's
         // origin and response checks. Borrow them for this synchronous walk.
         std::string inlineHtml;
-        Name objectSource;
-        if(name=="object"&&node->ns==LXB_NS_HTML&&!embedded&&!hasContentPolicy&&
-           frameCount<16&&frameBytes&&acceptsHtmlObject(e)){
-            if(frames&&frames->contains(node))objectSource=frames->at(node);
+        Name embeddedSource;
+        if((name=="object"||name=="embed")&&node->ns==LXB_NS_HTML&&!embedded&&!hasContentPolicy&&
+           frameCount<16&&frameBytes&&acceptsEmbeddedHtml(e)){
+            if(frames&&frames->contains(node))embeddedSource=frames->at(node);
             else{
-                inlineHtml=frameData(attr(e,"data"),frameBytes);
-                objectSource=inlineHtml;
+                inlineHtml=frameData(attr(e,name=="object"?"data":"src"),frameBytes);
+                embeddedSource=inlineHtml;
             }
-            if(objectSource.size()>frameBytes)objectSource={};
+            if(embeddedSource.size()>frameBytes)embeddedSource={};
         }
-        const bool embeddedObject=!objectSource.empty();
+        const bool embeddedObject=!embeddedSource.empty();
         auto style=precomputed?*precomputed:computeStyle(e,name,parent,embeddedObject);
         if(style.hidden)return;
         auto& item=style.item;
@@ -799,7 +799,7 @@ struct Tree {
             }
         }
         if(embeddedObject){
-            if(!staticFrame(objectSource,item)){
+            if(!staticFrame(embeddedSource,item)&&name=="object"){
                 for(auto child=node->first_child;child&&!m.limited;child=child->next)
                     walk(child,item,depth+1,list);
             }

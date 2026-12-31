@@ -302,6 +302,11 @@ if(options.starts_with(L"--markup=")){
             seen=item.visible&&!item.pointerTarget()&&!item.textSelectable;
         if(!seen)return 256;
     }
+    navigate(w,base+L"/embed-http");
+    {
+        auto embedded=wait();
+        if(!embedded||text(*embedded)!=L"EmbedChildInline")return 268;
+    }
     navigate(w,base+L"/object-http");
     {
         auto object=wait();
