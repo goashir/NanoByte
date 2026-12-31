@@ -618,7 +618,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 if(shadow.inset)continue;
                 outset=std::max(outset,std::abs(shadow.y)+shadow.blur+shadow.spread);
             }
-            if(!box.style->visible||box.y+box.height+outset<first||box.y-outset>last)continue;
+            if(!box.style->visible||box.hideEmptyCell||box.y+box.height+outset<first||box.y-outset>last)continue;
             auto rect=D2D1::RectF(box.x,box.y,box.x+box.width,box.y+box.height);
             auto& s=*box.style;
             PaintClip ancestorClip(target,clipBounds(doc,s.domNodeId?s.domNodeId:s.parentDomNodeId,!s.domNodeId));

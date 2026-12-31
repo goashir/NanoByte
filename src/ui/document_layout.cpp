@@ -31,6 +31,7 @@ struct Frame {
     std::vector<size_t> cells{};
     const std::vector<float>* columnEdges=nullptr;
     float columnSpacing=0,rowSpacing=0;
+    bool collapsedTable=false,trackCellContent=false,visibleContent=false;
     float bottom=-std::numeric_limits<float>::infinity();
     size_t firstCharacter=0;
     float previousMargin=0,bottomMargin=0;
@@ -1311,6 +1312,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             content=std::max(content,std::clamp(flowedHeight+frame.rowSpacing,frame.minHeight,frame.maxHeight));
         if(content<0)content=std::clamp(flowedHeight,frame.minHeight,frame.maxHeight);
         box.height=content+frame.verticalEdges;
+        if((s.flags&TableCell)&&s.hideEmptyCells&&!frame.collapsedTable&&!frame.visibleContent)
+            box.hideEmptyCell=true;
         extent=std::max(extent,box.y+box.height);
         y=box.y+box.height+frame.bottomMargin;
         auto& block=blocks[frame.box];
@@ -1348,6 +1351,11 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 lines[block.firstLine].y-box.y+lines[block.firstLine].lineBoxes.front().baseline:box.height;
         }
         if(!s.position.outOfFlow()){
+            if(parent.trackCellContent){
+                parent.visibleContent|=frame.visibleContent||(s.visible&&
+                    (s.control!=Control::None||s.image.length||s.imageAlt.length||s.background||s.backgroundImage.length||
+                     s.backgroundKind!=BackgroundKind::Solid||s.border>0));
+            }
             parent.previousMargin=canCollapseSibling(s)?frame.bottomMargin:0.f;
             parent.bottom=std::max(parent.bottom,block.bottom);
             if((s.flags&TableCell)&&parent.style&&(parent.style->flags&TableRow)&&
@@ -1396,7 +1404,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     auto reuse=[&](size_t index)->size_t{
         if(oldBlocks.empty()||flexDepth||gridDepth||positionDepth||scrollDepth||stack.size()<=2||!disclosure.stack.empty())return 0;
         auto& parent=stack.back();
-        if(parent.columns||(parent.style&&(parent.style->flags&TableRow)))return 0;
+        if(parent.trackCellContent||parent.columns||(parent.style&&(parent.style->flags&TableRow)))return 0;
         const auto [first,last]=oldBlocks.equal_range(doc.items[index].domNodeId);
         for(auto candidate=first;candidate!=last;++candidate){
             const size_t oldIndex=candidate->second;
@@ -1448,6 +1456,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             run.imageTop=box.margin[0]+s.border+box.padding[0];
             run.imageWidth=box.width;
             run.imageHeight=box.height;
+            if(frame.trackCellContent&&s.visible)frame.visibleContent=true;
             spans.push_back(run);
             text.push_back(L'\ufffc');
             ++used;
@@ -1471,6 +1480,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             auto rendered=s.kind==Kind::Break?std::wstring(L"\n"):displayText(doc,s);
             std::wstring_view piece=rendered;
             if(piece.empty())continue;
+            if(stack.back().trackCellContent&&s.visible&&piece.find_first_not_of(L" \t\r\n\f")!=piece.npos)
+                stack.back().visibleContent=true;
             used+=piece.size();
             if(used>charLimit)break;
             spans.push_back({{UINT32(text.size()),UINT32(piece.size())},&s});
@@ -1649,6 +1660,9 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
         auto& frame=stack.back();
         // Table rows share their table's fixed track widths, including across row groups.
         const auto& enclosing=stack[stack.size()-2];
+        frame.collapsedTable=(s.flags&Table)?s.collapseTableBorders:enclosing.collapsedTable;
+        frame.trackCellContent=enclosing.trackCellContent||
+            ((s.flags&TableCell)&&s.hideEmptyCells&&!frame.collapsedTable);
         if((s.flags&Table)&&!s.collapseTableBorders){
             frame.columnSpacing=std::min(resolve(s.tableSpacingX,0.f,width,viewportHeight,0.f),frame.width/(tracks+1));
             frame.rowSpacing=resolve(s.tableSpacingY,0.f,width,viewportHeight,0.f);

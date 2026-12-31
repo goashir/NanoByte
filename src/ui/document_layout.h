@@ -40,6 +40,7 @@ struct Box {
     const Item* style;
     bool expanded=false;
     std::array<float,4> padding{},margin{};
+    bool hideEmptyCell=false;
 };
 
 // Process the same stream for layout and tab order, including before first paint.

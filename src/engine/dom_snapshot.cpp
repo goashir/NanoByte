@@ -302,7 +302,16 @@ struct Tree {
         space=false;
     }
 
-    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false){
+    Style computeStyle(Element* element,Name name,const Item& parent){
+        const auto started=std::chrono::steady_clock::now();
+        auto style=compute(writer,element,name,parent);
+        writer.out.meta.styleMicros+=std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now()-started).count();
+        return style;
+    }
+
+    void walk(lxb_dom_node_t* node,const Item& parent,unsigned depth,ListCounter* list=nullptr,bool summary=false,
+              const Style* precomputed=nullptr){
         auto& m=writer.out.meta;
         if(!node||m.limited)return;
         if(depth>domDepthLimit||++nodes>domNodeLimit||!domId(node)){m.limited=1;return;}
@@ -331,10 +340,7 @@ struct Tree {
         }
         if(name=="script"||name=="style"||name=="template"||name=="noscript"||name=="title"||
            name=="link"||name=="base"||name=="meta"||name=="svg"||name=="iframe"||name=="object")return;
-        const auto started=std::chrono::steady_clock::now();
-        auto style=compute(writer,e,name,parent);
-        writer.out.meta.styleMicros+=std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now()-started).count();
+        auto style=precomputed?*precomputed:computeStyle(e,name,parent);
         if(style.hidden)return;
         auto& item=style.item;
         item.domNodeId=domId(node);
@@ -688,7 +694,21 @@ struct Tree {
                     if(!writer.emit(label))return;
                 }
             }
-            for(auto child=node->first_child;child&&!m.limited;child=child->next)
+            if(item.flags&Table){
+                std::vector<std::pair<lxb_dom_node_t*,Style>> captions;
+                for(auto child=node->first_child;child&&!m.limited;child=child->next){
+                    if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="caption")
+                        captions.emplace_back(child,computeStyle(lxb_dom_interface_element(child),"caption",item));
+                }
+                for(auto& [caption,styled]:captions)
+                    if(!styled.item.captionBottom&&!m.limited)walk(caption,item,depth+1,list,false,&styled);
+                for(auto child=node->first_child;child&&!m.limited;child=child->next){
+                    if(child->type==LXB_DOM_NODE_TYPE_ELEMENT&&tag(lxb_dom_interface_element(child))=="caption")continue;
+                    walk(child,item,depth+1,list,child==firstSummary);
+                }
+                for(auto& [caption,styled]:captions)
+                    if(styled.item.captionBottom&&!m.limited)walk(caption,item,depth+1,list,false,&styled);
+            }else for(auto child=node->first_child;child&&!m.limited;child=child->next)
                 walk(child,item,depth+1,list,child==firstSummary);
         }
         if(generatesText&&!m.limited)emitPseudoText(e,item,GeneratedPart::After,number);
