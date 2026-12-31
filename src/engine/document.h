@@ -117,7 +117,7 @@ struct Outline {
 struct BoxShadow {
     float x=0,y=0,blur=0,spread=0;
     unsigned color=0;
-    bool currentColor=true;
+    bool currentColor=true,inset=false;
     bool operator==(const BoxShadow&) const=default;
 };
 constexpr unsigned boxShadowLimit=4;

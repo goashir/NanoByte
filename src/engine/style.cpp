@@ -95,6 +95,9 @@ void applyBoxShadow(Item& item,const Item& parent,Name value){
             if(auto length=spacingLength(token,item.size)){
                 if(lengthCount==4)return;
                 lengths[lengthCount++]=*length;
+            }else if(token=="inset"){
+                if(shadow.inset)return;
+                shadow.inset=true;
             }else{
                 if(hasColor)return;
                 hasColor=true;

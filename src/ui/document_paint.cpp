@@ -313,11 +313,19 @@ void Layout::paint(const Document& doc,float first,float last){
         const float y=style.borderRadiusPercent?height*style.borderRadius*.01f:style.borderRadius;
         return D2D1_ROUNDED_RECT{rect,std::clamp(x,0.f,width*.5f),std::clamp(y,0.f,height*.5f)};
     };
+    auto shadowInk=[&](unsigned color,float weight,float& previous){
+        const float alpha=float(color>>24)/255.f;
+        const float coverage=alpha*weight*weight*(3.f-2.f*weight);
+        const auto opacity=unsigned(255.f*(coverage-previous)/(1.f-previous)+.5f);
+        previous=coverage;
+        return opacity?brush((color&0xffffff)|(opacity<<24)):nullptr;
+    };
     auto drawShadows=[&](const Item& item,D2D1_RECT_F rect){
         if(!item.shadowCount||rect.left>=rect.right||rect.top>=rect.bottom)return;
         float reach=0;
         for(unsigned i=0;i<item.shadowCount;++i){
             const auto& shadow=item.shadows[i];
+            if(shadow.inset)continue;
             reach=std::max(reach,std::max(std::abs(shadow.x),std::abs(shadow.y))+shadow.blur+shadow.spread);
         }
         if(reach<=0)return;
@@ -337,9 +345,9 @@ void Layout::paint(const Document& doc,float first,float last){
         target->PushLayer(D2D1::LayerParameters(bounds,outside.Get()),layer.Get());
         for(unsigned i=item.shadowCount;i>0;--i){
             const auto& shadow=item.shadows[i-1];
+            if(shadow.inset)continue;
             const unsigned color=shadow.currentColor?item.color:shadow.color;
-            const float alpha=float(color>>24)/255.f;
-            if(alpha<=0)continue;
+            if(!(color>>24))continue;
             const unsigned steps=shadow.blur>0?8u:1u;
             float previous=0;
             for(unsigned step=0;step<steps;++step){
@@ -348,10 +356,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 const auto shape=D2D1::RectF(rect.left+shadow.x-spread,rect.top+shadow.y-spread,
                     rect.right+shadow.x+spread,rect.bottom+shadow.y+spread);
                 if(shape.left>=shape.right||shape.top>=shape.bottom)continue;
-                const float coverage=alpha*weight*weight*(3.f-2.f*weight);
-                const unsigned opacity=unsigned(255.f*(coverage-previous)/(1.f-previous)+.5f);
-                previous=coverage;
-                if(auto ink=brush((color&0xffffff)|(opacity<<24))){
+                if(auto ink=shadowInk(color,weight,previous)){
                     if(base.radiusX>0&&base.radiusY>0){
                         const auto x=std::clamp(base.radiusX+spread,0.f,(shape.right-shape.left)*.5f);
                         const auto y=std::clamp(base.radiusY+spread,0.f,(shape.bottom-shape.top)*.5f);
@@ -361,6 +366,53 @@ void Layout::paint(const Document& doc,float first,float last){
             }
         }
         target->PopLayer();
+    };
+    auto drawInsetShadows=[&](const Item& item,D2D1_RECT_F rect){
+        if(std::none_of(item.shadows.begin(),item.shadows.begin()+item.shadowCount,
+                        [](const BoxShadow& shadow){return shadow.inset;}))return;
+        auto inner=roundedRect(item,rect);
+        const float border=float(item.border);
+        auto& bounds=inner.rect;
+        bounds.left+=border;bounds.top+=border;
+        bounds.right-=border;bounds.bottom-=border;
+        if(bounds.left>=bounds.right||bounds.top>=bounds.bottom)return;
+        inner.radiusX=std::max(0.f,inner.radiusX-border);
+        inner.radiusY=std::max(0.f,inner.radiusY-border);
+        ComPtr<ID2D1RoundedRectangleGeometry> paddingBox;
+        if(FAILED(graphics.factory->CreateRoundedRectangleGeometry(inner,paddingBox.GetAddressOf())))return;
+        for(unsigned i=item.shadowCount;i>0;--i){
+            const auto& shadow=item.shadows[i-1];
+            if(!shadow.inset)continue;
+            const unsigned color=shadow.currentColor?item.color:shadow.color;
+            if(!(color>>24))continue;
+            if(shadow.x==0&&shadow.y==0&&shadow.blur==0&&shadow.spread<=0)continue;
+            const unsigned steps=shadow.blur>0?8u:1u;
+            float previous=0;
+            for(unsigned step=0;step<steps;++step){
+                const float sample=(float(step)+.5f)/steps;
+                const float spread=shadow.spread+shadow.blur*(.5f-sample);
+                const auto hole=D2D1::RectF(bounds.left+shadow.x+spread,bounds.top+shadow.y+spread,
+                    bounds.right+shadow.x-spread,bounds.bottom+shadow.y-spread);
+                const float weight=float(step+1)/steps;
+                if(hole.left>=hole.right||hole.top>=hole.bottom){
+                    if(auto ink=shadowInk(color,weight,previous))target->FillGeometry(paddingBox.Get(),ink);
+                    continue;
+                }
+                const auto radiusX=std::clamp(inner.radiusX-spread,0.f,(hole.right-hole.left)*.5f);
+                const auto radiusY=std::clamp(inner.radiusY-spread,0.f,(hole.bottom-hole.top)*.5f);
+                ComPtr<ID2D1RoundedRectangleGeometry> cutout;
+                ComPtr<ID2D1PathGeometry> ring;
+                ComPtr<ID2D1GeometrySink> sink;
+                if(FAILED(graphics.factory->CreateRoundedRectangleGeometry(
+                       D2D1::RoundedRect(hole,radiusX,radiusY),cutout.GetAddressOf()))||
+                   FAILED(graphics.factory->CreatePathGeometry(ring.GetAddressOf()))||
+                   FAILED(ring->Open(sink.GetAddressOf()))||
+                   FAILED(paddingBox->CombineWithGeometry(cutout.Get(),D2D1_COMBINE_MODE_EXCLUDE,nullptr,
+                       D2D1_DEFAULT_FLATTENING_TOLERANCE,sink.Get()))||
+                   FAILED(sink->Close()))continue;
+                if(auto ink=shadowInk(color,weight,previous))target->FillGeometry(ring.Get(),ink);
+            }
+        }
     };
     ComPtr<ID2D1StrokeStyle> dottedOutline,dashedOutline;
     auto drawOutline=[&](const Item& item,D2D1_RECT_F rect){
@@ -422,6 +474,7 @@ void Layout::paint(const Document& doc,float first,float last){
             float outset=outline.style==Outline::Style::None?0.f:std::max(0.f,outline.offset+outline.width);
             for(unsigned i=0;i<box.style->shadowCount;++i){
                 const auto& shadow=box.style->shadows[i];
+                if(shadow.inset)continue;
                 outset=std::max(outset,std::abs(shadow.y)+shadow.blur+shadow.spread);
             }
             if(!box.style->visible||box.y+box.height+outset<first||box.y-outset>last)continue;
@@ -434,6 +487,7 @@ void Layout::paint(const Document& doc,float first,float last){
             const bool rounded=pushRoundedClip(s,rect,roundedGeometry,roundedLayer);
             if(boxId!=paperBox&&(s.backgroundKind!=BackgroundKind::Solid||s.background))fillBackground(s,rect);
             paintBackgroundImage(doc,s,rect);
+            drawInsetShadows(s,rect);
             if(s.image.length||s.imageAlt.length){
                 auto url=std::wstring(doc.read(s.image));
                 auto imageRect=D2D1::RectF(box.x+s.border+box.padding[3],box.y+s.border+box.padding[0],
@@ -633,6 +687,7 @@ void Layout::paint(const Document& doc,float first,float last){
                 const bool rounded=pushRoundedClip(*run.item,borderBox,roundedGeometry,roundedLayer);
                 if(run.item->backgroundKind!=BackgroundKind::Solid||run.item->background)fillBackground(*run.item,borderBox);
                 paintBackgroundImage(doc,*run.item,borderBox);
+                drawInsetShadows(*run.item,borderBox);
                 auto imageRect=D2D1::RectF(outer.left+run.imageLeft,outer.top+run.imageTop,
                     outer.left+run.imageLeft+run.imageWidth,outer.top+run.imageTop+run.imageHeight);
                 auto url=std::wstring(doc.read(run.item->image));
