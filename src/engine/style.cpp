@@ -762,6 +762,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent){
     if(formBox){
         item.inlineBlock=true;
         item.size=13;
+        item.fontList={};
+        item.font=writer.put(tag=="textarea"?L"Consolas":L"Arial");
         auto countAttribute=[&](Name key,unsigned fallback){
             auto raw=trim(attr(e,key));
             if(raw.empty())return fallback;

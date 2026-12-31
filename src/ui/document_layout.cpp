@@ -438,7 +438,7 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
     auto& graphics=documentGraphics();
     width=available;viewportHeight=visibleHeight;scale=factor;generation=graphics.generation;
     if(!graphics.documentFormat){
-        if(FAILED(graphics.write->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,
+        if(FAILED(graphics.write->CreateTextFormat(L"Times New Roman",nullptr,DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,16,L"fa-IR",&graphics.documentFormat)))return;
         graphics.documentFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
     }
