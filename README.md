@@ -1,6 +1,6 @@
 # NanoByte 0.01
 
-**Every byte matters.**
+**Our goal is to load web pages with under 30 MB of RAM without sacrificing essential features, using fast, lightweight C++ and working toward modern capabilities such as accessibility.**
 
 NanoByte is a lightweight native Windows browser prototype written in C++20.
 This development build fetches HTTP and HTTPS documents and renders a subset of HTML and CSS. Opening or restoring a web address can request images and stylesheets from other sites as well as the page and its same-origin favicon. JavaScript and device access remain unavailable to websites.
@@ -11,7 +11,7 @@ Test builds link QuickJS-NG 0.18.0 without its OS or file modules. Only the synt
 
 <p align="center">
   <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4"><img src="intro.png" width="480" alt="NanoByte Browser in Windows Task Manager"></a><br>
-  <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4">برای مشاهده ویدئو کلیک کنید</a>
+  <a href="https://raw.githubusercontent.com/goashir/NanoByte/master/intro.mp4">Click to watch the video</a>
 </p>
 
 ## Local development build
@@ -131,3 +131,14 @@ From PowerShell in the project directory, run the following commands.
 Try Ctrl+T to open a tab, Ctrl+D to bookmark it, or enter `about:permissions` to preview the permission controls.
 
 [راهنمای فارسی](GUIDE.fa.md)
+
+## Development progress
+
+- UI/UX — 95%
+- Network — 95%
+- DNS, HTTP and HTTPS — 95%
+- DOM — 25%
+- HTML — 45%
+- CSS — 15%
+- JavaScript — 10%
+- APIs — 10%

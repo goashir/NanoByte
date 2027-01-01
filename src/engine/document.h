@@ -82,7 +82,7 @@ enum Flags : unsigned {
     Justify=2147483648u
 };
 // No pointers, handles or native font objects cross IPC. DOM IDs are opaque and per-document.
-enum class InlineAlign : unsigned { Baseline, Middle, Sub, Super, Offset };
+enum class InlineAlign : unsigned { Baseline, Middle, Sub, Super, Offset, Top, Bottom };
 enum class SizeUnit : unsigned { Auto, Pixels, Percent, ViewWidth, ViewHeight, Calculated };
 enum class IntrinsicSize : unsigned char { None, Minimum, Maximum, Fit };
 struct BoxLength {

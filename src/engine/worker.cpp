@@ -315,7 +315,7 @@ struct Process final : Worker {
             }
             item.border=std::clamp(item.border,0,64);
             auto edge=[&](BoxLength& length,float minimum){validLength(length,minimum);};
-            if(item.inlineAlign>InlineAlign::Offset)item.inlineAlign=InlineAlign::Baseline;
+            if(item.inlineAlign>InlineAlign::Bottom)item.inlineAlign=InlineAlign::Baseline;
             edge(item.inlineOffset,-8192.f);
             for(auto& length:item.margin)edge(length,-8192.f);
             for(auto& length:item.padding)edge(length,0.f);

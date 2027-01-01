@@ -307,6 +307,41 @@ public:
         return S_OK;
     }
 };
+void setInlineMetrics(IDWriteTextLayout& layout,const Run& run,float height,float baseline){
+    auto object=new ImageInlineObject(run.objectWidth,height,baseline);
+    layout.SetInlineObject(object,run.range);
+    object->Release();
+}
+
+// Wrap using the actual widths first. Top/bottom boxes then grow only their
+// own visual row, without pushing the baseline of adjacent text in both directions.
+void alignRowEdges(IDWriteTextLayout& layout,const std::vector<Run>& runs,float lineHeight){
+    UINT32 count=0;
+    layout.GetLineMetrics(nullptr,0,&count);
+    if(!count)return;
+    std::vector<DWRITE_LINE_METRICS> rows(count);
+    if(FAILED(layout.GetLineMetrics(rows.data(),count,&count)))return;
+    size_t index=0;
+    UINT32 end=0;
+    for(const auto& row:rows){
+        end+=row.length;
+        const Run* anchor=nullptr;
+        float top=0,bottom=0;
+        while(index<runs.size()&&runs[index].range.startPosition<end){
+            const auto& run=runs[index++];
+            if(!run.edgeAligned())continue;
+            anchor=&run;
+            auto& extent=run.item->inlineAlign==InlineAlign::Top?top:bottom;
+            extent=std::max(extent,run.objectHeight);
+        }
+        if(!anchor)continue;
+        float height=std::max(row.height,lineHeight);
+        float baseline=row.baseline+(height-row.height)*.5f;
+        height=std::max(height,top);
+        baseline+=std::max(0.f,bottom-height);
+        setInlineMetrics(layout,*anchor,std::max(height,bottom),baseline);
+    }
+}
 } // namespace
 
 std::wstring displayText(const Document& doc,const Item& item){
@@ -355,8 +390,11 @@ std::optional<D2D1_RECT_F> Line::objectBounds(const Run& run) const{
     float top=hit.top;
     if(row!=lineBoxes.begin()){
         --row;
-        if(run.range.startPosition-row->range.startPosition<row->range.length)
-            top=row->top+row->baseline-run.baseline;
+        if(run.range.startPosition-row->range.startPosition<row->range.length){
+            if(run.edgeAligned())
+                top=row->top+(run.item->inlineAlign==InlineAlign::Bottom?row->height-run.objectHeight:0.f);
+            else top=row->top+row->baseline-run.baseline;
+        }
     }
     const float left=x+hit.left;
     top+=y;
@@ -1050,9 +1088,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 auto& style=*run.item;
                 auto range=run.range;
                 if(run.object()){
-                    auto object=new ImageInlineObject(run.objectWidth,run.objectHeight,run.baseline);
-                    layout->SetInlineObject(object,range);
-                    object->Release();
+                    if(run.edgeAligned())setInlineMetrics(*layout,run,0,0);
+                    else setInlineMetrics(*layout,run,run.objectHeight,run.baseline);
                     continue;
                 }
                 applyDocumentFont(*layout,doc,style,std::wstring_view(text).substr(range.startPosition,range.length),range);
@@ -1096,10 +1133,11 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             }
             float requestedLineHeight=0.f;
             float imageAscent=0.f,imageDescent=0.f;
-            bool explicitLineHeight=false,hasNormalLineHeight=false;
+            bool explicitLineHeight=false,hasNormalLineHeight=false,edgeAligned=false;
             for(const auto& run:spans){
                 const auto& style=*run.item;
                 if(run.object()){
+                    if(run.edgeAligned()){edgeAligned=true;continue;}
                     imageAscent=std::max(imageAscent,run.baseline);
                     imageDescent=std::max(imageDescent,run.objectHeight-run.baseline);
                     continue;
@@ -1110,7 +1148,17 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
                 requestedLineHeight=std::max(requestedLineHeight,std::min(requested,8192.f));
                 explicitLineHeight=true;
             }
-            if(explicitLineHeight){
+            if(edgeAligned){
+                // Even a row consisting only of images has a parent font strut.
+                if(frame.style){
+                    const auto& parent=*frame.style;
+                    const float height=parent.lineHeightKind==LineHeightKind::Number?
+                        parent.lineHeight*parent.size:parent.lineHeightKind==LineHeightKind::Normal?
+                        parent.size*1.2f:parent.lineHeight;
+                    requestedLineHeight=std::max(requestedLineHeight,std::min(height,8192.f));
+                }
+                alignRowEdges(*layout,spans,requestedLineHeight);
+            }else if(explicitLineHeight){
                 UINT32 metricCount=0;
                 layout->GetLineMetrics(nullptr,0,&metricCount);
                 // Uniform spacing would stretch every text row to the height
@@ -1469,6 +1517,8 @@ void Layout::build(const Document& doc,float available,float visibleHeight,float
             run.objectHeight=std::max(0.f,box.height+box.verticalEdges+box.margin[0]+box.margin[2]);
             run.baseline=run.objectHeight;
             switch(s.inlineAlign){
+            case InlineAlign::Top:
+            case InlineAlign::Bottom:
             case InlineAlign::Baseline:break;
             case InlineAlign::Middle:run.baseline=run.objectHeight*.5f+s.size*.25f;break;
             case InlineAlign::Sub:run.baseline-=s.size*.2f;break;

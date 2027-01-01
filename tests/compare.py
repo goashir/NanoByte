@@ -21,7 +21,7 @@ from markup import Site
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build' / 'comparison'
-CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame', 'frame-sizing', 'object-html', 'paragraph-images')
+CASES = ('control', 'compat', 'table', 'typography', 'lists', 'flex', 'position', 'responsive', 'forms', 'rtl-grid', 'rounded', 'nested', 'margins', 'media', 'semantics', 'embedded', 'gauges', 'frame', 'frame-sizing', 'object-html', 'paragraph-images', 'vertical-images')
 
 
 WIKI = ('wikipedia', 'wiki-pc', 'wiki-en', 'wiki-fa')
@@ -53,6 +53,14 @@ class Handler(Site):
                     <abbr title="Hypertext">HTML</abbr> <ins>Added</ins> <del>Removed</del>
                     <s>Old</s> H<sub>2</sub>O x<sup>2</sup> long<wbr>word</p>
                     <dialog open>OpenDialog</dialog>'''
+            elif self.server.case == 'vertical-images':
+                page = (b'<!doctype html><style>body{margin:0}p{margin:0;font:16px Arial;line-height:32px}'
+                        b'img{width:24px;height:12px}.t{vertical-align:top}.b{vertical-align:bottom}'
+                        b'.big{height:60px}</style>'
+                        b'<p><img class=t src="/bands.png"><img class=b src="/bands.png">Hello</p>'
+                        b'<p><img class="big t" src="/bands.png"><img class=b src="/bands.png">Top</p>'
+                        b'<p><img class=t src="/bands.png"><img class="big b" src="/bands.png">Bottom</p>'
+                        b'<p><img class=b src="/bands.png"></p><p><img class=t src="/bands.png"></p>')
             elif self.server.case == 'paragraph-images':
                 page = (b'<!doctype html><style>body{margin:0}p{margin:0;width:80px;font:16px Arial;line-height:20px}'
                         b'img{vertical-align:top}.small{max-width:100%}'
@@ -175,6 +183,16 @@ def suspected_blank(native, references):
             and native < min(0.025, min(references) / 4))
 
 
+def check_vertical_images(image, dpi):
+    # Check both edges of each colored band, away from antialiased boundaries.
+    for x, bands in [(4, [(0, 12), (32, 104), (172, 196)]), (28, [(20, 32), (80, 152)])]:
+        for y in range(2, 214, 4):
+            expected = any(top <= y < bottom for top, bottom in bands)
+            red = image.getpixel((round(x*dpi/96), round(y*dpi/96))) == (255, 0, 0)
+            if red != expected:
+                raise RuntimeError(f'Inline image alignment mismatch at {(x, y)}')
+
+
 def check_paragraph_images(image, dpi):
     red, blue, gray, white = (255, 0, 0), (0, 0, 255), (221, 221, 221), (255, 255, 255)
     for x, y, expected in [(140, 40, blue), (165, 40, white), (65, 95, blue), (90, 95, white),
@@ -237,6 +255,8 @@ def compare(server, case, browsers, preset, backend, binary):
     native_words = words(text_path.read_text(encoding='utf8'))
     if case == 'object-html' and native_words != Counter(child=1, fallback=1, nested=1):
         raise RuntimeError(f'Unexpected object fallback text: {native_words}')
+    if case == 'vertical-images':
+        check_vertical_images(native, dpi)
     if case == 'paragraph-images':
         check_paragraph_images(native, dpi)
     if case == 'frame-sizing':

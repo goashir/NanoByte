@@ -1364,6 +1364,8 @@ Style compute(Writer& writer,Element* e,Name tag,const Item& parent,bool embedde
                 item.inlineOffset=parent.inlineOffset;
             }else if(value=="baseline"||value=="initial"||value=="unset"||value=="revert")
                 item.inlineAlign=InlineAlign::Baseline;
+            else if(value=="top")item.inlineAlign=InlineAlign::Top;
+            else if(value=="bottom")item.inlineAlign=InlineAlign::Bottom;
             else if(value=="middle")item.inlineAlign=InlineAlign::Middle;
             else if(value=="sub")item.inlineAlign=InlineAlign::Sub;
             else if(value=="super")item.inlineAlign=InlineAlign::Super;

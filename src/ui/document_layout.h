@@ -18,6 +18,9 @@ struct Run {
     std::array<float,4> margin{};
     size_t inlineBox=0,inlineEndBox=0,inlineFirstLine=0,inlineEndLine=0;
     bool imageMarker=false,textMarker=false;
+    bool edgeAligned() const {
+        return object()&&!imageMarker&&(item->inlineAlign==InlineAlign::Top||item->inlineAlign==InlineAlign::Bottom);
+    }
     bool object() const {return imageMarker||item->kind==Kind::Image||inlineEndBox!=0;}
 };
 struct LineBox {
